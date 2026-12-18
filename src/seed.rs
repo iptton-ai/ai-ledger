@@ -15,7 +15,7 @@ fn read_json(path: &Path) -> Result<Value> {
 
 pub fn seed_all(conn: &mut Connection, data_dir: &Path) -> Result<()> {
     let count: i64 = conn.query_row("SELECT COUNT(*) FROM companies", [], |r| r.get(0))?;
-    if count > 0 { return Ok(()); }
+    if count > 0 { ensure_subaccounts(conn, data_dir)?; return Ok(()); }
 
     // 1) company
     let c = read_json(&data_dir.join("seed_company.json"))?;
@@ -28,13 +28,7 @@ pub fn seed_all(conn: &mut Connection, data_dir: &Path) -> Result<()> {
         conn.execute("INSERT INTO accounts (code, name, official_name, category, kind, normal_balance, is_standard, is_active, parent_code, report_line, aux_required, note) VALUES (?1,?2,?3,?4,?5,?6,1,?7,NULL,?8,?9,?10)",
             params![a["code"].as_str().unwrap_or(""), a["name"].as_str().unwrap_or(""), a["official_name"].as_str().unwrap_or(""), a["category"].as_str().unwrap_or(""), a["kind"].as_str().unwrap_or(""), a["normal_balance"].as_str().unwrap_or("debit"), if a["default_enabled"].as_bool().unwrap_or(false) { 1 } else { 0 }, a["report_line"].as_str(), a["aux_required"].as_str(), a["note"].as_str().unwrap_or("")])?;
     }
-    let subs = read_json(&data_dir.join("subaccounts.json"))?;
-    for s in subs.as_array().unwrap_or(&vec![]) {
-        let parent = s["parent_code"].as_str().unwrap_or("");
-        let (cat, kind, report_line): (String, String, Option<String>) = conn.query_row("SELECT category, kind, report_line FROM accounts WHERE code = ?1", params![parent], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap_or(("asset".into(), "asset".into(), None));
-        conn.execute("INSERT INTO accounts (code, name, official_name, category, kind, normal_balance, is_standard, is_active, parent_code, report_line, aux_required, note) VALUES (?1,?2,?2,?3,?4,?5,0,1,?6,?7,NULL,'准则允许的二级明细（父码不变）')",
-            params![s["code"].as_str().unwrap_or(""), s["name"].as_str().unwrap_or(""), cat, kind, s["normal_balance"].as_str().unwrap_or("debit"), parent, report_line])?;
-    }
+    ensure_subaccounts(conn, data_dir)?;
 
     // 3) policies
     let policies = read_json(&data_dir.join("policies.json"))?;
@@ -116,7 +110,37 @@ pub fn seed_all(conn: &mut Connection, data_dir: &Path) -> Result<()> {
         explanation: "小规模纳税人进项税额不得抵扣，按价税合计 ¥100.00 计入管理费用—云服务；增值税影响为 0。".into(),
         policy_refs: vec!["vat-small-2023-19".into(), "vat-accounting-2016-22".into()], no_invoice_reason: None,
         invoice_no: Some("26327000000000000000".into()),
+        extra: Default::default(),
     };
     proposal::create(conn, p1, "seed:invoice", None)?;
+    Ok(())
+}
+
+/// 幂等补齐二级明细（新增的二级科目在已初始化过的账套也会补入，不改动已有科目）。
+pub fn ensure_subaccounts(conn: &Connection, data_dir: &Path) -> Result<()> {
+    let subs = read_json(&data_dir.join("subaccounts.json"))?;
+    for s in subs.as_array().unwrap_or(&vec![]) {
+        let code = s["code"].as_str().unwrap_or("");
+        if code.is_empty() { continue; }
+        let exists: i64 = conn.query_row("SELECT COUNT(*) FROM accounts WHERE code = ?1", params![code], |r| r.get(0))?;
+        if exists > 0 { continue; }
+        let parent = s["parent_code"].as_str().unwrap_or("");
+        let (cat, kind, report_line): (String, String, Option<String>) = conn.query_row("SELECT category, kind, report_line FROM accounts WHERE code = ?1", params![parent], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap_or(("asset".into(), "asset".into(), None));
+        conn.execute("INSERT INTO accounts (code, name, official_name, category, kind, normal_balance, is_standard, is_active, parent_code, report_line, aux_required, note) VALUES (?1,?2,?2,?3,?4,?5,0,1,?6,?7,NULL,'准则允许的二级明细（父码不变）')",
+            params![code, s["name"].as_str().unwrap_or(""), cat, kind, s["normal_balance"].as_str().unwrap_or("debit"), parent, report_line])?;
+    }
+    Ok(())
+}
+
+/// 数据迁移：旧账套迁移凭证的「1002 银行存款」一级科目归入「1002.01 银行存款—微众银行」子科目，
+/// 使银行流水对账（按账户的 ledger_code 取账面余额）可用；只改 source='migration' 的凭证行。
+pub fn migrate_legacy_bank_subaccount(conn: &Connection) -> Result<()> {
+    let n = conn.execute(
+        "UPDATE voucher_lines SET account_code = '1002.01' WHERE account_code = '1002' AND voucher_id IN (SELECT id FROM vouchers WHERE source = 'migration')",
+        [],
+    )?;
+    if n > 0 {
+        crate::db::append_event(conn, "system", "migrate.bank_subaccount", "ledger", "1002->1002.01", &json!({"lines": n, "reason": "银行对账按账户子科目取数；历史迁移凭证统一归入微众银行 1002.01"}))?;
+    }
     Ok(())
 }

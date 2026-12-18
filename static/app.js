@@ -24,14 +24,20 @@ const ICONS = {
   close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>',
   chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 01-8 8H4l2.3-3A8 8 0 1121 12z"/></svg>',
   settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.9.3h.1a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.9-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.9v.1a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>'
+  ,bank: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h18M5 10v8M9 10v8M15 10v8M19 10v8M3 21h18M12 3l9 5H3z"/></svg>'
+  ,assets: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 012-2h4a2 2 0 012 2v2M3 13h18"/></svg>'
+  ,payroll: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 2.5-5 6-5s6 2 6 5"/><path d="M16 5a3 3 0 010 6M21 20c0-2-1-3.5-3-4.5"/></svg>'
 };
 
 const NAV = [
   {key:'today', label:'今天', href:'#/today', icon:'today'},
   {key:'inbox', label:'收件箱', href:'#/inbox', icon:'inbox'},
   {key:'ledger', label:'账本', href:'#/ledger', icon:'ledger'},
+  {key:'bank', label:'银行', href:'#/bank', icon:'bank'},
   {key:'reports', label:'报表', href:'#/reports', icon:'reports'},
   {key:'tax', label:'税务', href:'#/tax', icon:'tax'},
+  {key:'assets', label:'资产', href:'#/assets', icon:'assets'},
+  {key:'payroll', label:'工资', href:'#/payroll', icon:'payroll'},
   {key:'close', label:'月结', href:'#/close', icon:'close'},
   {key:'chat', label:'对话', href:'#/chat', icon:'chat'},
   {key:'settings', label:'设置', href:'#/settings', icon:'settings'}
@@ -117,7 +123,7 @@ async function renderRoute(){
   const param = segs.slice(1).join('/');
   S.view = view; S.param = param;
   $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.view === view));
-  const titles = {today:'今天', inbox:'收件箱', ledger:'账本', reports:'报表', tax:'税务', close:'月结', chat:'对话', settings:'设置'};
+  const titles = {today:'今天', inbox:'收件箱', ledger:'账本', bank:'银行', reports:'报表', tax:'税务', assets:'资产', payroll:'工资', close:'月结', chat:'对话', settings:'设置'};
   $('#page-title').textContent = titles[view] || '今天';
   buildSideFoot();
   const root = $('#view');
@@ -126,8 +132,11 @@ async function renderRoute(){
     if (view === 'today') await viewToday(root);
     else if (view === 'inbox') await viewInbox(root);
     else if (view === 'ledger') await viewLedger(root);
+    else if (view === 'bank') await viewBank(root);
     else if (view === 'reports') await viewReports(root);
     else if (view === 'tax') await viewTax(root);
+    else if (view === 'assets') await viewAssets(root);
+    else if (view === 'payroll') await viewPayroll(root);
     else if (view === 'close') await viewClose(root);
     else if (view === 'chat') await viewChat(root, param);
     else if (view === 'settings') await viewSettings(root);
@@ -193,18 +202,50 @@ async function viewInbox(root){
   const done = proposals.filter(p => ['posted','rejected'].includes(p.status)).slice(0,10);
   const invHtml = invoices.length ? invoices.map(invoiceCard).join('') : '<div class="card empty">还没有发票。把数电票拖进来，或直接说一句话。</div>';
   root.innerHTML = '<h1 class="h1">收件箱</h1>' +
-    '<div class="card" style="border-style:dashed;text-align:center;padding:26px 20px"><div class="strong">把数电票 / 银行流水 / 工资表拖到这里</div><div class="tiny mt8">V1 已支持：数电票（演示票据）· 一句话入账 · 工资表参数。文件上传解析在 V1.1 接入。</div><div class="chips" style="justify-content:center;margin-bottom:0"><button class="chip" data-act="quick" data-text="华为云 12 月发票，帮我记一下">华为云 12 月发票，帮我记一下</button><button class="chip" data-act="quick" data-text="12 月工资还是 5000">12 月工资还是 5000</button></div></div>' +
+    '<div class="card" style="border-style:dashed;text-align:center;padding:26px 20px"><div class="strong">把数电票 / 银行流水 / 工资表拖到这里</div><div class="tiny mt8">支持 数电票 XML / OFD / PDF / JSON · 自动解析、查重、归档（SHA-256）· 生成提案需你确认后才入账</div>' +
+    '<div class="row" style="justify-content:center;margin-top:12px"><label class="btn primary" style="display:inline-block;cursor:pointer">上传发票（XML / OFD / PDF / JSON）<input id="invoice-file" type="file" accept=".xml,.ofd,.pdf,.json" style="display:none"></label><a class="btn" href="#/bank">去银行页导入流水</a><a class="btn" href="#/payroll">去工资页导入工资表</a><button class="btn" data-act="reimburse-open">填报销单</button></div>' +
+    '<div id="upload-status" class="tiny mt8"></div>' +
+    '<div class="chips" style="justify-content:center;margin-bottom:0"><button class="chip" data-act="quick" data-text="华为云 12 月发票，帮我记一下">华为云 12 月发票，帮我记一下</button><button class="chip" data-act="quick" data-text="12 月工资还是 5000">12 月工资还是 5000</button></div></div>' +
     '<div class="section-row"><h2>发票</h2><span class="tiny">' + invoices.length + ' 张 · 未联网查验的标注为「未查验」</span></div><div class="stack">' + invHtml + '</div>' +
     '<div class="section-row"><h2>待确认提案</h2><span class="tiny">' + open.length + ' 个</span></div>' + (open.length ? open.map(p => proposalCard(p)).join('') : '<div class="card empty">没有待确认的提案。</div>') +
     (done.length ? '<div class="section-row"><h2>已处理</h2></div>' + done.map(p => proposalCard(p)).join('') : '');
+  const fileEl = $('#invoice-file');
+  if (fileEl) fileEl.addEventListener('change', async () => {
+    const f = fileEl.files && fileEl.files[0];
+    if (!f) return;
+    const st = $('#upload-status'); if (st) st.textContent = '正在解析 ' + f.name + ' …';
+    try {
+      const b64 = await readFileBase64(f);
+      const r = await api('/api/invoices/upload', { method:'POST', body:{ filename:f.name, mime:f.type || '', content_base64:b64 } });
+      if (r.duplicate) { toast('已存在（' + (r.duplicate_reason === 'same_file' ? '同一文件' : '同一发票号') + '），未重复入账', 'err'); }
+      else { toast('已解析并入档：' + (r.invoice ? r.invoice.invoice_no : '')); }
+      await renderRoute();
+    } catch(e) { toast(e.message, 'err'); if (st) st.textContent = '解析失败：' + e.message; }
+  });
+}
+function readFileBase64(file){
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => { const s = String(fr.result || ''); const i = s.indexOf(','); resolve(i >= 0 ? s.slice(i+1) : s); };
+    fr.onerror = () => reject(new Error('读取文件失败'));
+    fr.readAsDataURL(file);
+  });
 }
 function invoiceCard(x){
   const noFmt = (x.invoice_no || '').replace(/(.{4})/g, '$1 ').trim();
-  const st = x.status === 'posted' ? '<span class="badge jade">已入账</span>' : (x.proposal_id ? '<span class="badge amber">待确认提案</span>' : '<span class="badge">待处理</span>');
-  const verify = x.verify_status === 'verified' ? '<span class="badge jade">已查验</span>' : '<span class="badge">未联网查验</span>';
-  const action = x.status === 'posted' ? '<a class="btn" href="#/ledger/' + esc(x.voucher_id) + '">看凭证</a>' : (x.proposal_id ? '<button class="btn primary" data-act="open-proposal" data-id="' + esc(x.proposal_id) + '">看提案</button>' : '<button class="btn" data-act="quick" data-text="发票 ' + esc(x.invoice_no) + ' 帮我记一下">生成提案</button>');
-  return '<div class="card" style="display:flex;justify-content:space-between;gap:16px;align-items:center"><div><div class="strong">' + esc(x.seller) + ' · ' + fmt(x.total_cents) + '</div><div class="tiny mt8">' + esc(x.invoice_type) + ' · ' + esc(x.invoice_date) + ' · 号码 ' + esc(noFmt) + '</div><div class="tiny">购买方 ' + esc(x.buyer) + (x.buyer_tax_no ? ' · ' + esc(x.buyer_tax_no) : '') + ' · 金额 ' + fmt(x.amount_cents) + ' + 税额 ' + fmt(x.tax_cents) + ' = ' + fmt(x.total_cents) + '</div></div><div class="row">' + verify + st + action + '</div></div>';
+  const st = x.status === 'posted' ? '<span class="badge jade">已入账</span>' : (x.status === 'ignored' ? '<span class="badge">已忽略</span>' : (x.proposal_id ? '<span class="badge amber">待确认提案</span>' : '<span class="badge">待处理</span>'));
+  const verify = x.verify_status === 'verified' ? '<span class="badge jade">已查验</span>' : (x.verify_status === 'failed' ? '<span class="badge red">查验未通过</span>' : '<span class="badge">未联网查验</span>');
+  let action = '';
+  if (x.status === 'posted') action = '<a class="btn" href="#/ledger/' + esc(x.voucher_id) + '">看凭证</a>';
+  else if (x.status === 'ignored') action = '';
+  else if (x.proposal_id) action = '<button class="btn primary" data-act="open-proposal" data-id="' + esc(x.proposal_id) + '">看提案</button>';
+  else action = '<button class="btn primary" data-act="invoice-proposal" data-id="' + esc(x.id) + '">生成提案</button>';
+  const verifyBtn = x.status === 'posted' ? '' : '<button class="btn sm" data-act="invoice-verify" data-id="' + esc(x.id) + '">查验</button>';
+  const ignoreBtn = (x.status === 'posted' || x.status === 'ignored') ? '' : '<button class="btn sm ghost" data-act="invoice-ignore" data-id="' + esc(x.id) + '">忽略</button>';
+  const warn = (x.warnings || []).length ? '<div class="tiny" style="color:var(--amber)">⚠ ' + esc((x.warnings || []).join('；')) + '</div>' : '';
+  return '<div class="card"><div style="display:flex;justify-content:space-between;gap:16px;align-items:center"><div><div class="strong">' + esc(x.seller) + ' · ' + fmt(x.total_cents) + '</div><div class="tiny mt8">' + esc(x.invoice_type || '发票') + ' · ' + esc(x.invoice_date) + ' · 号码 ' + esc(noFmt) + (x.source_format ? ' · ' + esc(x.source_format).toUpperCase() : '') + '</div><div class="tiny">购买方 ' + esc(x.buyer) + (x.buyer_tax_no ? ' · ' + esc(x.buyer_tax_no) : '') + ' · 金额 ' + fmt(x.amount_cents) + ' + 税额 ' + fmt(x.tax_cents) + ' = ' + fmt(x.total_cents) + '</div>' + warn + '</div><div class="row">' + verify + st + action + verifyBtn + ignoreBtn + '</div></div></div>';
 }
+
 
 /* ───────────────────────── 账本 ───────────────────────── */
 async function viewLedger(root){
@@ -245,6 +286,7 @@ async function openVoucherModal(id){
 function plRow(name, cents, strong){ return '<tr' + (strong ? ' style="font-weight:600"' : '') + '><td>' + name + '</td><td class="right num">' + fmt(cents) + '</td></tr>'; }
 async function viewReports(root){
   const st = await api('/api/statements?period=' + S.period);
+  const budget = await api('/api/budget?period=' + S.period);
   S.statements = st;
   const is = st.income_statement, bs = st.balance_sheet, tb = st.trial_balance, cf = st.cash_flow, prev = st.prev_income_statement;
   let explain = '上月无数据，无法比较。';
@@ -276,7 +318,12 @@ async function viewReports(root){
   const tabs = [['pl','利润表'],['bs','资产负债表'],['tb','试算平衡'],['cf','现金流量表']].map(t => '<button class="tab ' + (tab === t[0] ? 'active' : '') + '" data-act="report-tab" data-tab="' + t[0] + '">' + t[1] + '</button>').join('');
   root.innerHTML = '<h1 class="h1">报表</h1>' +
     '<div class="card"><div class="row between"><div><div class="tiny">' + periodLabel(S.period) + ' · 小企业会计准则</div><div style="font-size:21px;font-weight:700;margin-top:4px">本月净利润 ' + fmt(is.net_profit_cents) + '</div></div><div class="right"><div class="tiny">本年累计净利润</div><div class="strong num" style="font-size:18px">' + fmt(st.ytd_net_profit_cents) + '</div></div></div><div class="divider"></div><div class="small"><span class="badge jade">AI 解释</span> <span class="muted">' + esc(explain) + '</span></div></div>' +
-    '<div class="tabbar">' + tabs + '</div><div class="panel">' + panel + '</div>';
+    '<div class="tabbar">' + tabs + '</div><div class="panel">' + panel + '</div>' + budgetHtml(budget);
+}
+function budgetHtml(b){
+  const items = b.items || [];
+  const rows = items.length ? items.map(i => '<div class="kv"><span>' + esc(i.account_code) + ' ' + esc(i.account_name) + '</span><span class="v">预算 ' + fmt(i.budget_cents) + ' · 实际 ' + fmt(i.actual_cents) + ' · 差异 ' + fmt(i.variance_cents) + '</span></div>').join('') : '<div class="tiny">还没有设置预算。可给管理费用等科目设月度预算，系统按已入账凭证计算实际与差异。</div>';
+  return '<div class="card mt16"><div class="row between"><h3 class="h3">本月预算 vs 实际</h3><div class="row"><button class="btn sm" data-act="budget-set">设置预算</button><button class="btn sm" data-act="scenario-open">情景模拟</button></div></div>' + rows + (items.length ? '<div class="tiny mt8">预算合计 ' + fmt(b.expense_budget_total_cents) + ' · 实际 ' + fmt(b.expense_actual_total_cents) + ' · 差异 ' + fmt(b.expense_variance_cents) + '</div>' : '') + '</div>';
 }
 
 /* ───────────────────────── 税务 ───────────────────────── */
@@ -284,7 +331,7 @@ function obligationRow(o){
   const stLabel = {pending:'待办', doing:'进行中', done:'已完成', skipped:'已跳过'}[o.status] || o.status;
   const cls = o.status === 'done' ? 'jade' : (o.status === 'skipped' ? '' : 'amber');
   const btn = o.status === 'done' ? '<button class="btn sm" data-act="obligation" data-id="' + esc(o.id) + '" data-status="pending">重新打开</button>' : '<button class="btn sm" data-act="obligation" data-id="' + esc(o.id) + '" data-status="done">标记完成</button>';
-  return '<div class="ob-row"><div class="decide-main"><div class="ob-title">' + esc(o.title) + ' <span class="badge ' + cls + '">' + stLabel + '</span></div><div class="ob-detail">截止 ' + esc(o.due_at) + ' · ' + esc(o.system || '') + ' · ' + esc(o.detail || '') + (o.note ? ' · ' + esc(o.note.slice(0,80)) : '') + '</div></div><div>' + btn + '</div></div>';
+  return '<div class="ob-row"><div class="decide-main"><div class="ob-title">' + esc(o.title) + ' <span class="badge ' + cls + '">' + stLabel + '</span></div><div class="ob-detail">截止 ' + esc(o.due_at) + ' · ' + esc(o.system || '') + ' · ' + esc(o.detail || '') + (o.note ? ' · ' + esc(o.note.slice(0,80)) : '') + '</div></div><div class="row"><button class="btn sm" data-act="packet" data-obligation="' + esc(o.id) + '">申报包</button>' + btn + '</div></div>';
 }
 async function viewTax(root){
   let q = '/api/tax/summary?period=' + S.period;
@@ -344,7 +391,7 @@ async function viewClose(root){
       '<div class="kv"><span>负债总额</span><span class="v">' + fmt(bs.liability_total_cents) + '</span></div>' +
       '<div class="kv"><span>所有者权益</span><span class="v">' + fmt(bs.equity_total_cents) + '</span></div>' +
       '<div class="kv"><span>试算平衡</span><span class="v">' + (st.trial_balance.balanced ? '✓ 平衡' : '✗ 不平衡') + '</span></div>' +
-    '</div></div>';
+    '</div></div>' + (closed && S.period.slice(5) === '12' ? '<div class="card mt16"><h3 class="h3">年末结转</h3><div class="tiny">把本年全部收入/费用结转到本年利润（3103），再转入利润分配（3104）。仅 12 月结账后可做，只做一次。</div><div class="row mt12"><button class="btn primary" data-act="year-end-close">年末结转 ' + S.period.slice(0,4) + ' 年</button></div></div>' : '');
 }
 
 /* ───────────────────────── 对话 ───────────────────────── */
@@ -407,7 +454,10 @@ async function sendChat(text, convId){
 async function viewSettings(root){
   const pol = await api('/api/policies');
   const ev = await api('/api/events?limit=40');
+  const bks = await api('/api/backups');
   const c = S.boot.company;
+  const bkList = (bks.backups || []).slice(0,10).map(b => '<div class="kv"><span class="tiny">' + esc(b.file) + ' · ' + (b.size_bytes/1024).toFixed(1) + ' KB' + (b.manifest && b.manifest.counts ? ' · 凭证 ' + b.manifest.counts.vouchers : '') + '</span><button class="btn sm" data-act="backup-restore" data-file="' + esc(b.file) + '">恢复</button></div>').join('') || '<div class="tiny">还没有备份。</div>';
+  const backupCard = '<div class="card"><h3 class="h3">备份 / 恢复 / 导出</h3><div class="row"><button class="btn primary" data-act="backup-create">立即备份</button><a class="btn" href="/api/export?format=json" target="_blank">导出 JSON</a><a class="btn" href="/api/export?format=beancount" target="_blank">导出 Beancount</a><a class="btn" href="/api/export?format=csv" target="_blank">导出 CSV(zip)</a></div><div class="mt12">' + bkList + '</div><div class="row mt12"><button class="btn" data-act="eval-run">运行 100 条 AI 评测</button><span id="eval-result" class="tiny"></span></div><div class="tiny mt8">备份 = 一致性 DB 快照 + manifest（sha256/计数/审计链）+ data/*.json；恢复前自动再做一份 pre-restore 备份。</div></div>';
   const cats = [['asset','资产类'],['liability','负债类'],['equity','所有者权益类'],['cost','成本类'],['profit_loss','损益类']];
   const acctGroups = cats.map(([k,label]) => { const list = (S.boot.accounts || []).filter(a => a.category === k); return '<details class="fold mt8"><summary>' + label + ' · ' + list.length + ' 个</summary><div class="table-wrap mt8"><table class="table"><thead><tr><th>代码</th><th>名称</th><th>方向</th><th>启用</th></tr></thead><tbody>' + list.map(a => '<tr><td class="mono">' + esc(a.code) + '</td><td>' + esc(a.name) + '</td><td>' + (a.normal_balance === 'debit' ? '借' : '贷') + '</td><td>' + (a.is_active ? '✓' : '—') + '</td></tr>').join('') + '</tbody></table></div></details>'; }).join('');
   const evHtml = (ev.events || []).map(e => '<div class="kv"><span class="tiny">' + esc(e.at) + ' · ' + esc(e.actor) + ' · ' + esc(e.action) + ' · ' + esc(e.entity) + ' ' + esc(e.entity_id) + '</span><span class="mono tiny">' + esc((e.hash || '').slice(0,10)) + '</span></div>').join('');
@@ -431,6 +481,7 @@ async function viewSettings(root){
     '<div class="card"><h3 class="h3">科目表（66 个标准科目 + 二级明细）</h3>' + acctGroups + '</div>' +
   '</div><div>' +
     '<div class="card"><h3 class="h3">政策库（' + (pol.policies || []).length + ' 条）</h3>' + (pol.policies || []).map(p => '<div class="policy-item"><div class="p-title">' + esc(p.doc_no) + '</div><div class="p-body">' + esc(p.title) + '<br>' + esc(p.summary) + '<br><span class="tiny">生效 ' + esc(p.effective_from) + ' → ' + esc(p.effective_to || '长期') + ' · 最后核对 ' + esc(p.last_checked_at) + ' · <a href="' + esc(p.url) + '" target="_blank" rel="noreferrer">官方原文 ↗</a></span></div></div>').join('') + '</div>' +
+    backupCard +
     '<div class="card"><h3 class="h3">审计日志 <span class="badge ' + (ev.chain_ok ? 'jade' : 'red') + '">' + (ev.chain_ok ? '哈希链完整' : '哈希链断裂') + '</span></h3>' + evHtml + '</div>' +
   '</div></div>';
 }
@@ -561,7 +612,378 @@ document.addEventListener('click', async (e) => {
     else if (act === 'close-confirm') { await doClose(); }
     else if (act === 'reopen-period') { openReopenModal(); }
     else if (act === 'reopen-confirm') { await doReopen(); }
+    else if (act === 'invoice-proposal') { await invoiceMakeProposal(el.dataset.id); }
+    else if (act === 'invoice-verify') { await openInvoiceVerify(el.dataset.id); }
+    else if (act === 'invoice-verify-confirm') { await submitInvoiceVerify(el.dataset.id); }
+    else if (act === 'invoice-ignore') { await invoiceIgnore(el.dataset.id); }
+    else if (act === 'bank-account') { S.bankAccount = el.dataset.id; await renderRoute(); }
+    else if (act === 'bank-auto') { await bankAutoMatch(); }
+    else if (act === 'bank-candidates') { await openBankCandidates(el.dataset.id); }
+    else if (act === 'bank-match') { await bankManualMatch(el.dataset.id, el.dataset.voucher); }
+    else if (act === 'bank-unmatch') { await bankUnmatch(el.dataset.id); }
+    else if (act === 'bank-ignore') { await bankIgnore(el.dataset.id); }
+    else if (act === 'bank-reconcile') { await bankReconcile(); }
+    else if (act === 'bank-add-account') { openBankAccountModal(); }
+    else if (act === 'bank-add-account-confirm') { await submitBankAccount(); }
+    else if (act === 'asset-add') { openAssetModal(); }
+    else if (act === 'asset-add-confirm') { await submitAsset(); }
+    else if (act === 'asset-schedule') { await openAssetSchedule(el.dataset.id); }
+    else if (act === 'asset-depreciation') { await assetRunDepreciation(); }
+    else if (act === 'prepaid-add') { openPrepaidModal(); }
+    else if (act === 'prepaid-add-confirm') { await submitPrepaid(); }
+    else if (act === 'prepaid-amortize') { await prepaidRunAmortization(); }
+    else if (act === 'payroll-propose') { await payrollPropose(el.dataset.id); }
+    else if (act === 'payroll-confirm') { await payrollConfirm(el.dataset.id); }
+    else if (act === 'packet') { await openPacketForObligation(el.dataset.obligation); }
+    else if (act === 'packet-submit') { await packetSubmit(el.dataset.id); }
+    else if (act === 'packet-receipt-form') { openPacketReceiptForm(el.dataset.id); }
+    else if (act === 'packet-receipt-confirm') { await submitPacketReceipt(el.dataset.id); }
+    else if (act === 'backup-create') { await backupCreate(); }
+    else if (act === 'backup-restore') { await backupRestore(el.dataset.file); }
+    else if (act === 'eval-run') { await runEvalFromSettings(); }
+    else if (act === 'budget-set') { openBudgetModal(); }
+    else if (act === 'budget-set-confirm') { await submitBudget(); }
+    else if (act === 'scenario-open') { openScenarioModal(); }
+    else if (act === 'scenario-confirm') { await submitScenario(); }
+    else if (act === 'year-end-close') { await doYearEndClose(); }
+    else if (act === 'reimburse-open') { openReimburseModal(); }
+    else if (act === 'reimburse-confirm') { await submitReimburse(); }
   } catch(err) { toast(err.message || String(err), 'err'); }
 });
 
 boot();
+
+
+/* ───────────────────────── V1.1：银行 ───────────────────────── */
+async function viewBank(root){
+  const accts = await api('/api/bank/accounts');
+  const accounts = accts.accounts || [];
+  if (!S.bankAccount || !accounts.some(a => a.id === S.bankAccount)) S.bankAccount = accounts.length ? accounts[0].id : null;
+  const acc = accounts.find(a => a.id === S.bankAccount);
+  if (!acc) { root.innerHTML = '<h1 class="h1">银行</h1><div class="card empty">还没有银行账户。</div>'; return; }
+  const txns = (await api('/api/bank/transactions?account_id=' + encodeURIComponent(acc.id) + '&period=' + S.period)).transactions || [];
+  let rec = null;
+  try { rec = await api('/api/bank/reconciliation?account_id=' + encodeURIComponent(acc.id) + '&period=' + S.period + '&saved=1'); } catch(e) { rec = null; }
+  const chips = accounts.map(a => '<button class="chip ' + (a.id === acc.id ? 'active' : '') + '" data-act="bank-account" data-id="' + esc(a.id) + '">' + esc(a.name) + ' · ' + esc(a.ledger_code) + '</button>').join('');
+  const rows = txns.length ? txns.map(t => {
+    const dir = t.direction === 'in' ? '<span class="badge jade">收入</span>' : '<span class="badge">支出</span>';
+    let st, ops;
+    if (t.match_status === 'matched') {
+      st = '<span class="badge jade">已匹配</span>';
+      ops = (t.voucher_id ? '<a class="btn sm" href="#/ledger/' + esc(t.voucher_id) + '">' + esc(t.voucher_no || '看凭证') + '</a>' : '') + '<button class="btn sm ghost" data-act="bank-unmatch" data-id="' + esc(t.id) + '">取消匹配</button>';
+    } else if (t.match_status === 'ignored') {
+      st = '<span class="badge">已忽略</span>'; ops = '<button class="btn sm" data-act="bank-unmatch" data-id="' + esc(t.id) + '">恢复</button>';
+    } else {
+      st = '<span class="badge amber">待匹配</span>';
+      ops = '<button class="btn sm" data-act="bank-candidates" data-id="' + esc(t.id) + '">找候选</button><button class="btn sm ghost" data-act="bank-ignore" data-id="' + esc(t.id) + '">忽略</button>';
+    }
+    return '<tr><td class="num">' + esc(t.txn_date) + '</td><td>' + dir + ' <b class="num">' + fmt(t.amount_cents) + '</b></td><td>' + esc(t.counterparty || '') + '<div class="tiny">' + esc(t.memo || '') + '</div></td><td class="num">' + (t.balance_cents == null ? '—' : fmt(t.balance_cents)) + '</td><td>' + st + '</td><td>' + ops + '</td></tr>';
+  }).join('') : '<tr><td colspan="6" class="empty">本期还没有导入银行流水。</td></tr>';
+  const recHtml = rec ? (
+    '<div class="card"><h3 class="h3">余额调节表 · ' + esc(S.period) + ' <span class="badge ' + (rec.reconciled ? 'jade' : 'red') + '">' + (rec.reconciled ? '调节后相等' : '仍有差异') + '</span></h3>' +
+    '<div class="grid-2" style="grid-template-columns:1fr 1fr"><div>' +
+      '<div class="kv"><span>银行对账单余额</span><span class="v">' + fmt(rec.statement_balance_cents) + '</span></div>' +
+      '<div class="kv"><span>加：企业已收、银行未收</span><span class="v">' + fmt((rec.book_side || []).filter(x => x.direction === 'in').reduce((s,x) => s + x.amount_cents, 0)) + '</span></div>' +
+      '<div class="kv"><span>减：企业已付、银行未付</span><span class="v">' + fmt((rec.book_side || []).filter(x => x.direction === 'out').reduce((s,x) => s + x.amount_cents, 0)) + '</span></div>' +
+      '<div class="kv"><span>调节后银行余额</span><span class="v">' + fmt(rec.adjusted_bank_cents) + '</span></div>' +
+    '</div><div>' +
+      '<div class="kv"><span>企业账面余额</span><span class="v">' + fmt(rec.ledger_balance_cents) + '</span></div>' +
+      '<div class="kv"><span>加：银行已收、企业未收</span><span class="v">' + fmt((rec.bank_side || []).filter(x => x.direction === 'in').reduce((s,x) => s + x.amount_cents, 0)) + '</span></div>' +
+      '<div class="kv"><span>减：银行已付、企业未付</span><span class="v">' + fmt((rec.bank_side || []).filter(x => x.direction === 'out').reduce((s,x) => s + x.amount_cents, 0)) + '</span></div>' +
+      '<div class="kv"><span>调节后账面余额</span><span class="v">' + fmt(rec.adjusted_book_cents) + '</span></div>' +
+    '</div></div>' +
+    '<div class="tiny mt8">差异 ' + fmt(rec.difference_cents) + ' · 银行已记企业未记 ' + (rec.bank_side || []).length + ' 笔 · 企业已记银行未记 ' + (rec.book_side || []).length + ' 笔</div></div>'
+  ) : '<div class="card empty">还没有生成余额调节表。导入流水后点「生成余额调节表」。</div>';
+  root.innerHTML = '<h1 class="h1">银行</h1>' +
+    '<div class="row" style="margin-bottom:10px">' + chips + '<button class="chip" data-act="bank-add-account">＋ 新增账户</button></div>' +
+    '<div class="card"><div class="row between"><div><div class="strong">' + esc(acc.name) + ' <span class="tiny">→ 科目 ' + esc(acc.ledger_code) + '</span></div><div class="tiny">账面余额 ' + fmt(acc.ledger_balance_cents || 0) + ' · 未匹配 ' + (acc.unmatched_count || 0) + ' 笔</div></div>' +
+      '<div class="row"><label class="btn primary" style="display:inline-block;cursor:pointer">导入流水（CSV / JSON / XLSX）<input id="bank-file" type="file" accept=".csv,.json,.xlsx,.xls" style="display:none"></label><button class="btn" data-act="bank-auto">自动匹配</button></div></div>' +
+      '<div class="tiny mt8">CSV 列名支持：交易日期 / 摘要 / 对方户名 / 交易金额 / 收支方向 / 余额 / 流水号（同义词自动识别）；导入文件按 SHA-256 归档去重。</div></div>' +
+    '<div class="section-row"><h2>流水</h2><span class="tiny">' + txns.length + ' 笔</span></div>' +
+    '<div class="table-wrap"><table class="table"><thead><tr><th>日期</th><th>方向 / 金额</th><th>对方 / 摘要</th><th class="right">余额</th><th>匹配</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div class="section-row"><h2>余额调节</h2><div class="row"><input id="bank-stmt-balance" class="form-input" style="width:170px" type="number" step="0.01" placeholder="对账单余额（元）" value="' + (rec ? (rec.statement_balance_cents / 100).toFixed(2) : '') + '"><button class="btn" data-act="bank-reconcile">生成余额调节表</button></div></div>' + recHtml;
+  const f = $('#bank-file');
+  if (f) f.addEventListener('change', async () => {
+    const file = f.files && f.files[0]; if (!file) return;
+    try {
+      toast('正在导入 ' + file.name + ' …');
+      const b64 = await readFileBase64(file);
+      const r = await api('/api/bank/import', { method:'POST', body:{ account_id: acc.id, filename:file.name, mime:file.type || '', content_base64:b64 } });
+      toast('导入完成：新增 ' + r.imported + ' 笔，重复 ' + (r.duplicates || 0) + ' 笔');
+      await renderRoute();
+    } catch(e) { toast(e.message, 'err'); }
+  });
+}
+function openBankAccountModal(){
+  openModal('<h3>新增银行账户</h3><div class="form-row"><input id="ba-name" class="form-input" placeholder="账户名（如 微众银行）"></div><div class="form-row"><input id="ba-bank" class="form-input" placeholder="银行名称"></div><div class="form-row"><input id="ba-no" class="form-input" placeholder="账号（可选）"></div><div class="form-row"><input id="ba-open" class="form-input" type="number" step="0.01" placeholder="期初余额（元，可选）"><select id="ba-ledger" class="form-input"><option value="1002.01">1002.01 银行存款—微众银行</option><option value="1002.02">1002.02 银行存款—平安银行</option></select></div><div class="form-row"><button class="btn primary" data-act="bank-add-account-confirm">保存</button><button class="btn" data-act="close-modal">取消</button></div>');
+}
+async function submitBankAccount(){
+  const name = ($('#ba-name') || {}).value || ''; if (!name.trim()) { toast('账户名必填', 'err'); return; }
+  const opening = Math.round(parseFloat(($('#ba-open') || {}).value || '0') * 100) || 0;
+  try {
+    await api('/api/bank/accounts', { method:'POST', body:{ name: name, bank: ($('#ba-bank') || {}).value || '', account_no: ($('#ba-no') || {}).value || '', opening_cents: opening, ledger_code: ($('#ba-ledger') || {}).value || '1002.01' } });
+    toast('已新增账户'); closeModal(); await renderRoute();
+  } catch(e) { toast(e.message, 'err'); }
+}
+async function openBankCandidates(txnId){
+  try {
+    const r = await api('/api/bank/transactions/' + txnId + '/candidates');
+    const cands = r.candidates || [];
+    const html = cands.length ? cands.map(c => '<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:12px"><div><div class="strong">' + esc(c.no || '') + ' · ' + esc(c.date || '') + '</div><div class="tiny">' + esc(c.summary || '') + ' · 相似度 ' + (c.score || 0) + '</div></div><div class="row"><button class="btn sm" data-act="open-voucher" data-id="' + esc(c.voucher_id) + '">看凭证</button><button class="btn sm primary" data-act="bank-match" data-id="' + esc(txnId) + '" data-voucher="' + esc(c.voucher_id) + '">匹配这笔</button></div></div>').join('') : '<div class="empty">没有金额、日期、方向都匹配的凭证候选。可以手工核对后到账本页查看。</div>';
+    openModal('<h3>匹配候选凭证</h3><p class="muted small">只列出已过账、日期 ±7 天、金额与方向一致的凭证。</p>' + html, true);
+  } catch(e) { toast(e.message, 'err'); }
+}
+async function bankReconcile(){
+  const acc = S.bankAccount; if (!acc) return;
+  let q = '/api/bank/reconciliation?account_id=' + encodeURIComponent(acc) + '&period=' + S.period;
+  const el = $('#bank-stmt-balance');
+  if (el && el.value !== '') q += '&statement_balance_cents=' + Math.round(parseFloat(el.value) * 100);
+  try { await api(q); toast('余额调节表已生成'); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+}
+
+/* ───────────────────────── V1.1：资产 ───────────────────────── */
+async function viewAssets(root){
+  const [ar, pr, rd] = await Promise.all([api('/api/assets'), api('/api/prepaid'), api('/api/rd?period=' + S.period)]);
+  const assets = ar.assets || []; const prepaid = pr.items || [];
+  const aRows = assets.length ? assets.map(a => '<tr><td><b>' + esc(a.name) + '</b><div class="tiny">' + esc(a.category || '') + ' · ' + esc(a.purchase_date) + '</div></td><td class="num">' + fmt(a.original_cost_cents) + '</td><td class="num">' + fmt(a.monthly_depreciation_cents) + '</td><td class="num">' + fmt(a.accumulated_cents) + '</td><td class="num">' + fmt(a.remaining_cents) + '</td><td>' + (a.status === 'depreciated' ? '<span class="badge">已提完</span>' : '<span class="badge jade">使用中</span>') + '</td><td><button class="btn sm" data-act="asset-schedule" data-id="' + esc(a.id) + '">折旧计划</button></td></tr>').join('') : '<tr><td colspan="7" class="empty">还没有固定资产卡片。点击「新增资产」。</td></tr>';
+  const pRows = prepaid.length ? prepaid.map(p => '<tr><td><b>' + esc(p.name) + '</b><div class="tiny">' + esc(p.start_period) + ' 起 · ' + p.months + ' 个月 · 借 ' + esc(p.expense_account) + ' / 贷 ' + esc(p.asset_account) + '</div></td><td class="num">' + fmt(p.total_cents) + '</td><td class="num">' + fmt(p.monthly_cents) + '</td><td class="num">' + fmt(p.amortized_cents) + '</td><td class="num">' + fmt(p.remaining_cents) + '</td><td>' + p.posted_months + '/' + p.months + ' 期</td></tr>').join('') : '<tr><td colspan="6" class="empty">没有待摊费用项目。</td></tr>';
+  const rdEntries = (rd.entries || []).length ? rd.entries.map(e => '<div class="kv"><span class="tiny">' + esc(e.date) + ' · ' + esc(e.no) + ' · ' + esc(e.summary) + ' · ' + esc(e.account_name) + '</span><span class="v">' + fmt(e.amount_cents) + '</span></div>').join('') : '<div class="tiny">本期没有研发支出。</div>';
+  root.innerHTML = '<h1 class="h1">资产</h1>' +
+    '<div class="card"><div class="row between"><div><h3 class="h3">固定资产卡片</h3><div class="tiny">直线法 · 当月增加次月起计提 · 最后一个月补差</div></div><div class="row"><button class="btn" data-act="asset-add">＋ 新增资产</button><button class="btn primary" data-act="asset-depreciation">生成本期折旧提案</button></div></div>' +
+    '<div class="table-wrap mt12"><table class="table"><thead><tr><th>资产</th><th class="right">原值</th><th class="right">月折旧</th><th class="right">累计折旧</th><th class="right">净值</th><th>状态</th><th></th></tr></thead><tbody>' + aRows + '</tbody></table></div></div>' +
+    '<div class="card"><div class="row between"><div><h3 class="h3">待摊费用</h3><div class="tiny">按受益期平均摊销，确认提案后过账</div></div><div class="row"><button class="btn" data-act="prepaid-add">＋ 新增待摊</button><button class="btn primary" data-act="prepaid-amortize">生成本期摊销提案</button></div></div>' +
+    '<div class="table-wrap mt12"><table class="table"><thead><tr><th>项目</th><th class="right">总额</th><th class="right">月摊销</th><th class="right">已摊</th><th class="right">剩余</th><th>进度</th></tr></thead><tbody>' + pRows + '</tbody></table></div></div>' +
+    '<div class="card"><h3 class="h3">研发支出辅助账 · ' + esc(S.period) + '</h3><div class="row" style="gap:24px"><div><div class="tiny">归集总额</div><div class="strong num">' + fmt(rd.total_cents) + '</div></div><div><div class="tiny">研发支出（4301）</div><div class="strong num">' + fmt(rd.rd_cost_cents) + '</div></div><div><div class="tiny">费用化（5602.10）</div><div class="strong num">' + fmt(rd.expensed_cents) + '</div></div></div>' + rdEntries + '<div class="tiny mt8">' + esc(rd.note || '') + '</div></div>';
+}
+function openAssetModal(){
+  openModal('<h3>新增固定资产</h3><div class="form-row"><input id="as-name" class="form-input" placeholder="资产名称（如 MacBook Pro）"><input id="as-cat" class="form-input" placeholder="类别（电子设备）"></div><div class="form-row"><input id="as-date" class="form-input" type="date" value="2026-12-01"><input id="as-cost" class="form-input" type="number" step="0.01" placeholder="原值（元）"></div><div class="form-row"><input id="as-salvage" class="form-input" type="number" step="0.01" placeholder="净残值（元，默认 0）"><input id="as-life" class="form-input" type="number" placeholder="使用月数（如 36）"></div><div class="form-row"><button class="btn primary" data-act="asset-add-confirm">保存</button><button class="btn" data-act="close-modal">取消</button></div>');
+}
+async function submitAsset(){
+  const name = ($('#as-name') || {}).value || ''; if (!name.trim()) { toast('资产名称必填', 'err'); return; }
+  const cost = Math.round(parseFloat(($('#as-cost') || {}).value || '0') * 100) || 0;
+  const salvage = Math.round(parseFloat(($('#as-salvage') || {}).value || '0') * 100) || 0;
+  const life = parseInt(($('#as-life') || {}).value || '0', 10) || 0;
+  try {
+    await api('/api/assets', { method:'POST', body:{ name: name, category: ($('#as-cat') || {}).value || '电子设备', purchase_date: ($('#as-date') || {}).value || S.period + '-01', original_cost_cents: cost, salvage_cents: salvage, useful_life_months: life } });
+    toast('已新增资产'); closeModal(); await renderRoute();
+  } catch(e) { toast(e.message, 'err'); }
+}
+async function openAssetSchedule(id){
+  try {
+    const d = await api('/api/assets/' + id);
+    const rows = (d.schedule || []).map(s => '<tr><td>' + esc(s.period) + '</td><td class="right num">' + fmt(s.amount_cents) + '</td><td>' + (s.posted ? '<span class="badge jade">已入账</span>' : '<span class="badge">未计提</span>') + '</td><td>' + (s.voucher_id ? '<a class="tiny" href="#/ledger/' + esc(s.voucher_id) + '">看凭证</a>' : '') + '</td></tr>').join('');
+    openModal('<h3>' + esc(d.asset.name) + ' · 折旧计划</h3><div class="tiny">原值 ' + fmt(d.asset.original_cost_cents) + ' · 净残值 ' + fmt(d.asset.salvage_cents) + ' · ' + d.asset.useful_life_months + ' 个月 · 首期 ' + esc(d.asset.first_period) + '</div><div class="table-wrap mt12"><table class="table"><thead><tr><th>期间</th><th class="right">月折旧</th><th>状态</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>', true);
+  } catch(e) { toast(e.message, 'err'); }
+}
+function openPrepaidModal(){
+  openModal('<h3>新增待摊费用</h3><div class="form-row"><input id="pp-name" class="form-input" placeholder="项目名称（如 一年域名费）"><input id="pp-total" class="form-input" type="number" step="0.01" placeholder="总额（元）"></div><div class="form-row"><input id="pp-start" class="form-input" placeholder="开始期间 YYYY-MM" value="' + S.period + '"><input id="pp-months" class="form-input" type="number" placeholder="摊销月数"></div><div class="form-row"><select id="pp-exp" class="form-input"><option value="5602.09">5602.09 管理费用—摊销费</option><option value="5602.02">5602.02 管理费用—办公费</option><option value="5602.07">5602.07 管理费用—租金</option></select><select id="pp-asset" class="form-input"><option value="1123">1123 预付账款</option><option value="1801">1801 长期待摊费用</option></select></div><div class="form-row"><button class="btn primary" data-act="prepaid-add-confirm">保存</button><button class="btn" data-act="close-modal">取消</button></div>');
+}
+async function submitPrepaid(){
+  const name = ($('#pp-name') || {}).value || ''; if (!name.trim()) { toast('项目名称必填', 'err'); return; }
+  const total = Math.round(parseFloat(($('#pp-total') || {}).value || '0') * 100) || 0;
+  const months = parseInt(($('#pp-months') || {}).value || '0', 10) || 0;
+  try {
+    await api('/api/prepaid', { method:'POST', body:{ name: name, total_cents: total, start_period: ($('#pp-start') || {}).value || S.period, months: months, expense_account: ($('#pp-exp') || {}).value, asset_account: ($('#pp-asset') || {}).value } });
+    toast('已新增待摊项目'); closeModal(); await renderRoute();
+  } catch(e) { toast(e.message, 'err'); }
+}
+
+/* ───────────────────────── V1.1：工资 ───────────────────────── */
+async function viewPayroll(root){
+  const [rr, ee] = await Promise.all([api('/api/payroll/runs?period=' + S.period), api('/api/employees')]);
+  const runs = rr.runs || []; const emps = ee.employees || [];
+  const rows = runs.length ? runs.map(r => {
+    let ops = '';
+    if (r.status === 'draft') ops = '<button class="btn sm primary" data-act="payroll-propose" data-id="' + esc(r.id) + '">生成 3 张提案</button>';
+    else if (r.status === 'proposed') ops = '<button class="btn sm primary" data-act="payroll-confirm" data-id="' + esc(r.id) + '">一键确认整组</button>';
+    else ops = '<span class="badge jade">已入账</span>';
+    return '<tr><td><b>' + esc(r.employee_name) + '</b><div class="tiny">' + esc(r.period) + '</div></td><td class="num">' + fmt(r.gross_cents) + '</td><td class="num">' + fmt(r.personal_social_cents) + '</td><td class="num">' + fmt(r.unit_social_cents) + '</td><td class="num">' + fmt(r.iit_cents) + '</td><td class="num"><b>' + fmt(r.net_cents) + '</b></td><td>' + ops + '</td></tr>';
+  }).join('') : '<tr><td colspan="7" class="empty">本期还没有工资表。导入 CSV 后自动计算社保与累计预扣个税。</td></tr>';
+  const empRows = emps.map(e => '<tr><td>' + esc(e.name) + '</td><td>' + esc(e.position || '') + '</td><td class="num">' + fmt(e.gross_cents) + '</td><td class="num">' + fmt(e.declared_wage_cents) + '</td><td class="num">' + fmt(e.special_deduction_cents) + '</td><td>' + (e.deep_hukou ? '深户' : '非深户') + '</td></tr>').join('');
+  root.innerHTML = '<h1 class="h1">工资</h1>' +
+    '<div class="card"><div class="row between"><div><h3 class="h3">导入工资表</h3><div class="tiny">CSV / JSON：姓名, 应发工资, 社保缴费工资, 专项附加扣除, 深户（金额单位元）</div></div><label class="btn primary" style="display:inline-block;cursor:pointer">选择工资表文件<input id="payroll-file" type="file" accept=".csv,.json" style="display:none"></label></div></div>' +
+    '<div class="section-row"><h2>' + esc(S.period) + ' 工资运行</h2><span class="tiny">每个员工 3 张凭证：计提工资 / 发放工资 / 单位社保 · 可整组确认</span></div>' +
+    '<div class="table-wrap"><table class="table"><thead><tr><th>员工</th><th class="right">应发</th><th class="right">个人社保</th><th class="right">单位社保</th><th class="right">个税</th><th class="right">实发</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div class="section-row"><h2>员工</h2><span class="tiny">' + emps.length + ' 人</span></div>' +
+    '<div class="table-wrap"><table class="table"><thead><tr><th>姓名</th><th>岗位</th><th class="right">应发工资</th><th class="right">社保缴费工资</th><th class="right">专项附加扣除</th><th>户籍</th></tr></thead><tbody>' + empRows + '</tbody></table></div>';
+  const f = $('#payroll-file');
+  if (f) f.addEventListener('change', async () => {
+    const file = f.files && f.files[0]; if (!file) return;
+    try {
+      toast('正在导入 ' + file.name + ' …');
+      const b64 = await readFileBase64(file);
+      const r = await api('/api/payroll/import', { method:'POST', body:{ period:S.period, filename:file.name, content_base64:b64 } });
+      toast('已导入 ' + r.count + ' 条工资运行');
+      await renderRoute();
+    } catch(e) { toast(e.message, 'err'); }
+  });
+}
+
+/* ───────────────────────── V1.1：发票查验 / 申报包 ───────────────────────── */
+async function openInvoiceVerify(id){
+  try {
+    const t = await api('/api/invoices/' + id + '/verification-task');
+    const f = t.fields || {};
+    const steps = (t.steps || []).map((s,i) => '<li>' + esc(s) + '</li>').join('');
+    openModal('<h3>发票查验 · 人工 handoff</h3><div class="tiny">发票 ' + esc(f.invoice_no || '') + ' · 日期 ' + esc(f.invoice_date || '') + ' · 价税合计 ' + fmt(f.total_cents || 0) + ' · 销售方 ' + esc(f.seller || '') + '</div>' +
+      '<div class="small mt8">全国增值税发票查验平台：<a href="' + esc(t.url) + '" target="_blank" rel="noreferrer">' + esc(t.url) + '</a></div>' +
+      '<ol class="small">' + steps + '</ol><div class="tiny">' + esc(t.note || '') + '</div>' +
+      '<div class="form-row"><select id="iv-result" class="form-input"><option value="verified">查验通过（一致）</option><option value="failed">查验不通过 / 信息不一致</option><option value="unverified">未查验（清除状态）</option></select></div>' +
+      '<div class="form-row"><input id="iv-msg" class="form-input" placeholder="查验说明（如：票面信息一致 / 查无此票）"></div>' +
+      '<div class="form-row"><button class="btn primary" data-act="invoice-verify-confirm" data-id="' + esc(id) + '">记录查验结果</button><button class="btn" data-act="close-modal">取消</button></div>');
+  } catch(e) { toast(e.message, 'err'); }
+}
+function packetFieldsHtml(fields){
+  const f = fields || {};
+  const keys = Object.keys(f).filter(k => !['notes','policy_ids'].includes(k));
+  return keys.map(k => {
+    let v = f[k];
+    if (v && typeof v === 'object') v = JSON.stringify(v);
+    if (typeof v === 'number' && k.endsWith('_cents')) v = fmt(v);
+    return '<div class="kv"><span>' + esc(k) + '</span><span class="v" style="font-weight:500;text-align:right;max-width:70%">' + esc(String(v)) + '</span></div>';
+  }).join('');
+}
+function packetModalHtml(p){
+  const st = { ready:'待提交', submitted:'已提交待回执', archived:'已归档' }[p.status] || p.status;
+  const steps = (p.steps || []).map(s => '<li>' + esc(s) + '</li>').join('');
+  const checks = (p.checklist || []).map(c => '<div class="tiny">☐ ' + esc(typeof c === 'string' ? c : (c.item || JSON.stringify(c))) + '</div>').join('');
+  const btns = (p.status === 'ready' ? '<button class="btn primary" data-act="packet-submit" data-id="' + esc(p.id) + '">我已申报 · 标记已提交</button>' : '') +
+    (p.status !== 'archived' ? '<button class="btn" data-act="packet-receipt-form" data-id="' + esc(p.id) + '">归档回执</button>' : '<span class="badge jade">回执已归档 · 义务已完成</span>') +
+    '<button class="btn ghost" data-act="close-modal">关闭</button>';
+  return '<h3>' + esc(p.title) + ' <span class="badge ' + (p.status === 'archived' ? 'jade' : 'amber') + '">' + st + '</span></h3>' +
+    '<div class="tiny">' + esc(p.kind) + ' · ' + esc(p.period) + ' · 截止 ' + esc(p.due_at || '') + (p.flow_system ? ' · 流程 ' + esc(p.flow_system) : '') + '</div>' +
+    '<div class="card mt12"><div class="tiny">申报数据（分 / 估算）</div>' + packetFieldsHtml(p.fields) + '</div>' +
+    '<div class="small mt12"><b>办理步骤</b><ol>' + steps + '</ol></div>' +
+    '<div class="small mt12"><b>核对清单</b>' + checks + '</div>' +
+    '<div class="tiny mt8">' + esc(p.notes || '') + '</div>' +
+    '<div class="pc-actions">' + btns + '</div>';
+}
+async function openPacketForObligation(oid){
+  try {
+    const r = await api('/api/tax/packets', { method:'POST', body:{ obligation_id: oid } });
+    S.currentPacket = r.packet;
+    openModal(packetModalHtml(r.packet), true);
+  } catch(e) { toast(e.message, 'err'); }
+}
+function openPacketReceiptForm(id){
+  const p = S.currentPacket || {};
+  openModal('<h3>归档回执</h3><p class="muted small">填写回执信息并（可选）上传回执文件（PDF/JPG/PNG）。归档后对应义务自动标记为「已完成」。</p>' +
+    '<div class="form-row"><input id="rc-name" class="form-input" placeholder="回执名称" value="' + esc((p.title || '') + ' 回执') + '"><input id="rc-no" class="form-input" placeholder="回执编号"></div>' +
+    '<div class="form-row"><input id="rc-amt" class="form-input" type="number" step="0.01" placeholder="金额（元）"><input id="rc-date" class="form-input" type="date" value="' + esc(S.boot.today) + '"></div>' +
+    '<div class="form-row"><input id="rc-note" class="form-input" placeholder="备注（可选）"></div>' +
+    '<div class="form-row"><label class="btn" style="display:inline-block;cursor:pointer">选择回执文件<input id="rc-file" type="file" accept=".pdf,.jpg,.jpeg,.png" style="display:none"></label><span id="rc-file-name" class="tiny" style="align-self:center">未选择文件</span></div>' +
+    '<div class="form-row"><button class="btn primary" data-act="packet-receipt-confirm" data-id="' + esc(id) + '">确认归档</button><button class="btn" data-act="close-modal">取消</button></div>');
+  const f = $('#rc-file');
+  if (f) f.addEventListener('change', () => { const el = $('#rc-file-name'); if (el) el.textContent = (f.files && f.files[0]) ? f.files[0].name : '未选择文件'; });
+}
+async function submitPacketReceipt(id){
+  const body = { name: ($('#rc-name') || {}).value || '', receipt_no: ($('#rc-no') || {}).value || '', amount_cents: Math.round(parseFloat(($('#rc-amt') || {}).value || '0') * 100) || 0, paid_at: ($('#rc-date') || {}).value || '', note: ($('#rc-note') || {}).value || '' };
+  const f = $('#rc-file');
+  if (f && f.files && f.files[0]) { body.file_base64 = await readFileBase64(f.files[0]); body.filename = f.files[0].name; body.mime = f.files[0].type || 'application/octet-stream'; }
+  try {
+    const r = await api('/api/tax/packets/' + id + '/receipt', { method:'POST', body:body });
+    toast('回执已归档，义务已完成'); S.currentPacket = r.packet; closeModal(); await renderRoute();
+  } catch(e) { toast(e.message, 'err'); }
+}
+
+
+/* ───────────────────────── V1.1 actions ───────────────────────── */
+async function invoiceMakeProposal(id){
+  try { const r = await api('/api/invoices/' + id + '/proposal', { method:'POST', body:{} }); toast('已生成提案，待你确认'); openModal(proposalCard(r.proposal, {modal:true}), true); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+}
+async function submitInvoiceVerify(id){
+  const result = ($('#iv-result') || {}).value || 'verified';
+  const message = ($('#iv-msg') || {}).value || '';
+  try { await api('/api/invoices/' + id + '/verify', { method:'POST', body:{ result: result, message: message } }); toast('查验结果已记录'); closeModal(); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+}
+async function invoiceIgnore(id){
+  try { await api('/api/invoices/' + id + '/ignore', { method:'POST', body:{ reason:'用户忽略' } }); toast('已忽略该发票'); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+}
+async function bankAutoMatch(){
+  if (!S.bankAccount) return;
+  try { const r = await api('/api/bank/match/auto', { method:'POST', body:{ account_id:S.bankAccount, period:S.period } }); toast('自动匹配：成功 ' + r.matched + ' 笔，歧义 ' + r.ambiguous + ' 笔，未匹配 ' + r.unmatched + ' 笔'); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+}
+async function bankManualMatch(txnId, voucherId){
+  try { await api('/api/bank/transactions/' + txnId + '/match', { method:'POST', body:{ voucher_id:voucherId } }); toast('已匹配'); closeModal(); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+}
+async function bankUnmatch(txnId){
+  try { await api('/api/bank/transactions/' + txnId + '/unmatch', { method:'POST', body:{} }); toast('已取消匹配'); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+}
+async function bankIgnore(txnId){
+  try { await api('/api/bank/transactions/' + txnId + '/ignore', { method:'POST', body:{ note:'用户忽略' } }); toast('已忽略该笔流水'); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+}
+async function assetRunDepreciation(){
+  try { const r = await api('/api/assets/depreciation', { method:'POST', body:{ period:S.period } }); toast('已生成 ' + (r.created || []).length + ' 个折旧提案，共 ' + fmt(r.total_cents || 0) + '，请到收件箱确认'); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+}
+async function prepaidRunAmortization(){
+  try { const r = await api('/api/prepaid/amortize', { method:'POST', body:{ period:S.period } }); toast('已生成 ' + (r.created || []).length + ' 个摊销提案，共 ' + fmt(r.total_cents || 0) + '，请到收件箱确认'); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+}
+async function payrollPropose(id){
+  try { const r = await api('/api/payroll/runs/' + id + '/proposals', { method:'POST', body:{} }); toast('已生成 ' + (r.proposals || []).length + ' 张工资提案'); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+}
+async function payrollConfirm(id){
+  try { const r = await api('/api/payroll/runs/' + id + '/confirm', { method:'POST', body:{} }); toast('已整组确认 ' + r.confirmed + ' 张凭证' + ((r.errors || []).length ? '，' + r.errors.length + ' 个失败' : '')); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+}
+async function packetSubmit(id){
+  try { const r = await api('/api/tax/packets/' + id + '/submit', { method:'POST', body:{} }); S.currentPacket = r.packet; openModal(packetModalHtml(r.packet), true); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+}
+async function backupCreate(){
+  try { const r = await api('/api/backup', { method:'POST', body:{} }); toast('已备份：' + r.file); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+}
+async function backupRestore(file){
+  if (!confirm('确认从备份 ' + file + ' 恢复？当前账套会被覆盖（恢复前会自动再做一份备份）。')) return;
+  try { const r = await api('/api/restore', { method:'POST', body:{ file:file } }); toast('已恢复：凭证 ' + (r.counts ? r.counts.vouchers : '') + ' 张'); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+}
+async function runEvalFromSettings(){
+  const el = $('#eval-result'); if (el) el.textContent = '正在运行…';
+  try { const r = await api('/api/eval'); if (el) el.innerHTML = '通过 <b>' + r.passed + '/' + r.total + '</b> · 准确率 ' + (r.accuracy * 100).toFixed(1) + '% · 数字错误 ' + r.numeric_errors; toast('评测完成：' + r.passed + '/' + r.total); } catch(e) { toast(e.message, 'err'); if (el) el.textContent = '失败：' + e.message; }
+}
+
+/* ───────────────────────── V1.1：预算 / 情景模拟 / 年结 ───────────────────────── */
+function openBudgetModal(){
+  const opts = (S.boot.accounts || []).filter(a => a.kind === 'expense' || a.kind === 'revenue').map(a => '<option value="' + esc(a.code) + '">' + esc(a.code) + ' ' + esc(a.name) + '</option>').join('');
+  openModal('<h3>设置本月预算</h3><p class="muted small">按科目设置月度预算（元）；实际数来自已入账凭证。</p><div class="form-row"><select id="bg-account" class="form-input">' + opts + '</select><input id="bg-amount" class="form-input" type="number" step="0.01" placeholder="月度预算（元）"></div><div class="form-row"><button class="btn primary" data-act="budget-set-confirm">保存</button><button class="btn" data-act="close-modal">取消</button></div>');
+}
+async function submitBudget(){
+  const code = ($('#bg-account') || {}).value || '';
+  const amount = Math.round(parseFloat(($('#bg-amount') || {}).value || '0') * 100) || 0;
+  if (!code) { toast('请选择科目', 'err'); return; }
+  try { await api('/api/budget', { method:'POST', body:{ period:S.period, account_code:code, amount_cents:amount } }); toast('预算已保存'); closeModal(); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+}
+function openScenarioModal(){
+  const opts = (S.boot.accounts || []).filter(a => (a.kind === 'expense' || a.kind === 'revenue') && !a.code.includes('.')).map(a => '<option value="' + esc(a.code) + '">' + esc(a.code) + ' ' + esc(a.name) + '</option>').join('');
+  openModal('<h3>情景模拟</h3><p class="muted small">假设一笔业务发生，看看利润和增值税会怎么变。<b>只测算，不修改账本、不生成凭证。</b></p><div class="form-row"><select id="sc-account" class="form-input">' + opts + '</select><input id="sc-amount" class="form-input" type="number" step="0.01" placeholder="金额（元）"></div><div class="form-row"><button class="btn primary" data-act="scenario-confirm">测算</button><button class="btn" data-act="close-modal">取消</button></div>');
+}
+async function submitScenario(){
+  const code = ($('#sc-account') || {}).value || '';
+  const amount = Math.round(parseFloat(($('#sc-amount') || {}).value || '0') * 100) || 0;
+  if (!code || amount <= 0) { toast('请选择科目并填写金额', 'err'); return; }
+  try {
+    const r = await api('/api/scenario', { method:'POST', body:{ period:S.period, changes:[{ account_code:code, amount_cents:amount }] } });
+    openModal('<h3>情景模拟结果 <span class="badge amber">模拟 · 未入账</span></h3>' +
+      '<div class="kv"><span>基准本月净利润</span><span class="v">' + fmt(r.base.net_profit_cents) + '</span></div>' +
+      '<div class="kv"><span>模拟后本月净利润</span><span class="v">' + fmt(r.after.net_profit_cents) + '</span></div>' +
+      '<div class="kv"><span>利润影响</span><span class="v">' + fmtSigned(r.delta.profit_cents) + '</span></div>' +
+      '<div class="kv"><span>增值税影响（本季估算）</span><span class="v">' + fmtSigned(r.delta.vat_cents) + '</span></div>' +
+      '<div class="tiny mt8">' + esc(r.note || '') + '</div><div class="form-row"><button class="btn" data-act="close-modal">关闭</button></div>');
+  } catch(e) { toast(e.message, 'err'); }
+}
+async function doYearEndClose(){
+  const year = S.period.slice(0, 4);
+  if (!confirm('确认做 ' + year + ' 年年度结转？将生成结转凭证：收入/费用 → 本年利润 → 利润分配。只做一次，且之后不能再重开期间。')) return;
+  try { const r = await api('/api/close/year-end', { method:'POST', body:{ year:year } }); toast('年末结转完成：净利润 ' + fmt(r.net_profit_cents) + '，生成 ' + (r.vouchers || []).length + ' 张凭证'); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+}
+
+/* ───────────────────────── V1.1：报销单 ───────────────────────── */
+function openReimburseModal(){
+  openModal('<h3>报销单</h3><p class="muted small">员工/股东先垫付：借 费用，贷 其他应付款—报销款；实际付款时再冲减。</p><div class="form-row"><input id="rb-reason" class="form-input" placeholder="报销事由（如：12 月打车去税务局）"><input id="rb-amount" class="form-input" type="number" step="0.01" placeholder="金额（元）"></div><div class="form-row"><select id="rb-account" class="form-input"><option value="5602.02">5602.02 管理费用—办公费</option><option value="5602.03">5602.03 管理费用—差旅费</option><option value="5602.01">5602.01 管理费用—云服务</option><option value="5602.11">5602.11 管理费用—其他</option></select><select id="rb-invoice" class="form-input"><option value="1">有票（附发票/收据）</option><option value="0">无票（填写无票原因）</option></select></div><div class="form-row"><input id="rb-date" class="form-input" type="date" value="' + S.boot.today + '"></div><div class="form-row"><button class="btn primary" data-act="reimburse-confirm">生成报销提案</button><button class="btn" data-act="close-modal">取消</button></div>');
+}
+async function submitReimburse(){
+  const reason = ($('#rb-reason') || {}).value || '';
+  const amount = Math.round(parseFloat(($('#rb-amount') || {}).value || '0') * 100) || 0;
+  if (!reason.trim() || amount <= 0) { toast('请填写事由和金额', 'err'); return; }
+  try {
+    const r = await api('/api/reimburse', { method:'POST', body:{ reason: reason, amount_cents: amount, account: ($('#rb-account') || {}).value, has_invoice: (($('#rb-invoice') || {}).value === '1'), date: ($('#rb-date') || {}).value || undefined } });
+    toast('已生成报销提案，待你确认'); openModal(proposalCard(r.proposal, {modal:true}), true); await renderRoute();
+  } catch(e) { toast(e.message, 'err'); }
+}

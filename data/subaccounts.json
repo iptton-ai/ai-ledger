@@ -130,5 +130,53 @@
   "name": "财务费用—手续费",
   "parent_code": "5603",
   "normal_balance": "debit"
+ },
+ {
+  "code": "5602.08",
+  "name": "管理费用—折旧费",
+  "parent_code": "5602",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "5602.09",
+  "name": "管理费用—摊销费",
+  "parent_code": "5602",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "5602.10",
+  "name": "管理费用—研发费用",
+  "parent_code": "5602",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "5602.11",
+  "name": "管理费用—其他",
+  "parent_code": "5602",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "4301.01",
+  "name": "研发支出—费用化支出",
+  "parent_code": "4301",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "4301.02",
+  "name": "研发支出—资本化支出",
+  "parent_code": "4301",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "2241.03",
+  "name": "其他应付款—报销款",
+  "parent_code": "2241",
+  "normal_balance": "credit"
+ },
+ {
+  "code": "1122.02",
+  "name": "应收账款—其他客户",
+  "parent_code": "1122",
+  "normal_balance": "debit"
  }
 ]

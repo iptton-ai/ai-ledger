@@ -128,3 +128,91 @@ curl -s -X POST http://127.0.0.1:8790/api/proposals/<id>/confirm -d '{}' -H 'Con
 - 设计令牌：暖纸 `#faf8f3`、墨 `#1c1d1a`、玉绿 `#256b51`、线 `#e2ddd1`；
 - 所有金额展示 `fmt(cents)` → `¥1,234.56` / `-¥1,234.56`（tabular-nums）；
 - 全局事件委托（`data-act`）：quick / open-proposal / confirm / revise / reject / why / open-voucher / reverse-voucher / obligation / tax-recalc / close-period / reopen-period 等。
+
+## 7. V1.1 新增（2026-12-18）
+
+### 7.1 新模块
+
+| 模块 | 文件 | 说明 |
+|---|---|---|
+| 发票接入 | `src/invoice.rs` | XML/OFD/PDF/JSON 解析、归档去重、发票→提案、查验记录、忽略 |
+| 银行对账 | `src/bank.rs` | 账户、流水导入、自动/手工匹配、忽略、余额调节表 |
+| 申报包 | `src/taxpacket.rs` | 申报包生成、提交状态、回执归档、flow 注册表 |
+| 资产 | `src/assets.rs` | 固定资产折旧、待摊摊销、研发支出辅助账、确认后回写钩子 |
+| 工资 | `src/payroll.rs` | 员工/工资运行、工资表导入、三提案整组、批量确认 |
+| 备份导出 | `src/backup.rs` | zip 备份/恢复、JSON/CSV zip/Beancount 导出 |
+| 预算与情景 | `src/plan.rs` | 预算 vs 实际、情景模拟（不写账） |
+| 评测 | `src/eval.rs` | 100 条用例 harness（include_str! `eval/cases_100.json`） |
+
+### 7.2 新表（`src/db.rs::SCHEMA`）
+
+| 表 | 说明 |
+|---|---|
+| `invoice_verifications` | 发票查验记录（invoice_id, method, result, message, evidence_json, verified_at） |
+| `bank_accounts` | 银行账户（id, name, bank, account_no, opening_cents, currency, ledger_code, is_active） |
+| `bank_transactions` | 流水（account_id, txn_date, direction in/out, amount_cents>0, balance_cents, counterparty, memo, bank_txn_no, source_doc_id, matched_voucher_id, match_status, match_note）；UNIQUE(account_id, bank_txn_no) |
+| `bank_reconciliations` | 余额调节表（account_id+period 唯一；statement/ledger/adjusted/difference/detail_json） |
+| `tax_packets` | 申报包（obligation_id, kind, period, status ready/submitted/archived, fields/steps/checklist_json, flow_system） |
+| `receipts` | 回执（packet_id, obligation_id, name, receipt_no, amount_cents, paid_at, doc_id, sha256, filename） |
+| `flows` | ego-browser 任务协议注册表（system 唯一, name, url, script, note） |
+| `fixed_assets` / `depreciation_entries` | 资产卡片与逐月折旧（asset_id+period 唯一） |
+| `prepaid_items` / `amortization_entries` | 待摊费用与逐月摊销 |
+| `employees` / `payroll_runs` | 员工与工资运行（period+employee_id 唯一；status draft/proposed/posted；group_id；proposal_ids_json） |
+| `budgets` | 预算（period+account_code 唯一） |
+
+### 7.3 新增 REST API
+
+| Method | Path | 说明 |
+|---|---|---|
+| POST | `/api/invoices/upload` `{filename, mime?, content_base64}` | 上传解析 + 归档 + 去重（返回 {document, invoice, duplicate, duplicate_reason}） |
+| GET | `/api/invoices/{id}` | 发票详情（含 items/warnings/source_format/raw_json） |
+| POST | `/api/invoices/{id}/proposal` | 发票→提案（幂等；已入账报 duplicate_invoice） |
+| POST | `/api/invoices/{id}/verify` `{result: verified/failed/unverified, message, evidence?}` | 记录查验结果 |
+| GET | `/api/invoices/{id}/verification-task` | 生成人工查验任务（url/fields/steps/note） |
+| POST | `/api/invoices/{id}/ignore` `{reason}` | 忽略发票 |
+| GET/POST | `/api/bank/accounts` | 账户列表（含 ledger_balance_cents / unmatched_count）/ 新增账户 |
+| GET | `/api/bank/transactions?account_id=&period=` | 流水列表（含 voucher_no/voucher_summary） |
+| POST | `/api/bank/import` `{account_id, filename, mime?, content_base64}` | 导入 CSV/JSON/XLSX |
+| POST | `/api/bank/match/auto` `{account_id, period?}` | 自动匹配 → {matched, ambiguous, unmatched, total, results} |
+| GET | `/api/bank/transactions/{id}/candidates` | 候选凭证（含 score） |
+| POST | `/api/bank/transactions/{id}/match` `{voucher_id}` | 手工匹配 |
+| POST | `/api/bank/transactions/{id}/unmatch` | 取消匹配（幂等） |
+| POST | `/api/bank/transactions/{id}/ignore` `{note?}` | 忽略（仅 unmatched） |
+| GET | `/api/bank/reconciliation?account_id=&period=&statement_balance_cents=&saved=1` | 生成/读取余额调节表（`saved=1` 只读已保存的，没有返回 null） |
+| GET/POST | `/api/tax/packets` | 列表 / 生成 `{obligation_id}`（幂等） |
+| GET | `/api/tax/packets/{id}` | 申报包详情 |
+| POST | `/api/tax/packets/{id}/submit` | 标记已提交（义务→doing） |
+| POST | `/api/tax/packets/{id}/receipt` | 归档回执（ReceiptInput：name/receipt_no/amount_cents/paid_at/note/filename/mime/file_base64）→ 义务 done |
+| GET | `/api/receipts?obligation_id=` | 回执列表 |
+| GET/POST | `/api/flows`，GET/DELETE `/api/flows/{system}` | flow 注册表 |
+| GET/POST | `/api/assets`，GET `/api/assets/{id}` | 资产列表/新增；详情=折旧计划 |
+| POST | `/api/assets/depreciation` `{period}` | 生成本期折旧提案 |
+| GET/POST | `/api/prepaid`，POST `/api/prepaid/amortize` `{period}` | 待摊列表/新增；生成本期摊销提案 |
+| GET | `/api/rd?period=` | 研发支出辅助账汇总 |
+| GET/POST | `/api/employees` | 员工列表 / 保存（按姓名 upsert） |
+| GET | `/api/payroll/runs?period=` | 工资运行列表 |
+| POST | `/api/payroll/import` `{period, filename, content_base64}` | 导入工资表 CSV/JSON |
+| POST | `/api/payroll/runs/{id}/proposals` | 生成三张提案（同 group_id） |
+| POST | `/api/payroll/runs/{id}/confirm` | 一键确认整组 |
+| POST | `/api/proposals/confirm-batch` `{ids:[...]}` | 批量确认（逐个重跑 guard；已入账跳过） |
+| POST/GET | `/api/backup`，GET `/api/backups`，POST `/api/restore` `{file}` | 备份/列表/恢复 |
+| GET | `/api/export?format=json\|beancount\|csv` | 导出（Attachment 下载） |
+| GET | `/api/eval` | 运行 100 条评测 |
+| GET/POST | `/api/budget` | 预算列表（预算/实际/差异）/ 设置预算 `{period, account_code, amount_cents, note?}` |
+| POST | `/api/scenario` `{period, changes:[{account_code, amount_cents}]}` | 情景模拟（不写账） |
+| POST | `/api/close/year-end` `{year}` | 年末结转（要求当年 12 个月已结账；只做一次） |
+| POST | `/api/reimburse` `{reason, amount_cents, account, has_invoice, date?}` | 报销单→提案（贷 2241.03） |
+
+### 7.4 数据迁移与不变量补充
+
+- 新二级科目（启动幂等补齐）：5602.08 折旧费、5602.09 摊销费、5602.10 研发费用、5602.11 管理费用—其他、4301.01/02 研发支出、2241.03 其他应付款—报销款、1122.02 应收账款—其他客户。
+- 历史迁移凭证 `1002` → `1002.01`（`seed::migrate_legacy_bank_subaccount`，只改 source='migration' 的行并写事件）；报表按 top_code 归并，三表不变。
+- `NewProposalInput.extra`（flatten）：折旧/摊销/工资组等附加载荷原样并入 payload；`proposal::confirm` 成功后调用 `assets::after_confirm` 回写业务台账。
+- `post_voucher` 对 `source='close'` 的年末结转凭证放行已结账的 12 月；其他凭证仍被期间锁定拦截。
+- `balance_sheet`：存在 date<=as_of 的 close 凭证时不再叠加 `current_year_profit`（避免权益重复）。
+- `reopen_period`：当年已有 close 凭证时拒绝重开（先冲销结转凭证）。
+
+### 7.5 前端路由新增
+
+`#/bank`、`#/assets`、`#/payroll`；收件箱新增上传/查验/忽略/报销单；税务页义务行「申报包」；报表页「本月预算 vs 实际」+「情景模拟」；月结页 12 月结账后「年末结转」；设置页「备份/恢复/导出 + 运行 100 条评测」。
+

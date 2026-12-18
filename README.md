@@ -1,7 +1,7 @@
 # AI 账房（AI Ledger）· Rust 后端
 
 > 对象：深圳市研翎科技有限公司（一人公司 / 增值税小规模纳税人 / 深圳）  
-> 日期：2026-12-18 · 版本：v1.0 MVP  
+> 日期：2026-12-18 · 版本：v1.1（V1 + V1.1 后续开发）  
 > 依据：《AI-Native 小企业记账系统-实现计划》《AI 对话设计规范》与 Stitch 12 屏设计稿  
 > 关键变更：**后台 Rust（axum + rusqlite + SQLite WAL）**；**税务场景专项 Prompt + 确定性护栏**。
 
@@ -26,20 +26,28 @@ export AI_LEDGER_LLM_API_KEY=sk-...
 export AI_LEDGER_LLM_MODEL=deepseek-chat
 ```
 
-首次启动自动 seed：66 个《小企业会计准则》科目 + 22 个二级明细、12 条政策、95 张迁移凭证、义务日历、1 张演示数电票、1 个待确认提案（华为云 ¥100）。重置演示：停服后删除 `data/ai-ledger.db*` 再启动。
+首次启动自动 seed：66 个《小企业会计准则》科目 + 30 个二级明细、12 条政策、95 张迁移凭证、义务日历、1 张演示数电票、1 个待确认提案（华为云 ¥100）。重置演示：停服后删除 `data/ai-ledger.db*` 再启动。
 
-## 已实现（MVP）
+## 已实现
 
 | 模块 | 内容 |
 |---|---|
-| 账本内核 | 整数分、借贷平衡、66 科目、过账/冲销、期间锁定/重开、凭证号连续、试算平衡、利润表/资产负债表/现金流量表/明细账、哈希链审计 |
+| 账本内核 | 整数分、借贷平衡、66 科目、过账/冲销、期间锁定/重开、凭证号连续、试算平衡、利润表/资产负债表/现金流量表/明细账、哈希链审计、**年末结转（3103→3104）** |
 | 税引擎 | 小规模增值税（30 万临界/专票/未开票/红冲）、附加税、企税（小型微利 5%）、累计预扣个税、深圳 2026 社保、印花税、义务日历 |
 | 政策库 | 12 条带生效日期/地区/身份/官方链接/条款原文；无匹配即报错，不套旧值 |
-| AI Agent | 9 个白名单工具、提案状态机（needs_info/ready/risky/blocked/posted/rejected）、改一句（保留版本）、对话工作记录、离线规则引擎 + LLM function calling |
-| 税务护栏 | 7 类 guard（小规模进项 block、重复票 block、已结账 block、无依据 block、收入未见销项 warn、往来转资本 warn、社保未经应付 warn）+ 数字出处校验 |
-| 前端 | 今天 / 收件箱 / 账本 / 报表 / 税务 / 月结 / 对话 / 设置；Stitch 暖纸+墨字+玉绿 |
-| 迁移 | opc-tax state.json 95 张凭证 → 新账本，旧 23 科目→66 科目映射，与代账三表差异 0 |
-| 测试 | 37 项 cargo test + Playwright 全链路 E2E（0 console error） |
+| AI Agent | 9 个白名单工具、提案状态机、改一句（保留版本）、对话工作记录、离线规则引擎 + LLM function calling |
+| 税务护栏 | 7 类 guard + 数字出处校验 |
+| **发票接入** | 数电票 **XML / OFD / PDF / JSON** 解析、SHA-256 归档去重、发票→采购/销售提案、人工查验任务与结果记录、忽略 |
+| **银行对账** | CSV / JSON / XLSX 导入（UTF-8/GBK）、自动匹配（±7 天 + 金额方向 + 关键词打分）、手工匹配/取消/忽略、未达账项与余额调节表 |
+| **申报包 / 回执** | 按义务生成申报包（数据+步骤+清单）、提交状态、回执归档（文件 SHA-256）、ego-browser flow 注册表 |
+| **固定资产 / 待摊 / 研发** | 资产卡片、直线法折旧计划与月度折旧提案、待摊费用摊销、研发支出辅助账 |
+| **工资** | 工资表导入（CSV/JSON/GBK）、三张提案同组、**一键确认整组** |
+| **备份 / 导出** | zip 备份（VACUUM INTO 一致性快照 + manifest）、恢复校验与 pre-restore 备份、JSON / CSV zip / **Beancount** 导出 |
+| **预算 / 情景模拟** | 月度科目预算 vs 实际；假设情景测算利润与增值税（只算不写账）；**报销单**生成提案 |
+| **AI 评测** | `eval/cases_100.json` 100 条（8 类分布同附录 C）+ `GET /api/eval`，实测 **100/100、数字错误 0** |
+| 前端 | 今天 / 收件箱 / 账本 / **银行** / 报表 / 税务 / **资产** / **工资** / 月结 / 对话 / 设置；Stitch 暖纸+墨字+玉绿 |
+| 迁移 | opc-tax state.json 95 张凭证 → 新账本，旧 23 科目→66 科目映射，与代账三表差异 0；历史 1002 归入 1002.01（银行对账用） |
+| 测试 | **88 项 cargo test** + Playwright 全链路 E2E（V1.0 12 步 + V1.1 9 步，0 console error） |
 
 ## 目录
 
@@ -50,29 +58,43 @@ export AI_LEDGER_LLM_MODEL=deepseek-chat
 | [docs/03-架构与API.md](docs/03-架构与API.md) | 模块、表结构、不变量、REST API、环境变量、前端路由 |
 | [docs/04-验收与测试报告.md](docs/04-验收与测试报告.md) | 测试结果、对账基线、税务 golden、E2E、资源占用、限制 |
 | [docs/05-运行与部署.md](docs/05-运行与部署.md) | 本机/小服务器部署、systemd、备份恢复、升级注意 |
-| [docs/screenshots/](docs/screenshots/) | 8 张真实运行截图（1440 宽） |
-| `src/` | Rust 后端（prompt.rs 是 Prompt 唯一真源） |
-| `data/` | 科目/政策/迁移种子（accounts_66.json、policies.json、seed_vouchers.json…） |
+| [docs/06-V1.1-后续开发交付报告.md](docs/06-V1.1-后续开发交付报告.md) | **V1.1 交付报告：新增能力、验证结果、决策点、已知限制** |
+| [docs/screenshots/](docs/screenshots/) | V1.0 真实运行截图（1440 宽）；`v11/` 为 V1.1 新页面截图 |
+| `src/` | Rust 后端（invoice/bank/taxpacket/assets/payroll/backup/plan/eval 为 V1.1 新增） |
+| `data/` | 科目/政策/迁移种子（accounts_66.json、subaccounts.json、policies.json、seed_vouchers.json…） |
+| `eval/` | 100 条 AI 评测用例（`cases_100.json`，由 `scripts/gen_eval_cases.py` 生成） |
 | `static/` | 原生 SPA（无构建链、无 CDN） |
-| `tests/` | 37 项测试 |
-| `scripts/` | build_seed.mjs、Playwright 截图与 E2E 脚本 |
+| `tests/` | 88 项测试（原 37 项 + V1.1 51 项） |
+| `scripts/` | build_seed.mjs、gen_eval_cases.py、e2e*.py、parse_bank.py、backup.sh / restore.sh |
 
 ## 核心数字（与代账一致，差异 0）
 
 - 试算平衡借方合计 **362,306.79**；资产 **75,574.80**；负债 **9,490.84**；所有者权益 **66,083.96**；本年累计净利润 **−55,285.65**；2026-11 当月净利润 **−3,669.90**。
 - 2026-12 工资 5,000 例：个人社保 **586.22**、单位 **1,425.83**、个税 **0**、实发 **4,413.78**。
 - 季度 VAT 31 万（普票）：VAT 3,100 + 城建 108.50 + 附加 186 = **3,394.50**（全额 1%，不是只对超出部分）。
-- release 二进制 **6.5 MB**，峰值 RSS **≈10.4 MB**。
+- release 二进制 **≈9.5 MB**（v1.1 新增 zip/quick-xml 等解析依赖）。
 
 ## 测试
 
 ```bash
-CARGO_HOME="$PWD/.cargo-home" cargo test     # 37 passed
-python3 scripts/e2e_full.py                  # 服务运行中 + playwright
+CARGO_HOME="$PWD/.cargo-home" cargo test     # 88 passed
+python3 scripts/e2e_v11.py                   # 服务运行中 + playwright（V1.1 新能力全链路）
+python3 scripts/e2e_full.py                  # V1.0 全链路（需较干净的演示账套）
+curl -s http://127.0.0.1:8790/api/eval        # 100 条评测结果
 ```
 
-## 明确未做（V1.1，详见 01 §3.2 / 04 §7）
+## 备份 / 恢复 / 导出
 
-发票 OFD/PDF/XML 解析与联网查验、银行流水导入与匹配、申报包与回执、固定资产/折旧、工资表导入、备份脚本、CSV/Beancount 导出、多用户权限、100 条全量 AI 评测。
+```bash
+scripts/backup.sh                             # POST /api/backup → data/backups/ai-ledger-backup-*.zip
+scripts/restore.sh ai-ledger-backup-xxxx.zip  # POST /api/restore（校验 sha256/完整性/审计链，先自动 pre-restore 备份）
+curl -s "http://127.0.0.1:8790/api/export?format=beancount" -o ledger.bean
+curl -s "http://127.0.0.1:8790/api/export?format=csv" -o ledger-csv.zip
+```
+
+## 明确未做（V1.1 之后，见 docs/06 §4 决策）
+
+多公司/多账套、多用户/权限（老板/会计/出纳）、电子税务局自动开票、银行回单/合同 OCR、库存；
+联网查验/申报/开票仍走「生成任务/申报包 → 人工 handoff → 记录结果/回执」而不自动提交。
 
 > 免责声明：本系统是记账/税务辅助工具，不替代会计责任与主管税务机关口径；正式申报前请核对电子税务局与 12366。

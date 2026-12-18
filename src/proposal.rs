@@ -30,6 +30,8 @@ pub struct NewProposalInput {
     #[serde(default)] pub policy_refs: Vec<String>,
     #[serde(default)] pub no_invoice_reason: Option<String>,
     #[serde(default)] pub invoice_no: Option<String>,
+    /// 额外载荷（如 depreciation 的 asset_id / period、payroll 的 group_id 等），原样并入 payload。
+    #[serde(flatten, default)] pub extra: serde_json::Map<String, Value>,
 }
 
 fn is_cash(code: &str) -> bool { let c = code.split('.').next().unwrap_or(code); c == "1001" || c == "1002" || c == "1012" }
@@ -143,13 +145,16 @@ pub fn create(conn: &Connection, input: NewProposalInput, source: &str, conversa
     let status = if blocked { "blocked" } else if !input.questions.is_empty() { "needs_info" } else { "ready" };
     let id = now_id(); let ts = now();
     let impact = compute_impact(conn, &input.lines);
-    let payload = json!({
+    let mut payload = json!({
         "kind": input.kind, "title": input.title, "date": input.date, "summary": input.summary,
         "lines": input.lines, "evidence": input.evidence, "assumptions": input.assumptions,
         "questions": input.questions, "confidence": input.confidence, "explanation": input.explanation,
         "policy_refs": input.policy_refs, "no_invoice_reason": input.no_invoice_reason,
         "invoice_no": input.invoice_no, "impact": impact
     });
+    if let Some(obj) = payload.as_object_mut() {
+        for (k, v) in &input.extra { if k != "impact" { obj.insert(k.clone(), v.clone()); } }
+    }
     conn.execute("INSERT INTO proposals (id, kind, status, title, payload_json, evidence_json, confidence, source, explanation, policy_refs_json, guard_json, version, conversation_id, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,1,?12,?13,?13)",
         params![id, input.kind, status, input.title, payload.to_string(), serde_json::to_string(&input.evidence)?, input.confidence, source, input.explanation, serde_json::to_string(&input.policy_refs)?, serde_json::to_string(&issues)?, conversation_id, ts])?;
     conn.execute("INSERT INTO proposal_versions (proposal_id, version, payload_json, created_at) VALUES (?1,1,?2,?3)", params![id, payload.to_string(), ts])?;
@@ -215,6 +220,8 @@ pub fn confirm(conn: &mut Connection, id: &str, actor: &str) -> Result<Voucher> 
     let voucher = ledger::post_voucher(conn, nv, actor)?;
     conn.execute("UPDATE proposals SET status = 'posted', decided_at = ?1, decided_by = ?2, voucher_id = ?3, voucher_ids_json = ?4, updated_at = ?1 WHERE id = ?5",
         params![now(), actor, voucher.id, json!([voucher.id]).to_string(), id])?;
+    // 确认后的业务钩子：折旧 / 摊销等把入账结果回写到业务台账（失败则整体回滚由调用方处理）。
+    crate::assets::after_confirm(conn, id, &input.kind, payload, &voucher.id, &voucher.no)?;
     if let Some(inv) = input.invoice_no.as_ref() {
         conn.execute("UPDATE invoices SET status = 'posted', voucher_id = ?1, proposal_id = ?2 WHERE invoice_no = ?3", params![voucher.id, id, inv]).ok();
     }

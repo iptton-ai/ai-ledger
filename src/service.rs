@@ -113,10 +113,20 @@ pub fn checklist(conn: &Connection, period: &str) -> Result<Value> {
         json!({"code": "trial", "title": "试算平衡", "ok": tb.balanced, "detail": format!("借方合计 ¥{} = 贷方合计 ¥{}", yuan(tb.total_debit_cents), yuan(tb.total_credit_cents)), "action": null}),
         json!({"code": "balance", "title": "资产负债表平衡", "ok": bs.balanced, "detail": format!("资产 ¥{} = 负债 ¥{} + 权益 ¥{}", yuan(bs.asset_total_cents), yuan(bs.liability_total_cents), yuan(bs.equity_total_cents)), "action": null}),
         json!({"code": "tax", "title": "税金估算已生成", "ok": true, "detail": format!("本季增值税及附加估算 ¥{}；企业所得税（累计）¥{}", yuan(ts["vat"]["total_tax_cents"].as_i64().unwrap_or(0)), yuan(ts["cit"]["tax_cents"].as_i64().unwrap_or(0))), "action": "tax"}),
-        json!({"code": "bank", "title": "银行对账", "ok": true, "detail": "未导入银行流水；V1.1 接入后做未达账项与余额调节表", "action": null}),
+        bank_check_item(conn),
     ];
     let can_close = status == "open" && pending == 0 && tb.balanced && bs.balanced;
     Ok(json!({"period": period, "status": status, "items": items, "can_close": can_close}))
+}
+
+fn bank_check_item(conn: &Connection) -> Value {
+    let total: i64 = conn.query_row("SELECT COUNT(*) FROM bank_transactions", [], |r| r.get(0)).unwrap_or(0);
+    let unmatched: i64 = conn.query_row("SELECT COUNT(*) FROM bank_transactions WHERE match_status = 'unmatched'", [], |r| r.get(0)).unwrap_or(0);
+    if total == 0 {
+        json!({"code": "bank", "title": "银行对账", "ok": true, "detail": "尚未导入银行流水；可在「银行」页导入 CSV / JSON / XLSX 后自动匹配", "action": "bank"})
+    } else {
+        json!({"code": "bank", "title": "银行流水已匹配", "ok": unmatched == 0, "detail": format!("{} 笔流水，{} 笔未匹配（未达账项）", total, unmatched), "action": "bank"})
+    }
 }
 
 pub fn yuan(cents: i64) -> String {

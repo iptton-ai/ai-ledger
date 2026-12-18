@@ -124,6 +124,86 @@ CREATE TABLE IF NOT EXISTS ai_runs (
   prompt_hash TEXT NOT NULL, mode TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0,
   latency_ms INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
 );
+
+-- ───────────── V1.1：发票查验 / 银行 / 申报包 / 资产 / 工资 / 预算 ─────────────
+CREATE TABLE IF NOT EXISTS invoice_verifications (
+  id TEXT PRIMARY KEY, invoice_id TEXT NOT NULL, method TEXT NOT NULL DEFAULT 'manual',
+  result TEXT NOT NULL, message TEXT NOT NULL DEFAULT '', evidence_json TEXT NOT NULL DEFAULT '[]',
+  verified_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bank_accounts (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, bank TEXT NOT NULL DEFAULT '', account_no TEXT NOT NULL DEFAULT '',
+  opening_cents INTEGER NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT 'CNY',
+  ledger_code TEXT NOT NULL DEFAULT '1002.01', is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bank_transactions (
+  id TEXT PRIMARY KEY, account_id TEXT NOT NULL, txn_date TEXT NOT NULL, direction TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0), balance_cents INTEGER,
+  counterparty TEXT NOT NULL DEFAULT '', memo TEXT NOT NULL DEFAULT '', bank_txn_no TEXT,
+  source_doc_id TEXT, imported_at TEXT NOT NULL, matched_voucher_id TEXT,
+  match_status TEXT NOT NULL DEFAULT 'unmatched', match_note TEXT NOT NULL DEFAULT '',
+  UNIQUE(account_id, bank_txn_no)
+);
+CREATE INDEX IF NOT EXISTS idx_bank_txn_account ON bank_transactions(account_id, txn_date);
+CREATE TABLE IF NOT EXISTS bank_reconciliations (
+  id TEXT PRIMARY KEY, account_id TEXT NOT NULL, period TEXT NOT NULL,
+  statement_balance_cents INTEGER NOT NULL, ledger_balance_cents INTEGER NOT NULL,
+  adjusted_bank_cents INTEGER NOT NULL, adjusted_book_cents INTEGER NOT NULL,
+  difference_cents INTEGER NOT NULL, detail_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL,
+  UNIQUE(account_id, period)
+);
+CREATE TABLE IF NOT EXISTS tax_packets (
+  id TEXT PRIMARY KEY, obligation_id TEXT, kind TEXT NOT NULL, period TEXT NOT NULL, title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'ready', fields_json TEXT NOT NULL DEFAULT '{}', steps_json TEXT NOT NULL DEFAULT '[]',
+  checklist_json TEXT NOT NULL DEFAULT '[]', notes TEXT NOT NULL DEFAULT '', flow_system TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, submitted_at TEXT
+);
+CREATE TABLE IF NOT EXISTS receipts (
+  id TEXT PRIMARY KEY, packet_id TEXT, obligation_id TEXT, name TEXT NOT NULL, receipt_no TEXT NOT NULL DEFAULT '',
+  amount_cents INTEGER NOT NULL DEFAULT 0, paid_at TEXT, note TEXT NOT NULL DEFAULT '',
+  doc_id TEXT, sha256 TEXT, filename TEXT, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS flows (
+  id TEXT PRIMARY KEY, system TEXT NOT NULL UNIQUE, name TEXT NOT NULL, url TEXT NOT NULL DEFAULT '',
+  script TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS fixed_assets (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT '电子设备', purchase_date TEXT NOT NULL,
+  original_cost_cents INTEGER NOT NULL, salvage_cents INTEGER NOT NULL DEFAULT 0, useful_life_months INTEGER NOT NULL,
+  method TEXT NOT NULL DEFAULT 'straight_line', accumulated_cents INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active', voucher_id TEXT, disposal_date TEXT, disposal_amount_cents INTEGER,
+  note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS depreciation_entries (
+  id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, period TEXT NOT NULL, amount_cents INTEGER NOT NULL,
+  voucher_id TEXT, proposal_id TEXT, created_at TEXT NOT NULL, UNIQUE(asset_id, period)
+);
+CREATE TABLE IF NOT EXISTS prepaid_items (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, total_cents INTEGER NOT NULL, start_period TEXT NOT NULL,
+  months INTEGER NOT NULL, expense_account TEXT NOT NULL DEFAULT '5602.02',
+  asset_account TEXT NOT NULL DEFAULT '1123', note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS amortization_entries (
+  id TEXT PRIMARY KEY, item_id TEXT NOT NULL, period TEXT NOT NULL, amount_cents INTEGER NOT NULL,
+  voucher_id TEXT, proposal_id TEXT, created_at TEXT NOT NULL, UNIQUE(item_id, period)
+);
+CREATE TABLE IF NOT EXISTS employees (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, position TEXT NOT NULL DEFAULT '', gross_cents INTEGER NOT NULL DEFAULT 0,
+  declared_wage_cents INTEGER NOT NULL DEFAULT 0, special_deduction_cents INTEGER NOT NULL DEFAULT 0,
+  deep_hukou INTEGER NOT NULL DEFAULT 1, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payroll_runs (
+  id TEXT PRIMARY KEY, period TEXT NOT NULL, employee_id TEXT NOT NULL, employee_name TEXT NOT NULL DEFAULT '',
+  gross_cents INTEGER NOT NULL, declared_wage_cents INTEGER NOT NULL, special_deduction_cents INTEGER NOT NULL DEFAULT 0,
+  personal_social_cents INTEGER NOT NULL, unit_social_cents INTEGER NOT NULL, iit_cents INTEGER NOT NULL,
+  net_cents INTEGER NOT NULL, months_elapsed INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'draft',
+  group_id TEXT, proposal_ids_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL,
+  UNIQUE(period, employee_id)
+);
+CREATE TABLE IF NOT EXISTS budgets (
+  id TEXT PRIMARY KEY, period TEXT NOT NULL, account_code TEXT NOT NULL, amount_cents INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, UNIQUE(period, account_code)
+);
 "#;
 
 pub fn now() -> String {

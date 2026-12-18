@@ -12,7 +12,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 1575251,
     "credit_cents": 0
    },
@@ -41,7 +41,7 @@
   "source": "migration:opc-tax-state",
   "lines": [
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 3500000,
     "credit_cents": 0
    },
@@ -65,7 +65,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 8000
    }
@@ -84,7 +84,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 19
    }
@@ -103,7 +103,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 179579
    }
@@ -122,7 +122,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 195830
    }
@@ -141,7 +141,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 447830
    }
@@ -179,7 +179,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 179579
    }
@@ -212,7 +212,7 @@
   "source": "migration:opc-tax-state",
   "lines": [
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 358,
     "credit_cents": 0
    },
@@ -236,7 +236,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 128000
    }
@@ -260,7 +260,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 179579
    }
@@ -279,12 +279,12 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 447830
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 447830
    }
@@ -303,7 +303,7 @@
     "credit_cents": 179579
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 179579,
     "credit_cents": 0
    },
@@ -318,7 +318,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 179579
    }
@@ -337,7 +337,7 @@
     "credit_cents": 179579
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 179579,
     "credit_cents": 0
    },
@@ -352,7 +352,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 179579
    }
@@ -496,7 +496,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 128000
    }
@@ -515,7 +515,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 10305
    }
@@ -539,7 +539,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 179579
    }
@@ -553,7 +553,7 @@
   "source": "migration:opc-tax-state",
   "lines": [
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 55,
     "credit_cents": 0
    },
@@ -672,7 +672,7 @@
   "source": "migration:opc-tax-state",
   "lines": [
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 360000,
     "credit_cents": 0
    },
@@ -691,7 +691,7 @@
   "source": "migration:opc-tax-state",
   "lines": [
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 1,
     "credit_cents": 0
    },
@@ -720,7 +720,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 179579
    }
@@ -739,7 +739,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 128000
    }
@@ -825,7 +825,7 @@
   "source": "migration:opc-tax-state",
   "lines": [
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 377,
     "credit_cents": 0
    },
@@ -844,7 +844,7 @@
   "source": "migration:opc-tax-state",
   "lines": [
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 332,
     "credit_cents": 0
    },
@@ -868,7 +868,7 @@
     "credit_cents": 19
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 19,
     "credit_cents": 0
    }
@@ -897,7 +897,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 687
    }
@@ -921,7 +921,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 179579
    }
@@ -983,7 +983,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 128000
    }
@@ -1099,7 +1099,7 @@
   "source": "migration:opc-tax-state",
   "lines": [
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 158273,
     "credit_cents": 0
    },
@@ -1109,7 +1109,7 @@
     "credit_cents": 158273
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 2830,
     "credit_cents": 0
    },
@@ -1119,7 +1119,7 @@
     "credit_cents": 2830
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 4578,
     "credit_cents": 0
    },
@@ -1148,7 +1148,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 179579
    }
@@ -1210,7 +1210,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 128000
    }
@@ -1263,7 +1263,7 @@
   "source": "migration:opc-tax-state",
   "lines": [
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 26083,
     "credit_cents": 0
    },
@@ -1273,7 +1273,7 @@
     "credit_cents": 26083
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 9905,
     "credit_cents": 0
    },
@@ -1283,7 +1283,7 @@
     "credit_cents": 9905
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 26865,
     "credit_cents": 0
    },
@@ -1312,7 +1312,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 179579
    }
@@ -1331,7 +1331,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 128000
    }
@@ -1388,12 +1388,12 @@
   "source": "migration:opc-tax-state",
   "lines": [
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 9,
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 29,
     "credit_cents": 0
    },
@@ -1451,7 +1451,7 @@
   "source": "migration:opc-tax-state",
   "lines": [
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 41725,
     "credit_cents": 0
    },
@@ -1461,7 +1461,7 @@
     "credit_cents": 41725
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 5717,
     "credit_cents": 0
    },
@@ -1480,12 +1480,12 @@
   "source": "migration:opc-tax-state",
   "lines": [
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 1000000,
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 480000,
     "credit_cents": 0
    },
@@ -1504,7 +1504,7 @@
   "source": "migration:opc-tax-state",
   "lines": [
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 258,
     "credit_cents": 0
    },
@@ -1528,7 +1528,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 128000
    }
@@ -1552,7 +1552,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 179795
    }
@@ -1719,7 +1719,7 @@
   "source": "migration:opc-tax-state",
   "lines": [
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 140000,
     "credit_cents": 0
    },
@@ -1729,7 +1729,7 @@
     "credit_cents": 140000
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 36165,
     "credit_cents": 0
    },
@@ -1753,7 +1753,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 128000
    }
@@ -1777,7 +1777,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 931
    }
@@ -1801,7 +1801,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 198445
    }
@@ -1849,7 +1849,7 @@
     "credit_cents": 58162
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 500000
    }
@@ -1868,42 +1868,42 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 10000
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 20000
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 20000
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 20000
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 50000
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 20000,
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 20000,
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 9147,
     "credit_cents": 0
    },
@@ -2014,7 +2014,7 @@
   "source": "migration:opc-tax-state",
   "lines": [
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 5000000,
     "credit_cents": 0
    },
@@ -2033,7 +2033,7 @@
   "source": "migration:opc-tax-state",
   "lines": [
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 21194,
     "credit_cents": 0
    },
@@ -2043,7 +2043,7 @@
     "credit_cents": 21194
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 3430,
     "credit_cents": 0
    },
@@ -2053,7 +2053,7 @@
     "credit_cents": 3430
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 630000,
     "credit_cents": 0
    },
@@ -2077,7 +2077,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 128000
    }
@@ -2096,7 +2096,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 1670683
    }
@@ -2120,52 +2120,52 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 198445
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 18375
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 18650
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 18375
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 18650
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 18650
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 18375
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 18375
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 18375
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 18375
    }
@@ -2213,7 +2213,7 @@
     "credit_cents": 58162
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 500000
    }
@@ -2232,7 +2232,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 2
    }
@@ -2251,7 +2251,7 @@
     "credit_cents": 2
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 2,
     "credit_cents": 0
    }
@@ -2270,7 +2270,7 @@
     "credit_cents": 0
    },
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 0,
     "credit_cents": 15000
    }
@@ -2303,7 +2303,7 @@
   "source": "migration:opc-tax-state",
   "lines": [
    {
-    "account": "1002",
+    "account": "1002.01",
     "debit_cents": 2000000,
     "credit_cents": 0
    },

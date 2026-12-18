@@ -134,7 +134,9 @@ pub fn post_voucher(conn: &mut Connection, input: NewVoucher, actor: &str) -> Re
     if !errors.is_empty() { bail!("invalid_entry: {}", errors.join("；")); }
     let period = input.date[0..7].to_string();
     ensure_period(conn, &period)?;
-    if period_status(conn, &period) == "closed" { bail!("period_closed: {} 已结账，禁止过账；请先重开期间", period); }
+    // 年末结转凭证（source='close'）允许在已结账的 12 月过账；其他任何凭证仍被期间锁定拦截。
+    let is_close_entry = input.source.as_deref() == Some("close");
+    if period_status(conn, &period) == "closed" && !is_close_entry { bail!("period_closed: {} 已结账，禁止过账；请先重开期间", period); }
     if input.evidence.is_empty() && input.no_invoice_reason.as_deref().unwrap_or("").trim().is_empty() {
         bail!("evidence_required: 过账必须有依据（evidence）或明确标记 no_invoice_reason");
     }
@@ -292,7 +294,12 @@ pub fn balance_sheet(conn: &Connection, period: &str) -> Result<BalanceSheet> {
     let asset_total: i64 = assets.iter().map(|l| l.amount_cents).sum();
     let liability_total: i64 = liabilities.iter().map(|l| l.amount_cents).sum();
     let equity_accounts_total: i64 = equity.iter().map(|l| l.amount_cents).sum();
-    let current_year_profit = ytd_net_profit(conn, period)?;
+    // 年末结转后，本年利润已结转到 3103/3104 科目余额里，不能再叠加计算本年利润（否则权益重复计算）。
+    let year_from = format!("{}-01", &period[0..4]); let year_to = format!("{}-12", &period[0..4]);
+    let has_close: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM vouchers WHERE source = 'close' AND status IN ('posted','reversed') AND date <= ?1 AND period >= ?2 AND period <= ?3",
+        params![as_of, year_from, year_to], |r| r.get(0)).unwrap_or(0);
+    let current_year_profit = if has_close > 0 { 0 } else { ytd_net_profit(conn, period)? };
     let equity_total = equity_accounts_total + current_year_profit;
     Ok(BalanceSheet { period: period.to_string(), as_of, assets, liabilities, equity, asset_total_cents: asset_total,
         liability_total_cents: liability_total, equity_total_cents: equity_total, current_year_profit_cents: current_year_profit,
@@ -344,7 +351,60 @@ pub fn close_period(conn: &mut Connection, period: &str, actor: &str) -> Result<
 pub fn reopen_period(conn: &mut Connection, period: &str, reason: &str, actor: &str) -> Result<Value> {
     if reason.trim().is_empty() { bail!("reason_required: 重开期间必须填写原因"); }
     if period_status(conn, period) != "closed" { bail!("not_closed: {} 当前不是已结账状态", period); }
+    let has_close: i64 = conn.query_row("SELECT COUNT(*) FROM vouchers WHERE source = 'close' AND period LIKE ?1", params![format!("{}-%", &period[0..4])], |r| r.get(0)).unwrap_or(0);
+    if has_close > 0 { bail!("year_closed: {} 年已做年末结转，不能重开期间；如需调整请先冲销结转凭证", &period[0..4]); }
     conn.execute("UPDATE periods SET status = 'open', reopened_at = ?1, reopen_reason = ?2 WHERE period = ?3", params![now(), reason, period])?;
     append_event(conn, actor, "period.reopen", "period", period, &json!({"period": period, "reason": reason}))?;
     Ok(json!({"period": period, "status": "open"}))
+}
+
+/// 年末结转：把本年全部收入/费用类科目余额结转到 3103 本年利润，再把 3103 转入 3104 利润分配。
+/// 前提：当年 12 个月都已结账；只允许做一次；结转凭证 source='close'（报表的利润表/本年累计会排除它）。
+pub fn close_year(conn: &mut Connection, year: &str, actor: &str) -> Result<Value> {
+    if year.len() != 4 || year.parse::<i32>().is_err() { bail!("invalid_arguments: year 应为 YYYY"); }
+    let mut open_months = Vec::new();
+    for m in 1..=12 {
+        let p = format!("{}-{:02}", year, m);
+        if period_status(conn, &p) != "closed" { open_months.push(p); }
+    }
+    if !open_months.is_empty() { bail!("period_open: 请先完成 12 月结账再年结（未结账期间：{}）", open_months.join("、")); }
+    let existing: i64 = conn.query_row("SELECT COUNT(*) FROM vouchers WHERE source = 'close' AND period >= ?1 AND period <= ?2", params![format!("{}-01", year), format!("{}-12", year)], |r| r.get(0))?;
+    if existing > 0 { bail!("already_closed: {} 年已做年末结转", year); }
+    let map = account_map(conn)?;
+    let from = format!("{}-01-01", year); let to = format!("{}-12-31", year);
+    let mut stmt = conn.prepare("SELECT l.account_code, SUM(l.debit_cents), SUM(l.credit_cents) FROM voucher_lines l JOIN vouchers v ON v.id = l.voucher_id WHERE v.status IN ('posted','reversed') AND v.date >= ?1 AND v.date <= ?2 AND v.source <> 'close' GROUP BY l.account_code")?;
+    let rows: Vec<(String, i64, i64)> = stmt.query_map(params![from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.filter_map(|r| r.ok()).collect();
+    drop(stmt);
+    let mut rev: HashMap<String, i64> = HashMap::new(); let mut exp: HashMap<String, i64> = HashMap::new();
+    for (code, d, c) in rows {
+        let top = top_code(&code).to_string();
+        match map.get(&top).map(|a| a.kind.as_str()) {
+            Some("revenue") => { let net = c - d; if net != 0 { *rev.entry(top).or_insert(0) += net; } }
+            Some("expense") => { let net = d - c; if net != 0 { *exp.entry(top).or_insert(0) += net; } }
+            _ => {}
+        }
+    }
+    let mut lines: Vec<LineInput> = Vec::new();
+    let mut rev_total = 0i64; let mut exp_total = 0i64;
+    let mut keys: Vec<String> = rev.keys().cloned().collect(); keys.sort();
+    for k in keys { let v = rev[&k]; if v > 0 { rev_total += v; lines.push(LineInput { account: k, debit_cents: v, credit_cents: 0, memo: Some("年末结转收入".into()), aux: None }); } }
+    let mut keys: Vec<String> = exp.keys().cloned().collect(); keys.sort();
+    for k in keys { let v = exp[&k]; if v > 0 { exp_total += v; lines.push(LineInput { account: k, debit_cents: 0, credit_cents: v, memo: Some("年末结转费用".into()), aux: None }); } }
+    let profit = rev_total - exp_total;
+    if profit > 0 { lines.push(LineInput { account: "3103".into(), debit_cents: 0, credit_cents: profit, memo: Some("本年利润".into()), aux: None }); }
+    else if profit < 0 { lines.push(LineInput { account: "3103".into(), debit_cents: -profit, credit_cents: 0, memo: Some("本年亏损".into()), aux: None }); }
+    let evidence = vec![json!({"type": "year_end_close", "year": year, "revenue_cents": rev_total, "expense_cents": exp_total, "net_profit_cents": profit})];
+    let v1 = post_voucher(conn, NewVoucher { date: to.clone(), summary: format!("年末结转 {} 本年利润", year), lines, evidence: evidence.clone(), no_invoice_reason: Some("年末结转本年利润".into()), source: Some("close".into()), proposal_id: None }, actor)?;
+    let mut out_vouchers = vec![v1.no.clone()];
+    if profit != 0 {
+        let (d, c) = if profit > 0 { (profit, 0) } else { (0, -profit) };
+        let lines2 = vec![
+            LineInput { account: "3103".into(), debit_cents: d, credit_cents: c, memo: Some("结转本年利润".into()), aux: None },
+            LineInput { account: "3104".into(), debit_cents: c, credit_cents: d, memo: Some("利润分配—未分配利润".into()), aux: None },
+        ];
+        let v2 = post_voucher(conn, NewVoucher { date: to.clone(), summary: format!("结转 {} 本年利润至利润分配", year), lines: lines2, evidence: evidence.clone(), no_invoice_reason: Some("年末结转利润分配".into()), source: Some("close".into()), proposal_id: None }, actor)?;
+        out_vouchers.push(v2.no.clone());
+    }
+    append_event(conn, actor, "period.year_end_close", "period", year, &json!({"year": year, "revenue_cents": rev_total, "expense_cents": exp_total, "net_profit_cents": profit, "vouchers": out_vouchers}))?;
+    Ok(json!({"year": year, "revenue_cents": rev_total, "expense_cents": exp_total, "net_profit_cents": profit, "vouchers": out_vouchers}))
 }
