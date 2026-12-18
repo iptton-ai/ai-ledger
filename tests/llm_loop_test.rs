@@ -83,3 +83,45 @@ async fn llm_loop_flags_numbers_not_found_in_tool_results() {
     let warnings = r["reply"]["meta"]["warnings"].as_array().unwrap();
     assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("999.00")), "{:?}", warnings);
 }
+
+#[derive(Clone)]
+struct CaptureState { seen: Arc<Mutex<Vec<Value>>> }
+
+async fn capture_handler(State(st): State<CaptureState>, Json(body): Json<Value>) -> Json<Value> {
+    st.seen.lock().unwrap().push(body);
+    Json(json!({"choices": [{"message": {"role": "assistant", "content": "好的"}}], "usage": {"total_tokens": 5}}))
+}
+
+#[tokio::test]
+async fn llm_request_includes_current_user_message() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let app = Router::new().route("/v1/chat/completions", post(capture_handler)).with_state(CaptureState { seen: seen.clone() });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+    let st = test_state(format!("http://{}/v1", addr));
+    let r = ai::chat(&st, ChatRequest { conversation_id: None, message: "这个月要交什么税？".into(), period: Some("2026-12".into()) }).await.unwrap();
+    assert_eq!(r["mode"], "llm");
+    let seen = seen.lock().unwrap();
+    let msgs = seen[0]["messages"].as_array().unwrap();
+    let last_user = msgs.iter().rev().find(|m| m["role"] == "user").expect("请求里必须带当前用户消息，否则厂商返回 HTTP 400");
+    assert_eq!(last_user["content"], "这个月要交什么税？");
+}
+
+async fn bad_request_handler() -> (axum::http::StatusCode, Json<Value>) {
+    (axum::http::StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "messages is empty"}})))
+}
+
+#[tokio::test]
+async fn llm_http_error_surfaces_provider_detail() {
+    let app = Router::new().route("/v1/chat/completions", post(bad_request_handler));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+    let st = test_state(format!("http://{}/v1", addr));
+    let r = ai::chat(&st, ChatRequest { conversation_id: None, message: "这个月要交什么税？".into(), period: Some("2026-12".into()) }).await.unwrap();
+    let text = r["reply"]["content"].as_str().unwrap();
+    assert!(text.contains("HTTP 400"), "{}", text);
+    assert!(text.contains("messages is empty"), "{}", text);
+}
+

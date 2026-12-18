@@ -348,7 +348,8 @@ pub async fn chat(state: &AppState, req: ChatRequest) -> Result<Value> {
         };
         conn.execute("INSERT INTO messages (id, conversation_id, role, msg_type, content, status, created_at) VALUES (?1,?2,'user','text',?3,'done',?4)", rusqlite::params![short_id("msg"), conv_id, message, now()])?;
         conn.execute("UPDATE conversations SET last_message_at = ?1, period = ?2 WHERE id = ?3", rusqlite::params![now(), period, conv_id])?;
-        let mut stmt = conn.prepare("SELECT role, content FROM messages WHERE conversation_id = ?1 AND msg_type IN ('text','assistant') ORDER BY created_at ASC, rowid ASC LIMIT 20")?;
+        // 失败提示（「模型调用失败…」）不是模型说过的话，带进历史会污染上下文，直接跳过。
+        let mut stmt = conn.prepare("SELECT role, content FROM messages WHERE conversation_id = ?1 AND msg_type IN ('text','assistant') AND NOT (role = 'assistant' AND (content LIKE '模型调用失败%' OR content LIKE '模型客户端初始化失败%')) ORDER BY created_at ASC, rowid ASC LIMIT 20")?;
         let hist: Vec<(String, String)> = stmt.query_map(rusqlite::params![conv_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.filter_map(|r| r.ok()).collect();
         let hist = hist[..hist.len().saturating_sub(1)].to_vec(); // 去掉刚插入的当前用户消息
         let company = company_json(&conn);
@@ -594,6 +595,9 @@ async fn run_llm(state: &AppState, cfg: &AiConfig, conv_id: &str, history: &[(St
         if role == "user" { messages.push(json!({"role": "user", "content": content})); }
         else if role == "assistant" { messages.push(json!({"role": "assistant", "content": content})); }
     }
+    // 当前这一句用户消息：history 已把它排除（见 chat() 的 hist[..len-1]），必须在这里补上，
+    // 否则首次对话发给模型的只有两条 system 消息 → 部分厂商直接 HTTP 400（缺少 user message）。
+    messages.push(json!({"role": "user", "content": user_msg}));
     let mut tokens = 0i64; let mut proposals: Vec<Value> = Vec::new(); let mut tool_calls_out: Vec<Value> = Vec::new(); let mut final_text = String::new();
     let mut all_tool_text = String::new();
 
@@ -601,7 +605,22 @@ async fn run_llm(state: &AppState, cfg: &AiConfig, conv_id: &str, history: &[(St
         let body = json!({"model": cfg.model, "messages": messages, "tools": tool_defs(), "tool_choice": "auto", "temperature": 0.1});
         let resp = client.post(format!("{}/chat/completions", base.trim_end_matches('/'))).header("Authorization", format!("Bearer {}", api_key)).header("Content-Type", "application/json").json(&body).send().await;
         let v: Value = match resp {
-            Ok(r) => { let status = r.status(); let parsed: Value = r.json().await.unwrap_or(Value::Null); if !status.is_success() { final_text = format!("模型调用失败（HTTP {}）。请检查 AI_LEDGER_LLM_* 配置；本次未生成提案。", status.as_u16()); break; } parsed }
+            Ok(r) => {
+                let status = r.status();
+                let text = r.text().await.unwrap_or_default();
+                let parsed: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+                if !status.is_success() {
+                    let detail = parsed["error"]["message"].as_str().or_else(|| parsed["message"].as_str()).unwrap_or("");
+                    eprintln!("[ai] chat completion failed: HTTP {} {}", status.as_u16(), text.chars().take(500).collect::<String>());
+                    final_text = if detail.is_empty() {
+                        format!("模型调用失败（HTTP {}）。请检查「设置 → 模型配置」。本次未生成提案。", status.as_u16())
+                    } else {
+                        format!("模型调用失败（HTTP {}）：{}。本次未生成提案。", status.as_u16(), detail.chars().take(300).collect::<String>())
+                    };
+                    break;
+                }
+                parsed
+            }
             Err(e) => { final_text = format!("模型调用失败：{}。本次未生成提案。", e); break; }
         };
         tokens += v["usage"]["total_tokens"].as_i64().unwrap_or(0);
