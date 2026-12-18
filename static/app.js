@@ -79,6 +79,21 @@ const ICONS = {
   ,bank: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h18M5 10v8M9 10v8M15 10v8M19 10v8M3 21h18M12 3l9 5H3z"/></svg>'
   ,assets: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 012-2h4a2 2 0 012 2v2M3 13h18"/></svg>'
   ,payroll: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 2.5-5 6-5s6 2 6 5"/><path d="M16 5a3 3 0 010 6M21 20c0-2-1-3.5-3-4.5"/></svg>'
+  ,plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>'
+  ,check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>'
+  ,chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>'
+  ,arrowUp: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>'
+  ,arrowDown: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>'
+  ,pencil: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L20 8l-4-4L4 16z"/><path d="M14 6l4 4"/></svg>'
+  ,trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>'
+  ,copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 012-2h8"/></svg>'
+  ,edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L20 8l-4-4L4 16z"/><path d="M14 6l4 4"/></svg>'
+  ,branch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10M6 12c6 0 8-1 10-3"/></svg>'
+  ,refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 10-2 6"/><path d="M20 5v6h-6"/></svg>'
+  ,stop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>'
+  ,list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>'
+  ,search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>'
+  ,warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l9 16H3z"/><path d="M12 10v5M12 17.5v.5"/></svg>'
 };
 
 const NAV = [
@@ -137,12 +152,6 @@ function updateNavBadge(){
   const n = S.dashboard ? S.dashboard.pending_count : 0;
   if (n > 0) { b.textContent = n; b.classList.remove('hidden'); } else { b.classList.add('hidden'); }
 }
-function buildPeriodSelect(){
-  const sel = $('#period-select');
-  sel.innerHTML = (S.boot.periods || []).map(p => '<option value="' + p.period + '">' + periodLabel(p.period) + (p.status === 'closed' ? ' · 已结账' : '') + '</option>').join('');
-  sel.value = S.period;
-  sel.onchange = () => { S.period = sel.value; localStorage.setItem('ai-ledger-period', S.period); S.taxOverride = {special:0, unissued:0}; renderRoute(); };
-}
 function buildSideFoot(){
   const c = S.boot.company;
   $('#side-foot').innerHTML = '<b>' + esc(c.name) + '</b>' + (c.taxpayer_type === 'small_scale' ? '小规模纳税人' : esc(c.taxpayer_type)) + ' · ' + periodLabel(S.period) + '<br><span style="opacity:.7">' + esc(S.boot.ai.prompt_version) + '</span>';
@@ -179,10 +188,16 @@ async function renderRoute(){
   const view = segs[0] || 'today';
   const param = segs.slice(1).join('/');
   S.view = view; S.param = param;
+  document.body.classList.toggle('chat-mode', view === 'chat');
+  if (view !== 'chat') {
+    if (S.chatTimer) { clearInterval(S.chatTimer); S.chatTimer = null; }
+    if (S.activePoll) { clearInterval(S.activePoll); S.activePoll = null; }
+  }
   $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.view === view));
   const titles = {today:'今天', inbox:'收件箱', ledger:'账本', bank:'银行', reports:'报表', tax:'税务', assets:'资产', payroll:'工资', close:'月结', chat:'对话', settings:'设置'};
   $('#page-title').textContent = titles[view] || '今天';
   buildSideFoot();
+  buildPeriodSelect();
   const root = $('#view');
   root.innerHTML = '<div class="loading">正在加载…</div>';
   try {
@@ -231,14 +246,25 @@ async function viewToday(root){
   input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
 }
 
+let quickBusy = false;
 async function quickSend(text){
   // 先建会话再发（有 conv id 才能停止 / 刷新后恢复 active）
+  if (quickBusy) return;
+  // 空会话里点预设问题：直接接着这个会话聊，不另开新对话
+  if (S.view === 'chat' && S.chatConvId && S.chatDetail && !(S.chatDetail.messages || []).length) {
+    await sendChat(text, S.chatConvId);
+    return;
+  }
+  quickBusy = true;
+  let cid = null;
   try {
     const c = await api('/api/conversations', { method:'POST', body:{ title: text.slice(0,22), period: S.period } });
-    history.pushState(null, '', '#/chat/' + c.conversation.id);
+    cid = c.conversation.id;
+    history.pushState(null, '', '#/chat/' + cid);
     await renderRoute();
-    await sendChat(text, c.conversation.id);
-  } catch(e) { toast(e.message, 'err'); }
+  } catch(e) { quickBusy = false; toast(e.message, 'err'); return; }
+  quickBusy = false;
+  await sendChat(text, cid);
 }
 
 function voucherTable(vs){
@@ -454,57 +480,302 @@ async function viewClose(root){
 }
 
 /* ───────────────────────── 对话 ───────────────────────── */
-function composerHtml(){
-  return '<div class="chat-composer"><div class="quick-wrap"><textarea id="chat-input" rows="1" placeholder="继续说一句，例如：这笔算差旅费" autocomplete="off"></textarea><button class="send-btn" id="chat-send" title="发送（Enter）" aria-label="发送">↑</button></div><div class="tiny mt8" style="padding-left:4px">AI 只提案，确认后才入账 · Enter 发送 · Shift+Enter 换行 · 当前上下文：' + periodLabel(S.period) + ' 账套</div></div>';
+
+/* 浮层菜单：顶部期间下拉 / 对话操作 / 提问导航 / 窄屏对话列表 */
+let POP = null;
+function popClose(){
+  if (!POP) return;
+  try { POP.anchor.setAttribute('aria-expanded', 'false'); } catch(e) {}
+  POP.el.remove(); POP = null;
+}
+function popOpen(anchor, html, cls){
+  if (POP && POP.anchor === anchor) { popClose(); return null; }
+  popClose();
+  const el = document.createElement('div');
+  el.className = 'popover ' + (cls || '');
+  el.setAttribute('role', 'menu');
+  el.innerHTML = html;
+  document.body.appendChild(el);
+  const r = anchor.getBoundingClientRect();
+  const w = el.offsetWidth, h = el.offsetHeight;
+  let left = r.left;
+  if (left + w > innerWidth - 10) left = innerWidth - w - 10;
+  if (left < 10) left = 10;
+  let top = r.bottom + 6;
+  if (top + h > innerHeight - 10) {
+    const above = r.top - h - 6;
+    top = above >= 10 ? above : Math.max(10, innerHeight - h - 10);
+  }
+  el.style.left = Math.round(left) + 'px';
+  el.style.top = Math.round(top) + 'px';
+  POP = { el: el, anchor: anchor };
+  anchor.setAttribute('aria-expanded', 'true');
+  requestAnimationFrame(function(){ if (POP && POP.el === el) { const f = el.querySelector('.pop-item.selected') || el.querySelector('.pop-item'); if (f) f.focus(); } });
+  return el;
+}
+function popItem(act, label, opts){
+  opts = opts || {};
+  return '<button type="button" class="pop-item' + (opts.cls ? ' ' + opts.cls : '') + '" data-act="' + act + '"' + (opts.attrs || '') + ' role="menuitem">' + (opts.ico || '') + '<span class="grow">' + label + '</span>' + (opts.right || '') + '</button>';
+}
+document.addEventListener('pointerdown', function(e){
+  if (!POP) return;
+  if (POP.el.contains(e.target) || POP.anchor.contains(e.target)) return;
+  popClose();
+}, true);
+document.addEventListener('keydown', function(e){
+  if (e.key === 'Escape') {
+    if (POP) { const a = POP.anchor; popClose(); try { a.focus(); } catch(err) {} return; }
+    const mr = document.querySelector('#modal-root');
+    if (mr && mr.innerHTML.trim()) { closeModal(); return; }
+  }
+  if (POP && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    const items = Array.prototype.slice.call(POP.el.querySelectorAll('.pop-item'));
+    if (!items.length) return;
+    let i = items.indexOf(document.activeElement);
+    i = e.key === 'ArrowDown' ? i + 1 : i - 1;
+    if (i < 0) i = items.length - 1;
+    if (i >= items.length) i = 0;
+    items[i].focus(); e.preventDefault();
+  }
+});
+document.addEventListener('click', function(e){
+  if (POP && e.target && e.target.closest && e.target.closest('.popover a')) popClose();
+});
+
+function periodMenuHtml(){
+  const list = (S.boot.periods || []).slice().sort(function(a, b){ return a.period < b.period ? 1 : -1; });
+  return '<div class="pop-title">账套期间</div>' + list.map(function(p){
+    const sel = p.period === S.period;
+    return '<button type="button" class="pop-item' + (sel ? ' selected' : '') + '" data-act="period-pick" data-period="' + esc(p.period) + '" role="menuitemradio" aria-checked="' + (sel ? 'true' : 'false') + '">' +
+      '<span class="grow">' + periodLabel(p.period) + (p.status === 'closed' ? '<span class="pop-sub">已结账</span>' : '') + '</span>' +
+      (sel ? '<span class="check">' + ICONS.check + '</span>' : '') + '</button>';
+  }).join('');
+}
+function buildPeriodSelect(){
+  const label = $('#period-label'), btn = $('#period-btn');
+  if (!label || !btn) return;
+  const cur = (S.boot.periods || []).find(function(p){ return p.period === S.period; });
+  label.textContent = periodLabel(S.period) + (cur && cur.status === 'closed' ? ' · 已结账' : '');
+  btn.onclick = function(){ popOpen(btn, periodMenuHtml(), 'period-pop'); };
+}
+
+function stripMd(s){
+  return String(s == null ? '' : s)
+    .replace(/\u0060\u0060\u0060[\s\S]*?\u0060\u0060\u0060/g, ' ')
+    .replace(/\u0060([^\u0060]*)\u0060/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^\s*[-*•]\s+/gm, '')
+    .replace(/^\s*\d+[.)]\s+/gm, '')
+    .replace(/\|/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+function convTimeLabel(iso){
+  if (!iso) return '';
+  const d = String(iso).slice(0, 10);
+  const now = new Date();
+  const pad = function(n){ return String(n).padStart(2, '0'); };
+  const today = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+  const y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const yday = y.getFullYear() + '-' + pad(y.getMonth() + 1) + '-' + pad(y.getDate());
+  if (d === today) return String(iso).slice(11, 16);
+  if (d === yday) return '昨天';
+  if (d.slice(0, 4) === String(now.getFullYear())) return Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10));
+  return d;
+}
+function convGroupLabel(iso){
+  const d = String(iso || '').slice(0, 10); if (!d) return '更早';
+  const now = new Date();
+  const t = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const dd = new Date(d + 'T00:00:00').getTime();
+  const diff = Math.round((t - dd) / 86400000);
+  if (diff <= 0) return '今天';
+  if (diff === 1) return '昨天';
+  if (diff <= 7) return '近 7 天';
+  return '更早';
+}
+function chatDayLabel(day){
+  const now = new Date();
+  const pad = function(n){ return String(n).padStart(2, '0'); };
+  const today = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+  const parts = day.split('-');
+  let txt = Number(parts[1]) + ' 月 ' + Number(parts[2]) + ' 日';
+  if (day === today) txt = '今天 · ' + txt;
+  else if (String(now.getFullYear()) !== parts[0]) txt = parts[0] + ' 年 ' + txt;
+  return '<div class="chat-day"><span>' + txt + '</span></div>';
+}
+function fmtMs(ms){ ms = Number(ms || 0); return ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' 秒'; }
+function chatDraftKey(){ return 'ai-ledger-chat-draft:' + (S.chatConvId || 'new'); }
+
+function convSidebarHtml(activeId){
+  const groups = ['今天', '昨天', '近 7 天', '更早'];
+  const by = {};
+  groups.forEach(function(g){ by[g] = []; });
+  (S.conversations || []).forEach(function(c){
+    const g = convGroupLabel(c.last_message_at || c.created_at);
+    (by[g] || by['更早']).push(c);
+  });
+  let list = '';
+  groups.forEach(function(g){
+    if (!by[g].length) return;
+    list += '<div class="conv-group">' + g + '</div>';
+    by[g].forEach(function(c){
+      const active = c.id === activeId;
+      const preview = stripMd(c.last_message || '') || '还没有消息';
+      const flags = (c.active ? '<span class="conv-flag"><span class="dot"></span>生成中</span>' : '') + (c.pending ? '<span class="conv-flag pending">待确认 ' + c.pending + '</span>' : '');
+      list += '<a class="conv-item' + (active ? ' active' : '') + '" href="#/chat/' + esc(c.id) + '">' +
+        '<div class="conv-row"><span class="ct">' + esc(c.title || '新对话') + '</span><span class="conv-time">' + esc(convTimeLabel(c.last_message_at || c.created_at)) + '</span></div>' +
+        '<div class="cs">' + esc(preview) + '</div>' +
+        (flags ? '<div class="conv-flags">' + flags + '</div>' : '') +
+        '<button type="button" class="conv-more" data-act="conv-menu" data-id="' + esc(c.id) + '" aria-label="对话操作" title="对话操作">⋯</button>' +
+        '</a>';
+    });
+  });
+  return '<aside class="conv-col"><div class="conv-head"><span class="conv-head-title">对话记录</span><button type="button" class="new-chat-btn" data-act="new-chat">' + ICONS.plus + '新对话</button></div><div class="conv-list" id="conv-list">' + (list || '<div class="conv-empty">还没有对话。<br>在右侧输入一句话开始吧。</div>') + '</div></aside>';
+}
+function chatHeadHtml(detail){
+  const conv = detail ? detail.conversation : null;
+  const msgs = detail ? (detail.messages || []) : [];
+  const userCount = msgs.filter(function(m){ return m.role === 'user'; }).length;
+  const sub = [];
+  sub.push(periodLabel((conv && conv.period) || S.period) + ' 账套');
+  if (msgs.length) sub.push(msgs.length + ' 条消息');
+  if (detail && detail.active) sub.push('<span class="gen-flag"><span class="dot"></span>正在生成</span>');
+  else if (conv && msgs.length && conv.last_message_at) sub.push('更新于 ' + esc(String(conv.last_message_at).slice(11, 16)));
+  let actions = '';
+  if (detail) {
+    if (userCount >= 3) actions += '<button type="button" class="ghost-btn" data-act="chat-toc" aria-haspopup="menu" aria-expanded="false" title="按提问跳转">' + ICONS.list + '<span class="ghost-label">提问 ' + userCount + '</span></button>';
+    actions += '<button type="button" class="ghost-btn" data-act="conv-rename" title="重命名对话">' + ICONS.pencil + '<span class="ghost-label">重命名</span></button>';
+    actions += '<button type="button" class="ghost-btn danger" data-act="conv-archive" title="删除对话">' + ICONS.trash + '<span class="ghost-label">删除</span></button>';
+  }
+  return '<div class="chat-head"><div class="chat-head-main"><div class="chat-title">' + esc(conv ? conv.title : '新对话') + '</div><div class="chat-sub">' + sub.join(' · ') + '</div></div>' +
+    '<div class="chat-head-actions">' +
+      '<button type="button" class="ghost-btn conv-toggle" data-act="conv-list-pop" aria-haspopup="menu" aria-expanded="false" title="历史对话">' + ICONS.chat + '<span>对话</span></button>' +
+      (detail ? '<button type="button" class="ghost-btn new-chat-mobile" data-act="new-chat" title="新对话" aria-label="新对话">' + ICONS.plus + '</button>' : '') +
+      actions +
+    '</div></div>';
+}
+function chatSuggestions(){
+  const m = S.period ? Number(S.period.slice(5)) : 12;
+  return [
+    { q: '这个月要交什么税？', s: '增值税、企业所得税与申报期限', ico: 'tax' },
+    { q: '帮我看看今年的利润', s: '利润表、资产负债表与本年累计', ico: 'reports' },
+    { q: m + ' 月工资还是 5000', s: '社保、个税与实发工资测算', ico: 'payroll' },
+    { q: '帮我月结', s: '月结检查清单与未结事项', ico: 'close' },
+    { q: '查一下最近 5 张凭证', s: '按期间、科目或关键词翻账', ico: 'ledger' },
+    { q: '账上还有多少没平的？', s: '往来挂账与余额核对', ico: 'search' }
+  ];
 }
 function renderChatEmpty(){
-  return '<div class="chat-empty"><div style="font-size:17px;font-weight:600;color:var(--ink)">说一句话，或把发票拖进来</div><div class="tiny mt8">账房会先查账、查政策、算税，再给你一份可确认的提案。</div><div class="chips"><button class="chip" data-act="quick" data-text="这个月要交什么税？">这个月要交什么税？</button><button class="chip" data-act="quick" data-text="账上还有多少没平的？">账上还有多少没平的？</button><button class="chip" data-act="quick" data-text="帮我看看今年的利润">帮我看看今年的利润</button><button class="chip" data-act="quick" data-text="查一下最近 5 张凭证">查一下最近 5 张凭证</button></div></div>' + composerHtml();
+  const cards = chatSuggestions().map(function(x){
+    return '<button type="button" class="suggest-card" data-act="quick" data-text="' + esc(x.q) + '"><span class="suggest-ico">' + (ICONS[x.ico] || ICONS.chat) + '</span><span class="suggest-body"><span class="suggest-t">' + esc(x.q) + '</span><span class="suggest-s">' + esc(x.s) + '</span></span></button>';
+  }).join('');
+  return '<div class="chat-empty"><div class="chat-empty-inner">' +
+    '<div class="chat-empty-mark">账</div>' +
+    '<h2>今天想查点什么？</h2>' +
+    '<p>我会先查账本、政策与算税工具，再回答你。入账只出提案，确认后才记账。</p>' +
+    '<div class="suggest-grid">' + cards + '</div>' +
+    '<div class="chat-empty-foot"><span>也可以把数电票传到收件箱</span><span>·</span><a href="#/inbox">去收件箱 →</a></div>' +
+    '</div></div>';
+}
+function composerHtml(){
+  return '<div class="chat-composer"><div class="composer-inner"><div class="composer-box">' +
+    '<textarea id="chat-input" rows="1" placeholder="问账房任何问题，例如：这笔算差旅费吗？" autocomplete="off" aria-label="输入消息"></textarea>' +
+    '<button type="button" class="send-btn" id="chat-send" title="发送（Enter）" aria-label="发送">' + ICONS.arrowUp + '</button>' +
+    '</div><div class="composer-hint"><span class="composer-hint-left">AI 只提案，确认后才入账<span class="ctx-chip">当前账套 · ' + periodLabel(S.period) + '</span></span><span class="composer-hint-right">Enter 发送 · Shift+Enter 换行</span></div>' +
+    '</div></div>';
 }
 function stepHtml(t){
   const res = JSON.stringify(t.result);
-  return '<div class="step"><div class="step-head"><span class="badge ' + (t.status === 'ok' ? 'jade' : 'red') + '">' + (t.status === 'ok' ? '✓' : '!') + '</span><span class="strong">' + esc(t.name) + '</span><span>' + esc(t.purpose || '') + '</span><span style="margin-left:auto">' + (t.duration_ms || 0) + ' ms</span></div><details><summary class="tiny">args / result</summary><pre>' + esc(JSON.stringify(t.args)) + '\n\n' + esc(res.slice(0, 2600)) + '</pre></details></div>';
+  return '<div class="step"><div class="step-head"><span class="step-ico' + (t.status === 'ok' ? '' : ' fail') + '">' + (t.status === 'ok' ? '✓' : '!') + '</span>' +
+    '<span class="step-purpose">' + esc(t.purpose || t.name || '') + '</span>' +
+    '<span class="step-name">' + esc(t.name || '') + '</span>' +
+    '<span class="step-ms">' + fmtMs(t.duration_ms) + '</span></div>' +
+    '<details><summary>查看参数与结果</summary><pre>' + esc(JSON.stringify(t.args, null, 2)) + '\n\n' + esc(String(res).slice(0, 2600)) + '</pre></details></div>';
 }
 function msgActions(m, isLast){
-  const a = ['<button class="msg-act" data-act="msg-copy" data-id="' + esc(m.id) + '" aria-label="复制这条消息">复制</button>'];
-  if (m.role === 'user') a.push('<button class="msg-act" data-act="msg-edit" data-id="' + esc(m.id) + '">编辑重发</button>');
-  a.push('<button class="msg-act" data-act="msg-branch" data-id="' + esc(m.id) + '">分叉</button>');
-  if (m.role === 'assistant' && isLast) a.push('<button class="msg-act" data-act="msg-regen">重新生成</button>');
+  const id = esc(m.id);
+  const a = ['<button type="button" class="msg-act" data-act="msg-copy" data-id="' + id + '" aria-label="复制这条消息" title="复制">' + ICONS.copy + '复制</button>'];
+  if (m.role === 'user') a.push('<button type="button" class="msg-act" data-act="msg-edit" data-id="' + id + '" title="编辑并重发（开新分支）">' + ICONS.edit + '编辑重发</button>');
+  a.push('<button type="button" class="msg-act" data-act="msg-branch" data-id="' + id + '" title="从这条消息分叉出新对话">' + ICONS.branch + '分叉</button>');
+  if (m.role === 'assistant' && isLast) a.push('<button type="button" class="msg-act" data-act="msg-regen" title="用同一个问题重新生成（开新分支）">' + ICONS.refresh + '重新生成</button>');
   return '<div class="msg-actions">' + a.join('') + '</div>';
 }
 function msgMetaLine(m){
   const meta = m.meta || {};
+  if (m.role === 'user') return '<span class="msg-meta">' + esc(String(m.created_at || '').slice(11, 16)) + '</span>';
   const bits = [];
   if (meta.model) bits.push(esc(meta.model));
   if (meta.tokens) bits.push(Number(meta.tokens).toLocaleString('en-US') + ' tokens');
   if (meta.latency_ms) bits.push((meta.latency_ms / 1000).toFixed(1) + ' 秒');
   if (m.created_at) bits.push(esc(String(m.created_at).slice(11, 16)));
-  if (meta.stopped) bits.push('已停止');
-  return '<div class="msg-meta tiny">' + bits.join(' · ') + '</div>';
+  let out = '<span class="msg-meta">' + bits.join(' · ') + '</span>';
+  if (meta.stopped) out += '<span class="msg-tag stop">已停止</span>';
+  if (meta.mode === 'offline') out += '<span class="msg-tag">离线规则引擎</span>';
+  return out;
 }
 function renderThread(detail){
   const msgs = detail.messages || [];
+  if (!msgs.length) return renderChatEmpty();
   const tools = detail.tool_calls || [];
-  const toolMap = new Map(tools.map(t => [t.id, t]));
-  const propMap = new Map((detail.proposals || []).map(p => [p.id, p]));
-  let html = '<div class="chat-head"><div><b style="font-size:16px">' + esc(detail.conversation.title) + '</b> <span class="tiny">· ' + periodLabel(detail.conversation.period || S.period) + ' 账套</span></div><div class="row"><button class="btn sm" data-act="conv-rename">重命名</button><button class="btn sm ghost" data-act="conv-archive">删除</button><a class="tiny" href="#/inbox">收件箱 →</a></div></div><div class="chat-thread" id="chat-thread">';
-  msgs.forEach((m, idx) => {
+  const toolMap = new Map(tools.map(function(t){ return [t.id, t]; }));
+  const propMap = new Map((detail.proposals || []).map(function(p){ return [p.id, p]; }));
+  let html = '<div class="chat-thread" id="chat-thread"><div class="thread-inner" id="thread-inner">';
+  let lastDay = '';
+  msgs.forEach(function(m, idx){
+    const day = String(m.created_at || '').slice(0, 10);
+    if (day && day !== lastDay) { lastDay = day; html += chatDayLabel(day); }
     const isLast = idx === msgs.length - 1;
     if (m.role === 'user') {
-      html += '<div class="msg user" data-mid="' + esc(m.id) + '"><div class="msg-col"><div class="bubble">' + esc(m.content) + '</div>' + msgActions(m, false) + '<div class="msg-meta tiny">' + esc(String(m.created_at || '').slice(11, 16)) + '</div></div></div>';
+      html += '<div class="msg user" data-mid="' + esc(m.id) + '"><div class="msg-col"><div class="bubble">' + esc(m.content) + '</div><div class="msg-foot">' + msgMetaLine(m) + msgActions(m, false) + '</div></div></div>';
       return;
     }
     const meta = m.meta || {};
-    html += '<div class="msg assistant" data-mid="' + esc(m.id) + '"><div class="avatar-s">账</div><div class="msg-col"><div class="bubble md">' + renderMarkdown(m.content);
+    const isErr = /^模型调用失败|^模型客户端初始化失败/.test(m.content || '');
+    html += '<div class="msg assistant' + (isErr ? ' error' : '') + '" data-mid="' + esc(m.id) + '"><div class="avatar-s">账</div><div class="msg-col"><div class="bubble md">' + renderMarkdown(m.content);
     const ids = meta.tool_call_ids || [];
-    const tc = ids.map(id => toolMap.get(id)).filter(Boolean);
-    if (tc.length) html += '<div class="worklog"><details><summary>工作记录 · ' + tc.length + ' 步 · ' + tc.reduce((s,x) => s + (x.duration_ms || 0), 0) + ' ms</summary>' + tc.map(stepHtml).join('') + '</details></div>';
-    if ((meta.warnings || []).length) html += meta.warnings.map(w => '<div class="warn">' + esc(w) + '</div>').join('');
-    html += '</div>' + msgMetaLine(m) + msgActions(m, isLast) + '</div></div>';
+    const tc = ids.map(function(id){ return toolMap.get(id); }).filter(Boolean);
+    if (tc.length) {
+      const totalMs = tc.reduce(function(s, x){ return s + (x.duration_ms || 0); }, 0);
+      html += '<div class="worklog"><details><summary><span class="wl-chev">' + ICONS.chevron + '</span><span class="wl-label">工作记录</span><span class="wl-meta">' + tc.length + ' 步 · ' + fmtMs(totalMs) + '</span></summary><div class="worklog-steps">' + tc.map(stepHtml).join('') + '</div></details></div>';
+    }
+    if ((meta.warnings || []).length) html += meta.warnings.map(function(w){ return '<div class="msg-warn">' + ICONS.warn + '<span>' + esc(w) + '</span></div>'; }).join('');
+    html += '</div><div class="msg-foot">' + msgMetaLine(m) + msgActions(m, isLast) + '</div>';
     const pids = meta.proposal_ids || (meta.proposal_id ? [meta.proposal_id] : []);
-    pids.forEach(pid => { const p = propMap.get(pid); if (p) html += '<div style="margin-left:36px">' + proposalCard(p) + '</div>'; });
+    const cards = pids.map(function(pid){ return propMap.get(pid); }).filter(Boolean);
+    if (cards.length) html += '<div class="msg-proposals">' + cards.map(function(p){ return proposalCard(p); }).join('') + '</div>';
+    html += '</div></div>';
   });
-  html += '</div>' + composerHtml();
+  html += '</div></div>';
   return html;
+}
+function bindChatComposer(){
+  const input = $('#chat-input'), btn = $('#chat-send');
+  const send = function(){
+    if (!input || input.disabled) return;
+    const v = (input.value || '').trim();
+    if (!v) return;
+    sendChat(v, S.chatConvId);
+  };
+  if (input) {
+    input.addEventListener('keydown', function(e){
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    });
+    input.addEventListener('input', function(){ chatAutoGrow(); chatSaveDraft(); });
+  }
+  if (btn) btn.addEventListener('click', send);
+  chatAutoGrow();
+}
+function chatAutoGrow(){
+  const input = $('#chat-input'); if (!input) return;
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 200) + 'px';
+}
+function chatSaveDraft(){
+  const input = $('#chat-input'); if (!input) return;
+  try { if (input.value) localStorage.setItem(chatDraftKey(), input.value); else localStorage.removeItem(chatDraftKey()); } catch(e) {}
 }
 async function viewChat(root, convId){
   S.chatConvId = convId || null;
@@ -514,28 +785,42 @@ async function viewChat(root, convId){
   S.conversations = convs.conversations || [];
   let detail = null;
   if (convId) { try { detail = await api('/api/conversations/' + convId); } catch(e) { detail = null; } }
+  if (convId && !detail) { history.replaceState(null, '', '#/chat'); S.chatConvId = null; }
   S.chatDetail = detail;
-  const convList = S.conversations.length ? S.conversations.map(c => '<a class="conv-item ' + (c.id === convId ? 'active' : '') + '" href="#/chat/' + esc(c.id) + '"><div class="ct">' + esc(c.title) + '</div><div class="cs">' + (c.active ? '● 生成中 · ' : '') + esc((c.last_message || '').slice(0, 44)) + (c.pending ? ' · 待确认 ' + c.pending : '') + '</div></a>').join('') : '<div class="empty tiny">还没有对话</div>';
-  root.innerHTML = '<div class="chat-wrap"><aside class="conv-col"><div class="conv-col-head"><b>对话</b><button class="btn sm" data-act="new-chat">＋ 新对话</button></div><div class="conv-list">' + convList + '</div></aside><section class="chat-col">' + (detail ? renderThread(detail) : renderChatEmpty()) + (detail ? '<button class="btn sm chat-bottom hidden" id="chat-bottom" data-act="chat-bottom">↓ 回到底部</button>' : '') + '</section></div>';
-  const input = $('#chat-input'), btn = $('#chat-send');
-  const send = async () => { const v = (input.value || '').trim(); if (!v) return; await sendChat(v, convId); };
-  if (input) {
-    input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
-    input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 220) + 'px'; });
-  }
-  if (btn) btn.addEventListener('click', send);
+  root.innerHTML = '<div class="chat-wrap">' + convSidebarHtml(convId) +
+    '<section class="chat-col" id="chat-col">' + chatHeadHtml(detail) +
+    '<div class="chat-body" id="chat-body">' + (detail ? renderThread(detail) : renderChatEmpty()) +
+    '<button type="button" class="chat-bottom hidden" id="chat-bottom" data-act="chat-bottom">' + ICONS.arrowDown + '<span>回到底部</span></button>' +
+    '</div>' + composerHtml() + '</section></div>';
+  bindChatComposer();
   const th = $('#chat-thread');
-  if (th) {
-    th.scrollTop = th.scrollHeight;
-    th.addEventListener('scroll', () => { const b = $('#chat-bottom'); if (b) b.classList.toggle('hidden', th.scrollHeight - th.scrollTop - th.clientHeight < 240); });
+  if (th) { th.addEventListener('scroll', onChatScroll); th.scrollTop = th.scrollHeight; }
+  const input = $('#chat-input');
+  if (input) {
+    try { const d = localStorage.getItem(chatDraftKey()); if (d) input.value = d; } catch(e) {}
+    chatAutoGrow();
+    if (!detail || !detail.active) input.focus();
   }
-  if (detail && detail.active) { chatAppendPending(); startChatWaitTimer(); startActivePoll(convId); }
-  if (input) input.focus();
+  if (detail && detail.active) {
+    chatAppendPending(); startChatWaitTimer(); startActivePoll(convId);
+    if (input) input.disabled = true;
+    const b = $('#chat-send'); if (b) b.disabled = true;
+  }
+  onChatScroll();
+}
+function onChatScroll(){
+  const th = $('#chat-thread'), b = $('#chat-bottom');
+  if (!th || !b) return;
+  b.classList.toggle('hidden', th.scrollHeight - th.scrollTop - th.clientHeight <= 260);
+}
+function scrollChatBottom(smooth){
+  const th = $('#chat-thread'); if (!th) return;
+  th.scrollTo({ top: th.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
 }
 function startActivePoll(convId){
   // 刷新后仍显示「正在思考」：每 2.5 秒问一次是否已跑完，跑完就重绘。
   if (S.activePoll) clearInterval(S.activePoll);
-  S.activePoll = setInterval(async () => {
+  S.activePoll = setInterval(async function(){
     try {
       const d = await api('/api/conversations/' + convId);
       if (!d.active) { clearInterval(S.activePoll); S.activePoll = null; await renderRoute(); }
@@ -545,52 +830,68 @@ function startActivePoll(convId){
 function chatThreadEnsure(){
   let thread = $('#chat-thread');
   if (!thread) {
-    const col = $('.chat-col');
-    if (col) {
-      const empty = col.querySelector('.chat-empty'); if (empty) empty.style.display = 'none';
-      thread = document.createElement('div'); thread.className = 'chat-thread'; thread.id = 'chat-thread';
-      col.insertBefore(thread, col.querySelector('.chat-composer'));
-    }
+    const body = $('#chat-body');
+    if (!body) return null;
+    const empty = body.querySelector('.chat-empty'); if (empty) empty.remove();
+    thread = document.createElement('div'); thread.className = 'chat-thread'; thread.id = 'chat-thread';
+    thread.innerHTML = '<div class="thread-inner" id="thread-inner"></div>';
+    body.insertBefore(thread, body.firstChild);
+    thread.addEventListener('scroll', onChatScroll);
   }
   return thread;
 }
+function chatThreadInner(){
+  const t = chatThreadEnsure(); if (!t) return null;
+  return t.querySelector('.thread-inner') || t;
+}
 function chatAppendUser(text){
-  const thread = chatThreadEnsure(); if (!thread) return;
+  const inner = chatThreadInner(); if (!inner) return;
   const u = document.createElement('div'); u.className = 'msg user';
   u.innerHTML = '<div class="msg-col"><div class="bubble">' + esc(text) + '</div></div>';
-  thread.appendChild(u); thread.scrollTop = thread.scrollHeight;
+  inner.appendChild(u);
+  scrollChatBottom();
 }
 function chatAppendPending(){
-  const thread = chatThreadEnsure(); if (!thread) return null;
-  const p = document.createElement('div'); p.className = 'msg assistant'; p.id = 'chat-pending';
-  p.innerHTML = '<div class="avatar-s">账</div><div class="msg-col"><div class="bubble"><span class="thinking">正在思考</span> <span class="tiny" id="chat-wait">已等待 0 秒（模型推理可能需要 30–120 秒）</span></div><div class="msg-actions"><button class="msg-act" data-act="chat-stop" aria-label="停止生成">■ 停止生成</button></div></div>';
-  thread.appendChild(p); thread.scrollTop = thread.scrollHeight;
+  const inner = chatThreadInner(); if (!inner) return null;
+  const p = document.createElement('div'); p.className = 'msg assistant msg-pending'; p.id = 'chat-pending';
+  p.innerHTML = '<div class="avatar-s">账</div><div class="msg-col"><div class="bubble">' +
+    '<div class="thinking-row"><span class="thinking-dots"><i></i><i></i><i></i></span><span class="thinking">正在思考</span><span class="tiny" id="chat-wait">已等待 0 秒</span></div>' +
+    '<div class="skeleton"><i style="width:100%"></i><i style="width:88%"></i><i style="width:64%"></i></div>' +
+    '<div class="msg-actions"><button type="button" class="msg-act stop-act" data-act="chat-stop" aria-label="停止生成">' + ICONS.stop + '停止生成</button></div>' +
+    '</div></div>';
+  inner.appendChild(p);
+  scrollChatBottom();
   return p;
 }
 function startChatWaitTimer(){
   if (S.chatTimer) clearInterval(S.chatTimer);
   const t0 = Date.now();
-  S.chatTimer = setInterval(() => { const el = $('#chat-wait'); if (!el) return; el.textContent = '已等待 ' + Math.floor((Date.now() - t0) / 1000) + ' 秒（模型推理可能需要 30–120 秒）'; }, 1000);
+  S.chatTimer = setInterval(function(){
+    const el = $('#chat-wait'); if (!el) return;
+    el.textContent = '已等待 ' + Math.floor((Date.now() - t0) / 1000) + ' 秒 · 模型推理可能需要 30–120 秒';
+  }, 1000);
   return S.chatTimer;
 }
 async function sendChat(text, convId){
   const input = $('#chat-input'), btn = $('#chat-send');
   if (input) { input.disabled = true; input.value = ''; input.style.height = 'auto'; }
   if (btn) btn.disabled = true;
+  try { localStorage.removeItem(chatDraftKey()); } catch(e) {}
   chatAppendUser(text);
   chatAppendPending();
   startChatWaitTimer();
   let cid = convId;
   const ctrl = new AbortController();
-  const timeout = setTimeout(() => ctrl.abort(), 6 * 60 * 1000);
+  const timeout = setTimeout(function(){ ctrl.abort(); }, 6 * 60 * 1000);
   try {
     if (!cid) {
       const c = await api('/api/conversations', { method:'POST', body:{ title: text.slice(0,22), period: S.period } });
       cid = c.conversation.id;
       S.chatConvId = cid;
       history.replaceState(null, '', '#/chat/' + cid);
+      const tt = $('.chat-title'); if (tt) tt.textContent = text.slice(0, 22);
     }
-    const r = await api('/api/chat', { method:'POST', body:{ message:text, period:S.period, conversation_id: cid }, signal: ctrl.signal });
+    await api('/api/chat', { method:'POST', body:{ message:text, period:S.period, conversation_id: cid }, signal: ctrl.signal });
     clearTimeout(timeout);
     if (S.chatTimer) { clearInterval(S.chatTimer); S.chatTimer = null; }
     await renderRoute();
@@ -600,29 +901,43 @@ async function sendChat(text, convId){
     const pend = $('#chat-pending'); if (pend) pend.remove();
     const msg = (e && e.name === 'AbortError') ? '等待超时（6 分钟），已取消等待。可以重新生成。' : (e.message || String(e));
     toast(msg, 'err');
-    if (input) { input.disabled = false; input.value = text; }
+    if (input) { input.disabled = false; input.value = text; chatAutoGrow(); input.focus(); }
     if (btn) btn.disabled = false;
-    const th = $('#chat-thread');
-    if (th) { th.insertAdjacentHTML('beforeend', '<div class="msg assistant"><div class="avatar-s">账</div><div class="msg-col"><div class="bubble"><span class="warn">发送失败：' + esc(msg) + '</span></div></div></div>'); th.scrollTop = th.scrollHeight; }
+    const inner = chatThreadInner();
+    if (inner) {
+      inner.insertAdjacentHTML('beforeend', '<div class="msg assistant"><div class="avatar-s">账</div><div class="msg-col"><div class="bubble"><div class="msg-warn">' + ICONS.warn + '<span>发送失败：' + esc(msg) + '</span></div></div></div></div>');
+      scrollChatBottom();
+    }
   }
 }
 
 /* ───────────────────────── 消息操作 / 对话管理 ───────────────────────── */
+function convById(id){
+  const c = (S.conversations || []).find(function(x){ return x.id === id; });
+  if (c) return c;
+  const d = (S.chatDetail || {}).conversation;
+  return d && d.id === id ? d : null;
+}
 async function msgCopy(id){
-  const m = ((S.chatDetail || {}).messages || []).find(x => x.id === id);
+  const m = ((S.chatDetail || {}).messages || []).find(function(x){ return x.id === id; });
   if (!m) return;
-  try { await navigator.clipboard.writeText(m.content); toast('已复制'); }
-  catch(e) { toast('复制失败：' + e.message, 'err'); }
+  try {
+    await navigator.clipboard.writeText(m.content);
+    toast('已复制');
+    $$('[data-act="msg-copy"]').forEach(function(b){
+      if (b.dataset.id === id) { const old = b.innerHTML; b.textContent = '已复制'; setTimeout(function(){ b.innerHTML = old; }, 1200); }
+    });
+  } catch(e) { toast('复制失败：' + e.message, 'err'); }
 }
 function msgEdit(id){
   const msgs = (S.chatDetail || {}).messages || [];
-  const m = msgs.find(x => x.id === id); if (!m) return;
+  const m = msgs.find(function(x){ return x.id === id; }); if (!m) return;
   openModal('<h3>编辑并重发</h3><p class="muted small">会从这条消息之前开一个新分支对话，原对话保留。</p><textarea id="msg-edit-text" class="form-input" rows="5" style="resize:vertical">' + esc(m.content) + '</textarea><div class="form-row"><button class="btn primary" data-act="msg-edit-confirm" data-id="' + esc(id) + '">发送</button><button class="btn" data-act="close-modal">取消</button></div>');
   const t = $('#msg-edit-text'); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
 }
 async function msgEditConfirm(id){
   const msgs = (S.chatDetail || {}).messages || [];
-  const i = msgs.findIndex(x => x.id === id); if (i < 0) return;
+  const i = msgs.findIndex(function(x){ return x.id === id; }); if (i < 0) return;
   const text = (($('#msg-edit-text') || {}).value || '').trim();
   if (!text) { toast('内容不能为空', 'err'); return; }
   const prev = i > 0 ? msgs[i - 1].id : null;
@@ -651,22 +966,50 @@ async function stopChat(){
   const b = document.querySelector('[data-act="chat-stop"]');
   if (b) { b.disabled = true; b.textContent = '正在停止…'; }
   try { await api('/api/conversations/' + S.chatConvId + '/stop', { method:'POST', body:{} }); }
+  catch(e) { toast(e.message, 'err'); if (b) { b.disabled = false; b.innerHTML = ICONS.stop + '停止生成'; } }
+}
+function convRename(id){
+  id = id || S.chatConvId; if (!id) return;
+  const c = convById(id); const cur = (c && c.title) || '';
+  openModal('<h3>重命名对话</h3><p class="muted small">给这段对话起一个好认的名字。</p><input id="conv-rename-input" class="form-input" maxlength="60" value="' + esc(cur) + '"><div class="form-row"><button class="btn primary" data-act="conv-rename-confirm" data-id="' + esc(id) + '">保存</button><button class="btn" data-act="close-modal">取消</button></div>');
+  const t = $('#conv-rename-input');
+  if (t) {
+    t.focus(); t.select();
+    t.addEventListener('keydown', function(ev){ if (ev.key === 'Enter') { ev.preventDefault(); convRenameConfirm(id); } });
+  }
+}
+async function convRenameConfirm(id){
+  id = id || S.chatConvId;
+  const v = ((($('#conv-rename-input') || {}).value) || '').trim();
+  if (!v) { toast('名称不能为空', 'err'); return; }
+  try { await api('/api/conversations/' + id + '/rename', { method:'POST', body:{ title: v } }); closeModal(); toast('已重命名'); await renderRoute(); }
   catch(e) { toast(e.message, 'err'); }
 }
-async function convRename(){
-  if (!S.chatConvId) return;
-  const cur = ((S.chatDetail || {}).conversation || {}).title || '';
-  const t = prompt('对话名称', cur);
-  if (t == null) return;
-  const v = t.trim(); if (!v) return;
-  try { await api('/api/conversations/' + S.chatConvId + '/rename', { method:'POST', body:{ title: v } }); toast('已重命名'); await renderRoute(); }
-  catch(e) { toast(e.message, 'err'); }
+function convArchive(id){
+  id = id || S.chatConvId; if (!id) return;
+  const c = convById(id);
+  openModal('<h3>删除对话？</h3><p class="muted small">「' + esc((c && c.title) || '') + '」的聊天记录会被归档，不再出现在列表里。已入账的凭证和提案不受影响。</p><div class="form-row"><button class="btn danger solid" data-act="conv-archive-confirm" data-id="' + esc(id) + '">删除对话</button><button class="btn" data-act="close-modal">取消</button></div>');
 }
-async function convArchive(){
-  if (!S.chatConvId) return;
-  if (!confirm('删除这个对话？（只归档对话记录，不影响已入账的凭证）')) return;
-  try { await api('/api/conversations/' + S.chatConvId + '/archive', { method:'POST', body:{} }); toast('已删除对话'); location.hash = '#/chat'; }
-  catch(e) { toast(e.message, 'err'); }
+async function convArchiveConfirm(id){
+  id = id || S.chatConvId;
+  try {
+    await api('/api/conversations/' + id + '/archive', { method:'POST', body:{} });
+    closeModal(); toast('已删除对话');
+    if (id === S.chatConvId) location.hash = '#/chat'; else await renderRoute();
+  } catch(e) { toast(e.message, 'err'); }
+}
+function chatTocHtml(){
+  const msgs = ((S.chatDetail || {}).messages || []).filter(function(m){ return m.role === 'user'; });
+  if (!msgs.length) return '<div class="pop-empty">还没有提问</div>';
+  return '<div class="pop-title">提问导航 · ' + msgs.length + ' 条</div>' + msgs.map(function(m, i){
+    return '<button type="button" class="pop-item toc-item" data-act="chat-jump" data-mid="' + esc(m.id) + '" role="menuitem"><span class="qi">' + (i + 1) + '</span><span class="toc-text">' + esc(stripMd(m.content).slice(0, 48)) + '</span><span class="toc-time">' + esc(String(m.created_at || '').slice(11, 16)) + '</span></button>';
+  }).join('');
+}
+function convListPopHtml(){
+  if (!S.conversations.length) return '<div class="pop-empty">还没有对话</div>';
+  return '<div class="pop-title">历史对话</div>' + S.conversations.map(function(c){
+    return '<a class="pop-item conv-pop-item' + (c.id === S.chatConvId ? ' selected' : '') + '" href="#/chat/' + esc(c.id) + '"><span class="grow">' + esc(c.title || '新对话') + '</span>' + (c.active ? '<span class="conv-flag"><span class="dot"></span>生成中</span>' : '') + '<span class="toc-time">' + esc(convTimeLabel(c.last_message_at || c.created_at)) + '</span></a>';
+  }).join('');
 }
 
 /* ───────────────────────── 设置 ───────────────────────── */
@@ -871,6 +1214,7 @@ document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
   const act = el.dataset.act;
+  if (POP && POP.el.contains(el)) popClose();
   try {
     if (act === 'quick') { quickSend(el.dataset.text); }
     else if (act === 'new-chat') { if (location.hash === '#/chat') await renderRoute(); else location.hash = '#/chat'; }
@@ -933,14 +1277,32 @@ document.addEventListener('click', async (e) => {
     else if (act === 'ai-test') { await aiTestConnection(); }
     else if (act === 'ai-clear') { await aiClearConfig(); }
     else if (act === 'chat-stop') { await stopChat(); }
-    else if (act === 'chat-bottom') { const t = $('#chat-thread'); if (t) t.scrollTo({ top: t.scrollHeight, behavior: 'smooth' }); }
+    else if (act === 'chat-bottom') { scrollChatBottom(true); }
     else if (act === 'msg-copy') { await msgCopy(el.dataset.id); }
     else if (act === 'msg-edit') { msgEdit(el.dataset.id); }
     else if (act === 'msg-edit-confirm') { await msgEditConfirm(el.dataset.id); }
     else if (act === 'msg-branch') { await branchConversation(el.dataset.id, null); }
     else if (act === 'msg-regen') { await msgRegen(); }
-    else if (act === 'conv-rename') { await convRename(); }
-    else if (act === 'conv-archive') { await convArchive(); }
+    else if (act === 'conv-rename') { convRename(el.dataset.id); }
+    else if (act === 'conv-rename-confirm') { await convRenameConfirm(el.dataset.id); }
+    else if (act === 'conv-archive') { convArchive(el.dataset.id); }
+    else if (act === 'conv-archive-confirm') { await convArchiveConfirm(el.dataset.id); }
+    else if (act === 'period-pick') { const p = el.dataset.period; if (p && p !== S.period) { S.period = p; localStorage.setItem('ai-ledger-period', p); S.taxOverride = {special:0, unissued:0}; await renderRoute(); } }
+    else if (act === 'chat-toc') { popOpen(el, chatTocHtml(), 'toc-pop'); }
+    else if (act === 'chat-jump') {
+      const target = document.querySelector('.msg[data-mid="' + el.dataset.mid + '"]');
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        target.classList.add('flash');
+        setTimeout(function(){ target.classList.remove('flash'); }, 1600);
+      }
+    }
+    else if (act === 'conv-menu') {
+      e.preventDefault(); e.stopPropagation();
+      const id = el.dataset.id;
+      popOpen(el, '<div class="pop-title">对话操作</div>' + popItem('conv-rename', '重命名', { ico: ICONS.pencil, attrs: ' data-id="' + esc(id) + '"' }) + popItem('conv-archive', '删除', { ico: ICONS.trash, cls: 'danger', attrs: ' data-id="' + esc(id) + '"' }), 'chat-pop');
+    }
+    else if (act === 'conv-list-pop') { popOpen(el, convListPopHtml(), 'conv-pop'); }
   } catch(err) { toast(err.message || String(err), 'err'); }
 });
 

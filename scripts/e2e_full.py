@@ -51,11 +51,11 @@ async def main():
         await page.goto(BASE+'/#/reports', wait_until='networkidle'); await page.wait_for_timeout(600)
         print('10 reports card:', (await page.locator('.card').first.inner_text())[:120].replace(chr(10),' '))
         # switch to 2026-11
-        await page.select_option('#period-select', '2026-11'); await page.wait_for_timeout(900)
+        await page.click('#period-btn'); await page.click('[data-act="period-pick"][data-period="2026-11"]'); await page.wait_for_timeout(900)
         print('11 Nov report card:', (await page.locator('.card').first.inner_text())[:120].replace(chr(10),' '))
         await page.screenshot(path=OUT+'/05-reports-nov.png', full_page=True)
         # tax Dec with special override
-        await page.select_option('#period-select', '2026-12'); await page.wait_for_timeout(800)
+        await page.click('#period-btn'); await page.click('[data-act="period-pick"][data-period="2026-12"]'); await page.wait_for_timeout(800)
         await page.goto(BASE+'/#/tax', wait_until='networkidle'); await page.wait_for_timeout(600)
         await page.fill('#tax-special', '10000'); await page.click('[data-act="tax-recalc"]'); await page.wait_for_timeout(700)
         print('12 tax with special 10000:', (await page.locator('.tax-big .num').inner_text()))
