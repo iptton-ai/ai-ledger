@@ -1,0 +1,26 @@
+{
+ "2026-11": {
+  "month": "2026-11",
+  "gross": 5000,
+  "declaredWage": 2520,
+  "specialDeduction": 0,
+  "personalSI": 581.62,
+  "unitSI": 1402.83,
+  "iit": 0,
+  "net": 4418.38,
+  "monthsElapsed": 11,
+  "updatedAt": "2026-11-26T00:38:18.068Z"
+ },
+ "2026-12": {
+  "month": "2026-12",
+  "gross": 5000,
+  "declaredWage": 5000,
+  "specialDeduction": 0,
+  "personalSI": 586.22,
+  "unitSI": 1425.83,
+  "iit": 0,
+  "net": 4413.78,
+  "monthsElapsed": 12,
+  "updatedAt": "2026-11-26T00:22:05.106Z"
+ }
+}

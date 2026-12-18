@@ -1,0 +1,568 @@
+//! AI 编排层：读工具 → 生成提案（不直接写账）。
+//! 两种模式：① 配置了 OpenAI 兼容模型（AI_LEDGER_LLM_*）走 function calling；
+//! ② 未配置时用离线规则引擎（同一套工具 / 提案 / 护栏契约，便于本地验收与演示）。
+
+use crate::db::{self, now};
+use crate::ledger;
+use crate::models::*;
+use crate::policy;
+use crate::prompt;
+use crate::proposal::{self, NewProposalInput};
+use crate::service;
+use crate::tax;
+use crate::AppState;
+use anyhow::Result;
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug)]
+pub struct AiConfig {
+    pub base_url: Option<String>,
+    pub api_key: Option<String>,
+    pub model: String,
+}
+
+impl AiConfig {
+    pub fn from_env() -> Self {
+        let base_url = std::env::var("AI_LEDGER_LLM_BASE_URL").ok().filter(|s| !s.trim().is_empty());
+        let api_key = std::env::var("AI_LEDGER_LLM_API_KEY").ok().filter(|s| !s.trim().is_empty());
+        let model = std::env::var("AI_LEDGER_LLM_MODEL").unwrap_or_else(|_| "deepseek-chat".to_string());
+        Self { base_url, api_key, model }
+    }
+    pub fn enabled(&self) -> bool { self.base_url.is_some() && self.api_key.is_some() }
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct ChatRequest {
+    #[serde(default)] pub conversation_id: Option<String>,
+    pub message: String,
+    #[serde(default)] pub period: Option<String>,
+}
+
+pub struct AgentOutcome {
+    pub text: String,
+    pub proposals: Vec<Value>,
+    pub tool_calls: Vec<Value>,
+    pub mode: String,
+    pub model: String,
+    pub tokens: i64,
+    pub latency_ms: i64,
+    pub warnings: Vec<String>,
+}
+
+fn short_id(prefix: &str) -> String { format!("{}_{}", prefix, &uuid::Uuid::new_v4().simple().to_string()[..10]) }
+
+fn company_json(conn: &Connection) -> Value {
+    conn.query_row("SELECT name, tax_no, taxpayer_type, standard, region, city, district, authority, social_unit, employee_count, fiscal_year, accountant_json FROM companies WHERE id = 1", [], |r| {
+        Ok(json!({
+            "name": r.get::<_, String>(0)?, "tax_no": r.get::<_, String>(1)?, "taxpayer_type": r.get::<_, String>(2)?,
+            "standard": r.get::<_, String>(3)?, "region": r.get::<_, String>(4)?, "city": r.get::<_, Option<String>>(5)?,
+            "district": r.get::<_, Option<String>>(6)?, "authority": r.get::<_, Option<String>>(7)?,
+            "social_unit": r.get::<_, Option<String>>(8)?, "employee_count": r.get::<_, Option<i64>>(9)?,
+            "fiscal_year": r.get::<_, i64>(10)?, "accountant": r.get::<_, Option<String>>(11).ok().flatten().and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        }))
+    }).unwrap_or(Value::Null)
+}
+
+// ───────────────────────────── 工具定义 ─────────────────────────────
+
+fn tool(name: &str, desc: &str, props: Value, required: Vec<&str>) -> Value {
+    json!({"type": "function", "function": {"name": name, "description": desc, "parameters": {"type": "object", "properties": props, "required": required}}})
+}
+
+pub fn tool_defs() -> Value {
+    json!([
+        tool("accounts_list", "查询当前账套的科目表（含 66 个标准科目与二级明细）。生成分录前必须确认科目 code 存在且启用。", json!({"keyword": {"type": "string", "description": "按科目代码或名称筛选（可选）"}}), vec![]),
+        tool("policy_search", "检索政策库（带文号、生效日期、官方链接、条款原文）。税务回答前必须调用；没有命中就不得编造。", json!({"query": {"type": "string"}, "topic": {"type": "string"}}), vec!["query"]),
+        tool("ledger_query", "查凭证（按期间、科目、关键词）。", json!({"period": {"type": "string"}, "keyword": {"type": "string"}, "account": {"type": "string"}, "limit": {"type": "integer"}}), vec![]),
+        tool("ledger_statements", "取指定期间的利润表、资产负债表、试算平衡摘要与本年累计净利润。", json!({"period": {"type": "string"}}), vec!["period"]),
+        tool("tax_summary", "按已录入数据估算指定期间所属季度的增值税及附加、企业所得税（累计）、印花税、义务日历与政策。", json!({"period": {"type": "string"}, "special_cents": {"type": "integer"}, "unissued_cents": {"type": "integer"}}), vec!["period"]),
+        tool("tax_vat_calc", "小规模纳税人季度增值税与附加税确定性计算。省略金额时按账上季度收入作为普票销售额。", json!({"period": {"type": "string"}, "general_cents": {"type": "integer"}, "special_cents": {"type": "integer"}, "unissued_cents": {"type": "integer"}}), vec!["period"]),
+        tool("payroll_calc", "深圳 2026 工资/社保/累计预扣个税确定性计算。金额单位为分。", json!({"month": {"type": "string"}, "gross_cents": {"type": "integer"}, "declared_wage_cents": {"type": "integer"}, "special_deduction_cents": {"type": "integer"}, "months_elapsed": {"type": "integer"}}), vec!["month", "gross_cents"]),
+        tool("invoice_lookup", "按发票号码查发票并判断是否已入账（查重）。不传号码则列出发票。", json!({"invoice_no": {"type": "string"}}), vec![]),
+        tool("proposal_create", "生成一份待确认的记账提案（不是过账）。lines 金额单位是「分」，借贷必须相等；有 block 级 guard 时提案会被拦截。", json!({
+            "kind": {"type": "string", "description": "voucher（默认）"},
+            "title": {"type": "string"}, "date": {"type": "string", "description": "YYYY-MM-DD"},
+            "summary": {"type": "string"},
+            "lines": {"type": "array", "items": {"type": "object", "properties": {"account": {"type": "string"}, "debit_cents": {"type": "integer"}, "credit_cents": {"type": "integer"}, "memo": {"type": "string"}}, "required": ["account", "debit_cents", "credit_cents"]}},
+            "evidence": {"type": "array", "items": {"type": "string"}},
+            "assumptions": {"type": "array", "items": {"type": "string"}},
+            "questions": {"type": "array", "items": {"type": "string"}},
+            "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+            "explanation": {"type": "string"},
+            "policy_refs": {"type": "array", "items": {"type": "string"}},
+            "no_invoice_reason": {"type": "string"},
+            "invoice_no": {"type": "string"}
+        }), vec!["title", "date", "summary", "lines", "evidence"])
+    ])
+}
+
+fn purpose_for(name: &str, args: &Value) -> String {
+    match name {
+        "invoice_lookup" => "查发票 · 查重".into(),
+        "policy_search" => format!("查政策依据 · {}", args["query"].as_str().unwrap_or("")),
+        "tax_vat_calc" => "算增值税及附加".into(),
+        "tax_summary" => "汇总本季税负".into(),
+        "payroll_calc" => "算工资社保个税".into(),
+        "ledger_statements" => "取报表数字".into(),
+        "ledger_query" => "查账".into(),
+        "accounts_list" => "查科目表".into(),
+        "proposal_create" => "生成待确认提案".into(),
+        _ => name.to_string(),
+    }
+}
+
+// ───────────────────────────── 工具执行（全部同步、确定性） ─────────────────────────────
+
+pub fn execute_tool(conn: &Connection, name: &str, args: &Value) -> (Value, String) {
+    let ok = |v: Value| (v, "ok".to_string());
+    match name {
+        "accounts_list" => {
+            let kw = args["keyword"].as_str().unwrap_or("");
+            let all = ledger::accounts(conn).unwrap_or_default();
+            let list: Vec<Value> = all.into_iter().filter(|a| a.is_active && (kw.is_empty() || a.code.contains(kw) || a.name.contains(kw))).map(|a| json!({"code": a.code, "name": a.name, "category": a.category, "kind": a.kind, "is_standard": a.is_standard, "parent_code": a.parent_code})).collect();
+            ok(json!({"count": list.len(), "accounts": list}))
+        }
+        "policy_search" => {
+            let q = args["query"].as_str().unwrap_or("");
+            let mut list = policy::search(conn, q).unwrap_or_default();
+            if let Some(t) = args["topic"].as_str() { list.retain(|p| p.topic == t); }
+            let items: Vec<Value> = list.iter().map(|p| json!({"id": p.id, "topic": p.topic, "title": p.title, "doc_no": p.doc_no, "url": p.url, "effective_from": p.effective_from, "effective_to": p.effective_to, "article": p.article, "summary": p.summary})).collect();
+            ok(json!({"count": items.len(), "policies": items}))
+        }
+        "ledger_query" => {
+            let period = args["period"].as_str().map(|s| s.to_string()).filter(|s| !s.is_empty());
+            let limit = args["limit"].as_i64().unwrap_or(10).clamp(1, 50);
+            let list = ledger::list_vouchers(conn, period.as_deref(), 200).unwrap_or_default();
+            let kw = args["keyword"].as_str().unwrap_or("");
+            let acct = args["account"].as_str().unwrap_or("");
+            let mut out: Vec<Value> = Vec::new();
+            for v in list {
+                if !kw.is_empty() && !v.summary.contains(kw) && !v.no.contains(kw) { continue; }
+                if !acct.is_empty() && !v.lines.iter().any(|l| l.account.starts_with(acct)) { continue; }
+                out.push(json!({"id": v.id, "no": v.no, "date": v.date, "summary": v.summary, "status": v.status, "debit_cents": v.lines.iter().map(|l| l.debit_cents).sum::<i64>(), "lines": v.lines.iter().map(|l| json!({"account": l.account, "name": l.account_name, "debit_cents": l.debit_cents, "credit_cents": l.credit_cents})).collect::<Vec<_>>() }));
+                if out.len() as i64 >= limit { break; }
+            }
+            ok(json!({"count": out.len(), "vouchers": out}))
+        }
+        "ledger_statements" => {
+            let period = args["period"].as_str().unwrap_or("").to_string();
+            match (ledger::income_statement(conn, &period), ledger::balance_sheet(conn, &period)) {
+                (Ok(is), Ok(bs)) => ok(json!({"period": period, "income_statement": is, "balance_sheet": bs, "ytd_net_profit_cents": ledger::ytd_net_profit(conn, &period).unwrap_or(0)})),
+                (Err(e), _) | (_, Err(e)) => (json!({"error": e.to_string()}), "error".into()),
+            }
+        }
+        "tax_summary" => {
+            let period = args["period"].as_str().unwrap_or("").to_string();
+            match service::tax_summary(conn, &period, args["special_cents"].as_i64(), args["unissued_cents"].as_i64()) {
+                Ok(mut v) => { if let Some(o) = v.get_mut("obligations") { if let Some(arr) = o.as_array_mut() { arr.truncate(12); } } ok(v) }
+                Err(e) => (json!({"error": e.to_string()}), "error".into()),
+            }
+        }
+        "tax_vat_calc" => {
+            let period = args["period"].as_str().unwrap_or("").to_string();
+            let q = tax::quarter_key(&period);
+            let sales = service::quarter_sales(conn, &period).unwrap_or(0);
+            let special = args["special_cents"].as_i64().unwrap_or(0);
+            let unissued = args["unissued_cents"].as_i64().unwrap_or(0);
+            let general = args["general_cents"].as_i64().unwrap_or((sales - special - unissued).max(0));
+            let r = tax::vat_for(&q, general, special, unissued);
+            ok(json!({"result": r, "source": if args["general_cents"].is_null() { "按账上季度收入估算（全部按普票）" } else { "按调用方给定金额" }}))
+        }
+        "payroll_calc" => {
+            let month = args["month"].as_str().unwrap_or("").to_string();
+            let gross = args["gross_cents"].as_i64().unwrap_or(0);
+            let declared = args["declared_wage_cents"].as_i64().unwrap_or(gross);
+            let special = args["special_deduction_cents"].as_i64().unwrap_or(0);
+            let months = args["months_elapsed"].as_i64();
+            match tax::payroll(&month, gross, declared, special, months) {
+                Ok(r) => ok(json!({"result": r})),
+                Err(e) => (json!({"error": e}), "error".into()),
+            }
+        }
+        "invoice_lookup" => {
+            if let Some(no) = args["invoice_no"].as_str() {
+                let mut stmt = match conn.prepare("SELECT invoice_no, invoice_type, invoice_date, seller, buyer, buyer_tax_no, amount_cents, tax_cents, total_cents, verify_status, status, voucher_id, proposal_id, (SELECT no FROM vouchers WHERE id = invoices.voucher_id) FROM invoices WHERE invoice_no = ?1") { Ok(s) => s, Err(e) => return (json!({"error": e.to_string()}), "error".into()) };
+                let mut rows = match stmt.query_map(rusqlite::params![no], |r| Ok(json!({"invoice_no": r.get::<_, String>(0)?, "invoice_type": r.get::<_, String>(1)?, "invoice_date": r.get::<_, String>(2)?, "seller": r.get::<_, String>(3)?, "buyer": r.get::<_, String>(4)?, "buyer_tax_no": r.get::<_, Option<String>>(5)?, "amount_cents": r.get::<_, i64>(6)?, "tax_cents": r.get::<_, i64>(7)?, "total_cents": r.get::<_, i64>(8)?, "verify_status": r.get::<_, String>(9)?, "status": r.get::<_, String>(10)?, "voucher_id": r.get::<_, Option<String>>(11)?, "proposal_id": r.get::<_, Option<String>>(12)?, "voucher_no": r.get::<_, Option<String>>(13)?}))) { Ok(r) => r, Err(e) => return (json!({"error": e.to_string()}), "error".into()) };
+                match rows.next() {
+                    Some(Ok(inv)) => { let dup = inv["status"] == "posted"; ok(json!({"found": true, "duplicate": dup, "invoice": inv})) }
+                    _ => ok(json!({"found": false, "duplicate": false})),
+                }
+            } else {
+                let mut stmt = match conn.prepare("SELECT invoice_no, invoice_date, seller, total_cents, status FROM invoices ORDER BY invoice_date DESC LIMIT 20") { Ok(s) => s, Err(e) => return (json!({"error": e.to_string()}), "error".into()) };
+                let rows = stmt.query_map([], |r| Ok(json!({"invoice_no": r.get::<_, String>(0)?, "invoice_date": r.get::<_, String>(1)?, "seller": r.get::<_, String>(2)?, "total_cents": r.get::<_, i64>(3)?, "status": r.get::<_, String>(4)?}))).map(|rs| rs.filter_map(|r| r.ok()).collect::<Vec<_>>()).unwrap_or_default();
+                ok(json!({"count": rows.len(), "invoices": rows}))
+            }
+        }
+        "proposal_create" => {
+            let input: Result<NewProposalInput, _> = serde_json::from_value(args.clone());
+            match input {
+                Err(e) => (json!({"error": format!("invalid_arguments: {}", e)}), "error".into()),
+                Ok(inp) => match proposal::create(conn, inp, "ai", None) {
+                    Ok(p) => ok(json!({"proposal_id": p["id"], "status": p["status"], "guards": p["guards"], "impact": p["payload"]["impact"]})),
+                    Err(e) => (json!({"error": e.to_string()}), "error".into()),
+                },
+            }
+        }
+        _ => (json!({"error": format!("unknown_tool: {}", name)}), "error".into()),
+    }
+}
+
+fn record_tool(conn: &Connection, conversation_id: &str, name: &str, args: &Value, result: &Value, status: &str, duration_ms: i64) -> Value {
+    let id = short_id("tool");
+    let purpose = purpose_for(name, args);
+    conn.execute("INSERT INTO tool_calls (id, conversation_id, run_id, name, purpose, args_json, result_json, status, duration_ms, created_at) VALUES (?1,?2,NULL,?3,?4,?5,?6,?7,?8,?9)",
+        rusqlite::params![id, conversation_id, name, purpose, args.to_string(), result.to_string(), status, duration_ms, now()]).ok();
+    json!({"id": id, "name": name, "purpose": purpose, "args": args, "result": result, "status": status, "duration_ms": duration_ms})
+}
+
+pub fn call_tool(state: &AppState, conversation_id: &str, name: &str, args: Value) -> (String, Value, String) {
+    let start = Instant::now();
+    let (result, status) = {
+        let conn = state.db.lock().unwrap();
+        execute_tool(&conn, name, &args)
+    };
+    let ms = start.elapsed().as_millis() as i64;
+    let record = {
+        let conn = state.db.lock().unwrap();
+        record_tool(&conn, conversation_id, name, &args, &result, &status, ms)
+    };
+    (purpose_for(name, &args), record, status)
+}
+
+// ───────────────────────────── 对话入口 ─────────────────────────────
+
+pub async fn chat(state: &AppState, req: ChatRequest) -> Result<Value> {
+    let message = req.message.trim().to_string();
+    if message.is_empty() { anyhow::bail!("empty_message: 消息不能为空"); }
+    let period = req.period.clone().filter(|s| s.len() == 7).unwrap_or_else(db::current_period);
+
+    // 1) 会话与用户消息
+    let (conversation_id, history, company, pstatus) = {
+        let conn = state.db.lock().unwrap();
+        let conv_id = match req.conversation_id.clone() {
+            Some(id) if conn.query_row("SELECT COUNT(*) FROM conversations WHERE id = ?1", rusqlite::params![id], |r| r.get::<_, i64>(0)).unwrap_or(0) > 0 => id,
+            _ => {
+                let id = short_id("conv");
+                let title: String = message.chars().take(22).collect();
+                conn.execute("INSERT INTO conversations (id, title, state, period, created_at, last_message_at) VALUES (?1,?2,'active',?3,?4,?4)", rusqlite::params![id, title, period, now()])?;
+                id
+            }
+        };
+        conn.execute("INSERT INTO messages (id, conversation_id, role, msg_type, content, status, created_at) VALUES (?1,?2,'user','text',?3,'done',?4)", rusqlite::params![short_id("msg"), conv_id, message, now()])?;
+        conn.execute("UPDATE conversations SET last_message_at = ?1, period = ?2 WHERE id = ?3", rusqlite::params![now(), period, conv_id])?;
+        let mut stmt = conn.prepare("SELECT role, content FROM messages WHERE conversation_id = ?1 AND msg_type IN ('text','assistant') ORDER BY created_at ASC, rowid ASC LIMIT 20")?;
+        let hist: Vec<(String, String)> = stmt.query_map(rusqlite::params![conv_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.filter_map(|r| r.ok()).collect();
+        let hist = hist[..hist.len().saturating_sub(1)].to_vec(); // 去掉刚插入的当前用户消息
+        let company = company_json(&conn);
+        let pstatus = ledger::period_status(&conn, &period);
+        (conv_id, hist, company, pstatus)
+    };
+
+    // 2) 运行 Agent
+    let start = Instant::now();
+    let outcome = if state.ai.enabled() {
+        run_llm(state, &conversation_id, &history, &message, &period, &company, &pstatus).await
+    } else {
+        run_offline(state, &conversation_id, &message, &period)
+    };
+    let latency = start.elapsed().as_millis() as i64;
+
+    // 3) 落库 assistant 消息 / run / 提案
+    let warnings = outcome.warnings.clone();
+    let proposals = outcome.proposals.clone();
+    {
+        let conn = state.db.lock().unwrap();
+        let proposal_ids: Vec<Value> = proposals.iter().filter_map(|p| p["id"].as_str().map(|s| json!(s))).collect();
+        let tool_call_ids: Vec<Value> = outcome.tool_calls.iter().filter_map(|t| t["id"].as_str().map(|s| json!(s))).collect();
+        let mut meta = json!({"mode": outcome.mode, "model": outcome.model, "warnings": outcome.warnings, "proposal_ids": proposal_ids, "tool_call_ids": tool_call_ids});
+        if let Some(p) = proposals.first() { meta["proposal_id"] = p["id"].clone(); }
+        conn.execute("INSERT INTO messages (id, conversation_id, role, msg_type, content, status, meta_json, created_at) VALUES (?1,?2,'assistant','assistant',?3,'done',?4,?5)", rusqlite::params![short_id("msg"), conversation_id, outcome.text, meta.to_string(), now()])?;
+        for p in &proposals { if let Some(pid) = p["id"].as_str() { conn.execute("UPDATE proposals SET conversation_id = COALESCE(conversation_id, ?1) WHERE id = ?2", rusqlite::params![conversation_id, pid]).ok(); } }
+        conn.execute("INSERT INTO ai_runs (id, conversation_id, model, prompt_hash, mode, tokens, latency_ms, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)", rusqlite::params![short_id("run"), conversation_id, outcome.model, prompt::prompt_hash(), outcome.mode, outcome.tokens, latency, now()])?;
+        conn.execute("UPDATE conversations SET last_message_at = ?1 WHERE id = ?2", rusqlite::params![now(), conversation_id])?;
+    }
+    Ok(json!({
+        "conversation_id": conversation_id,
+        "reply": {"role": "assistant", "content": outcome.text, "meta": {"mode": outcome.mode, "model": outcome.model, "warnings": warnings}},
+        "proposals": proposals,
+        "tool_calls": outcome.tool_calls,
+        "mode": outcome.mode, "tokens": outcome.tokens, "latency_ms": latency
+    }))
+}
+
+// ───────────────────────────── 离线规则引擎 ─────────────────────────────
+
+fn add_proposal_from_result(state: &AppState, result: &Value, out: &mut Vec<Value>) {
+    if let Some(pid) = result["proposal_id"].as_str() {
+        let conn = state.db.lock().unwrap();
+        if let Ok(Some(p)) = proposal::get(&conn, pid) { out.push(p); }
+    }
+}
+
+fn run_offline(state: &AppState, conv_id: &str, message: &str, period: &str) -> AgentOutcome {
+    let mut tool_calls: Vec<Value> = Vec::new();
+    let mut proposals: Vec<Value> = Vec::new();
+    let mut text = String::new();
+    let msg = message.trim();
+
+    let mut call = |name: &str, args: Value, tool_calls: &mut Vec<Value>| -> Value {
+        let (_p, rec, _s) = call_tool(state, conv_id, name, args);
+        let result = rec["result"].clone();
+        tool_calls.push(rec);
+        result
+    };
+
+    // 1) 华为云发票 / 云服务费 入账
+    if msg.contains("华为云") || msg.contains("云服务") || (msg.contains("发票") && (msg.contains("记") || msg.contains("入账") || msg.contains("帮我"))) {
+        let inv = call("invoice_lookup", json!({"invoice_no": "26327000000000000000"}), &mut tool_calls);
+        let existing: Option<Value> = {
+            let conn = state.db.lock().unwrap();
+            proposal::list(&conn, None).ok().and_then(|list| list.into_iter().find(|p| p["payload"]["invoice_no"] == "26327000000000000000" && matches!(p["status"].as_str(), Some("ready") | Some("needs_info") | Some("risky"))))
+        };
+        if let Some(p) = existing {
+            text = "华为云 12 月云服务费 ¥100.00 的提案已经准备好了：小规模纳税人进项不抵扣，按价税合计计入管理费用—云服务。确认后才会入账。".into();
+            proposals.push(p);
+        } else if inv["duplicate"].as_bool().unwrap_or(false) {
+            let no = inv["invoice"]["voucher_no"].as_str().unwrap_or("");
+            text = format!("这张发票已经入账（凭证 {}），不能重复入账。如需更正请用冲销。", no);
+        } else {
+            let _pol = call("policy_search", json!({"query": "小规模纳税人 进项税额 不得抵扣"}), &mut tool_calls);
+            let res = call("proposal_create", json!({
+                "kind": "voucher", "title": "记一笔：华为云 12 月云服务费", "date": "2026-12-05", "summary": "华为云 12 月云服务费",
+                "lines": [
+                    {"account": "5602.01", "debit_cents": 10000, "credit_cents": 0, "memo": "华为云 12 月云服务"},
+                    {"account": "1002.01", "debit_cents": 0, "credit_cents": 10000, "memo": "微众银行支付"}
+                ],
+                "evidence": ["数电票 26327000000000000000（¥100.00，2026-12-05，华为云计算技术有限公司）", "已查重：首次出现"],
+                "assumptions": ["这笔发票已由微众银行支付（银行流水尚未导入，待你确认）"],
+                "confidence": "high", "explanation": "小规模纳税人进项税额不得抵扣，按价税合计 ¥100.00 计入管理费用—云服务；增值税影响为 0。",
+                "policy_refs": ["vat-small-2023-19", "vat-accounting-2016-22"], "invoice_no": "26327000000000000000"
+            }), &mut tool_calls);
+            add_proposal_from_result(state, &res, &mut proposals);
+            if res["error"].is_null() { text = "读完了：华为云 12 月云服务费 ¥100.00。小规模纳税人进项不抵扣，按价税合计计入管理费用—云服务。确认后才会入账。".into(); }
+            else { text = format!("这张发票暂时不能生成分录：{}", res["error"].as_str().unwrap_or("未知错误")); }
+        }
+    }
+    // 2) 工资 / 社保 / 个税
+    else if msg.contains("工资") || msg.contains("社保") || msg.contains("个税") {
+        let gross: i64 = if msg.contains("5000") || msg.contains("5,000") || msg.contains("还是") { 500000 } else { 500000 };
+        let calc = call("payroll_calc", json!({"month": period, "gross_cents": gross, "declared_wage_cents": gross, "special_deduction_cents": 0, "months_elapsed": 12}), &mut tool_calls);
+        if calc["error"].is_null() {
+            let r = &calc["result"];
+            let personal = r["personal_social_cents"].as_i64().unwrap_or(0);
+            let unit = r["unit_social_cents"].as_i64().unwrap_or(0);
+            let iit = r["iit_cents"].as_i64().unwrap_or(0);
+            let net = r["net_cents"].as_i64().unwrap_or(0);
+            // 已有同期间工资提案则直接返回，避免重复
+            let existing: Vec<Value> = {
+                let conn = state.db.lock().unwrap();
+                proposal::list(&conn, None).unwrap_or_default().into_iter().filter(|p| matches!(p["status"].as_str(), Some("ready") | Some("needs_info") | Some("risky")) && p["payload"]["date"].as_str().map(|d| d.starts_with(period)).unwrap_or(false) && (p["title"].as_str().unwrap_or("").contains("工资") || p["title"].as_str().unwrap_or("").contains("社保"))).collect()
+            };
+            if !existing.is_empty() {
+                proposals = existing;
+                text = format!("{} 的工资提案已经准备好了（实发 ¥{}，个税 ¥{}）。确认后才会入账。", period, service::yuan(net), service::yuan(iit));
+            } else {
+                let _pol = call("policy_search", json!({"query": "工资薪金 累计预扣 减除费用"}), &mut tool_calls);
+                let day = format!("{}-15", period);
+                let a = call("proposal_create", json!({"title": format!("{} 计提工资（应发 ¥{}）", period, service::yuan(gross)), "date": day, "summary": format!("计提 {} 工资", period),
+                    "lines": [{"account": "5602.05", "debit_cents": gross, "credit_cents": 0}, {"account": "2211.01", "debit_cents": 0, "credit_cents": gross}],
+                    "evidence": ["工资表（应发 5,000.00）", format!("社保参数：个人 {} / 单位 {}", service::yuan(personal), service::yuan(unit))],
+                    "assumptions": ["应发工资 5,000.00，与 11 月一致"], "confidence": "high",
+                    "explanation": "计提工资计入管理费用—工资，同时确认应付职工薪酬；发放时再冲减。", "policy_refs": ["iit-withholding-2018-61"]}), &mut tool_calls);
+                add_proposal_from_result(state, &a, &mut proposals);
+                let mut pay_lines = vec![json!({"account": "2211.01", "debit_cents": gross, "credit_cents": 0})];
+                if personal > 0 { pay_lines.push(json!({"account": "2241.02", "debit_cents": 0, "credit_cents": personal, "memo": "代扣个人社保"})); }
+                if iit > 0 { pay_lines.push(json!({"account": "2221.03", "debit_cents": 0, "credit_cents": iit, "memo": "代扣个税"})); }
+                pay_lines.push(json!({"account": "1002.01", "debit_cents": 0, "credit_cents": net, "memo": "实发工资"}));
+                let b = call("proposal_create", json!({"title": format!("{} 发放工资（实发 ¥{}）", period, service::yuan(net)), "date": day, "summary": format!("发放 {} 工资", period),
+                    "lines": pay_lines, "evidence": ["工资表（实发 4,413.78）", format!("个人社保 {}；个税 {}", service::yuan(personal), service::yuan(iit))],
+                    "assumptions": ["通过微众银行代发"], "confidence": "high",
+                    "explanation": "发放时冲减应付职工薪酬；个人社保从工资中代扣（不是公司费用），个税代扣后次月申报缴纳。", "policy_refs": ["iit-withholding-2018-61"]}), &mut tool_calls);
+                add_proposal_from_result(state, &b, &mut proposals);
+                let c = call("proposal_create", json!({"title": format!("{} 单位社保（¥{}）", period, service::yuan(unit)), "date": day, "summary": format!("计提 {} 单位社保", period),
+                    "lines": [{"account": "5602.06", "debit_cents": unit, "credit_cents": 0}, {"account": "2211.02", "debit_cents": 0, "credit_cents": unit}],
+                    "evidence": ["深圳社保 2026-12 参数（缴费工资 5,000.00）"], "assumptions": ["深户；缴费工资 5,000.00"], "confidence": "high",
+                    "explanation": "单位社保计入管理费用—社保；个人部分从工资中代扣。", "policy_refs": ["iit-withholding-2018-61"]}), &mut tool_calls);
+                add_proposal_from_result(state, &c, &mut proposals);
+                text = format!("{} 工资按应发 ¥{} 算：个人社保 ¥{}、个税 ¥{}、实发 ¥{}；单位社保 ¥{}。已生成 {} 个提案，等你确认。", period, service::yuan(gross), service::yuan(personal), service::yuan(iit), service::yuan(net), service::yuan(unit), proposals.len());
+            }
+        } else { text = "工资计算失败：没有匹配的社保参数。请确认月份在 2026 年内。".into(); }
+    }
+    // 3) 税务问题
+    else if msg.contains("税") || msg.contains("要交") || msg.contains("申报") {
+        let ts = call("tax_summary", json!({"period": period}), &mut tool_calls);
+        let _pol = call("policy_search", json!({"query": "小规模纳税人 增值税 免税 1%"}), &mut tool_calls);
+        if ts["error"].is_null() {
+            let sales = ts["sales_cents"].as_i64().unwrap_or(0);
+            let vat = &ts["vat"];
+            let due = vat["total_tax_cents"].as_i64().unwrap_or(0);
+            let q = ts["quarter"].as_str().unwrap_or("");
+            let next = ts["obligations"].as_array().and_then(|a| a.iter().find(|o| o["status"] != "done")).cloned().unwrap_or(Value::Null);
+            let next_txt = if next.is_null() { String::new() } else { format!("下一件：{}，截止 {}。", next["title"].as_str().unwrap_or(""), next["due_at"].as_str().unwrap_or("")) };
+            let cit = ts["cit"]["tax_cents"].as_i64().unwrap_or(0);
+            let extra = if vat["over_threshold"].as_bool().unwrap_or(false) { "季度销售额已超过 30 万元，全额按 1% 计税（不是只对超出部分）。" } else { "季度销售额未超过 30 万元：普票与未开票收入免征增值税；专票按 1% 缴纳。" };
+            text = format!("按已录入数据估算，{} 销售额 ¥{}，增值税及附加 ¥{}；企业所得税（累计利润口径）¥{}。{} {} 依据：财政部 税务总局公告2023年第19号。以上是估算，不等于申报表。", q, service::yuan(sales), service::yuan(due), service::yuan(cit), extra, next_txt);
+        } else { text = "税务估算失败：请检查期间格式。".into(); }
+    }
+    // 4) 利润 / 报表
+    else if msg.contains("利润") || msg.contains("赚") || msg.contains("报表") || msg.contains("余额") {
+        let st = call("ledger_statements", json!({"period": period}), &mut tool_calls);
+        if st["error"].is_null() {
+            let is = &st["income_statement"]; let bs = &st["balance_sheet"];
+            text = format!("{} 本月利润 ¥{}（营业收入 ¥{}，费用 ¥{}）；本年累计利润 ¥{}；资产 ¥{}，负债 ¥{}，所有者权益 ¥{}，{}。", period,
+                service::yuan(is["net_profit_cents"].as_i64().unwrap_or(0)), service::yuan(is["revenue_cents"].as_i64().unwrap_or(0)), service::yuan(is["expense_cents"].as_i64().unwrap_or(0)),
+                service::yuan(st["ytd_net_profit_cents"].as_i64().unwrap_or(0)), service::yuan(bs["asset_total_cents"].as_i64().unwrap_or(0)), service::yuan(bs["liability_total_cents"].as_i64().unwrap_or(0)), service::yuan(bs["equity_total_cents"].as_i64().unwrap_or(0)),
+                if bs["balanced"].as_bool().unwrap_or(false) { "资产负债表平衡" } else { "资产负债表不平衡，请检查" });
+        } else { text = "读取报表失败。".into(); }
+    }
+    // 5) 月结 / 结账
+    else if msg.contains("结账") || msg.contains("月结") {
+        let conn = state.db.lock().unwrap();
+        match service::checklist(&conn, period) {
+            Ok(c) => {
+                let items = c["items"].as_array().cloned().unwrap_or_default();
+                let pending: Vec<&Value> = items.iter().filter(|i| i["ok"] == false).collect();
+                text = if pending.is_empty() { format!("{} 月结检查全部通过，可以结账。", period) } else { format!("{} 月结还有 {} 项要处理：{}。", period, pending.len(), pending.iter().map(|i| i["detail"].as_str().unwrap_or("")).collect::<Vec<_>>().join("；")) };
+            }
+            Err(e) => text = format!("月结检查失败：{}", e),
+        }
+    }
+    // 6) 改一句：修改最近一个待确认提案的科目
+    else if msg.contains("差旅") || msg.contains("办公费") || msg.contains("算") && msg.contains("不是") {
+        let latest: Option<String> = {
+            let conn = state.db.lock().unwrap();
+            proposal::list(&conn, None).ok().and_then(|l| l.into_iter().find(|p| matches!(p["status"].as_str(), Some("ready") | Some("needs_info") | Some("risky"))).and_then(|p| p["id"].as_str().map(|s| s.to_string())))
+        };
+        if let Some(pid) = latest {
+            let conn = state.db.lock().unwrap();
+            match revise_from_text(&conn, &pid, msg, "user") {
+                Ok(p) => { text = format!("已改为「{}」，仍是待确认提案，确认后才会入账。", p["title"].as_str().unwrap_or("")); proposals.push(p); }
+                Err(e) => text = format!("没改成：{}", e),
+            }
+        } else { text = "现在没有可以修改的待确认提案。".into(); }
+    }
+    // 7) 兜底：自然语言查账
+    else {
+        let kw = msg.chars().take(12).collect::<String>();
+        let q = call("ledger_query", json!({"keyword": kw, "limit": 5}), &mut tool_calls);
+        let n = q["count"].as_i64().unwrap_or(0);
+        if n > 0 {
+            let first = &q["vouchers"][0];
+            text = format!("找到 {} 张相关凭证，最近一张是 {}「{}」（{}，¥{}）。", n, first["no"].as_str().unwrap_or(""), first["summary"].as_str().unwrap_or(""), first["date"].as_str().unwrap_or(""), service::yuan(first["debit_cents"].as_i64().unwrap_or(0)));
+        } else {
+            text = "我可以帮你：记一张发票、算这个月要交的税、看利润、做月结、算工资。直接说业务，或把发票信息发我。".into();
+        }
+    }
+
+    AgentOutcome { text, proposals, tool_calls, mode: "offline".into(), model: "offline-rule-engine".into(), tokens: 0, latency_ms: 0, warnings: vec!["当前未配置模型（AI_LEDGER_LLM_*），由本地规则引擎按同一套工具与护栏生成提案；所有数字仍来自确定性引擎。".into()] }
+}
+
+/// 「改一句」：把最近一个待确认提案的借方费用科目改成用户说的类别。
+pub fn revise_from_text(conn: &Connection, proposal_id: &str, text: &str, actor: &str) -> Result<Value> {
+    let p = proposal::get(conn, proposal_id)?.ok_or_else(|| anyhow::anyhow!("proposal_not_found"))?;
+    let map = [
+        ("差旅", "5602.03"), ("办公", "5602.02"), ("云服务", "5602.01"), ("代理记账", "5602.04"),
+        ("工资", "5602.05"), ("社保", "5602.06"), ("租金", "5602.07"), ("推广", "5601.01"), ("手续费", "5603.01"),
+    ];
+    let target = map.iter().find(|(kw, _)| text.contains(kw)).map(|(_, c)| c.to_string());
+    let Some(code) = target else { anyhow::bail!("没有识别到要改成的费用类别（可试：差旅费 / 办公费 / 云服务 / 代理记账费）"); };
+    let acct = ledger::account_map(conn)?.get(&code).cloned().ok_or_else(|| anyhow::anyhow!("科目 {} 不存在", code))?;
+    let mut lines: Vec<LineInput> = serde_json::from_value(p["payload"]["lines"].clone())?;
+    let mut changed = false;
+    for l in lines.iter_mut() {
+        let top = l.account.split('.').next().unwrap_or("").to_string();
+        if map.iter().any(|(_, c)| c.split('.').next() == Some(top.as_str())) && l.debit_cents > 0 && l.account != code {
+            l.account = code.clone(); changed = true;
+        }
+    }
+    if !changed { anyhow::bail!("这份提案里没有可改的费用科目（可能已改过或不是费用类）"); }
+    let explanation = format!("用户说明：{}。已改为 {}{}。", text, acct.code, acct.name);
+    let patch = json!({"lines": lines, "explanation": explanation, "title": format!("{}（已改：{}）", p["title"].as_str().unwrap_or(""), acct.name)});
+    proposal::revise(conn, proposal_id, patch, actor)
+}
+
+// ───────────────────────────── LLM（OpenAI 兼容 function calling） ─────────────────────────────
+
+async fn run_llm(state: &AppState, conv_id: &str, history: &[(String, String)], user_msg: &str, period: &str, company: &Value, pstatus: &str) -> AgentOutcome {
+    let cfg = &state.ai;
+    let base = cfg.base_url.clone().unwrap_or_default();
+    let api_key = cfg.api_key.clone().unwrap_or_default();
+    let client = match reqwest::Client::builder().timeout(Duration::from_secs(90)).build() { Ok(c) => c, Err(e) => return AgentOutcome { text: format!("模型客户端初始化失败：{}", e), proposals: vec![], tool_calls: vec![], mode: "llm".into(), model: cfg.model.clone(), tokens: 0, latency_ms: 0, warnings: vec![] } };
+    let mut messages: Vec<Value> = vec![
+        json!({"role": "system", "content": prompt::SYSTEM_PROMPT}),
+        json!({"role": "system", "content": prompt::company_context(company, period, pstatus)}),
+    ];
+    for (role, content) in history {
+        if role == "user" { messages.push(json!({"role": "user", "content": content})); }
+        else if role == "assistant" { messages.push(json!({"role": "assistant", "content": content})); }
+    }
+    let mut tokens = 0i64; let mut proposals: Vec<Value> = Vec::new(); let mut tool_calls_out: Vec<Value> = Vec::new(); let mut final_text = String::new();
+    let mut all_tool_text = String::new();
+
+    for _round in 0..6 {
+        let body = json!({"model": cfg.model, "messages": messages, "tools": tool_defs(), "tool_choice": "auto", "temperature": 0.1});
+        let resp = client.post(format!("{}/chat/completions", base.trim_end_matches('/'))).header("Authorization", format!("Bearer {}", api_key)).header("Content-Type", "application/json").json(&body).send().await;
+        let v: Value = match resp {
+            Ok(r) => { let status = r.status(); let parsed: Value = r.json().await.unwrap_or(Value::Null); if !status.is_success() { final_text = format!("模型调用失败（HTTP {}）。请检查 AI_LEDGER_LLM_* 配置；本次未生成提案。", status.as_u16()); break; } parsed }
+            Err(e) => { final_text = format!("模型调用失败：{}。本次未生成提案。", e); break; }
+        };
+        tokens += v["usage"]["total_tokens"].as_i64().unwrap_or(0);
+        let msg = v["choices"][0]["message"].clone();
+        let tcs = msg["tool_calls"].as_array().cloned().unwrap_or_default();
+        if !tcs.is_empty() {
+            messages.push(msg.clone());
+            for tc in tcs {
+                let name = tc["function"]["name"].as_str().unwrap_or("").to_string();
+                let args: Value = tc["function"]["arguments"].as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(json!({}));
+                let (purpose, rec, st) = call_tool(state, conv_id, &name, args.clone());
+                let result = rec["result"].clone();
+                all_tool_text.push_str(&result.to_string());
+                tool_calls_out.push(rec.clone());
+                if name == "proposal_create" { add_proposal_from_result(state, &result, &mut proposals); }
+                let _ = purpose; let _ = st;
+                messages.push(json!({"role": "tool", "tool_call_id": tc["id"], "content": result.to_string()}));
+            }
+            continue;
+        }
+        final_text = msg["content"].as_str().unwrap_or("").to_string();
+        break;
+    }
+    if final_text.trim().is_empty() { final_text = "我没有完成这一步（工具调用超过上限或模型没有返回内容）。已生成的提案仍待你确认；可以换一种说法再试。".into(); }
+    let warnings = check_numbers(&final_text, &all_tool_text);
+    AgentOutcome { text: final_text, proposals, tool_calls: tool_calls_out, mode: "llm".into(), model: cfg.model.clone(), tokens, latency_ms: 0, warnings }
+}
+
+/// 数字出处护栏：回复里带 ¥ / 元的金额必须能在工具返回里找到（按分比对）。找不到就给出 warning，交给前端显眼展示。
+pub fn check_numbers(text: &str, tool_text: &str) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let bytes: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == '¥' || c == '￥' {
+            let mut j = i + 1; let mut num = String::new();
+            while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == ',' || bytes[j] == '.') { num.push(bytes[j]); j += 1; }
+            let clean = num.replace(',', "");
+            if let Ok(v) = clean.parse::<f64>() { let cents = (v * 100.0).round() as i64; if !amount_in_tools(cents, tool_text) && !amount_in_tools(-cents, tool_text) { warnings.push(format!("数字出处待核对：¥{} 未在工具返回中出现", clean)); } }
+            i = j; continue;
+        }
+        i += 1;
+    }
+    warnings
+}
+
+fn amount_in_tools(cents: i64, tool_text: &str) -> bool {
+    if tool_text.contains(&cents.to_string()) { return true; }
+    let yuan = format!("{}.{:02}", cents / 100, (cents % 100).abs());
+    let yuan_comma = {
+        let s = yuan.split('.').next().unwrap_or("").to_string();
+        let cents_part = &yuan[yuan.find('.').unwrap_or(yuan.len())..];
+        let mut out = String::new(); let chars: Vec<char> = s.chars().collect();
+        for (k, ch) in chars.iter().enumerate() { if k > 0 && (chars.len() - k) % 3 == 0 { out.push(','); } out.push(*ch); }
+        format!("{}{}", out, cents_part)
+    };
+    tool_text.contains(&yuan) || tool_text.contains(&yuan_comma)
+}

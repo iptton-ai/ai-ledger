@@ -1,0 +1,134 @@
+[
+ {
+  "code": "1002.01",
+  "name": "银行存款—微众银行",
+  "parent_code": "1002",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "1002.02",
+  "name": "银行存款—平安银行",
+  "parent_code": "1002",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "1122.01",
+  "name": "应收账款—客户",
+  "parent_code": "1122",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "1221.01",
+  "name": "其他应收款—股东",
+  "parent_code": "1221",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "2211.01",
+  "name": "应付职工薪酬—工资",
+  "parent_code": "2211",
+  "normal_balance": "credit"
+ },
+ {
+  "code": "2211.02",
+  "name": "应付职工薪酬—单位社保",
+  "parent_code": "2211",
+  "normal_balance": "credit"
+ },
+ {
+  "code": "2221.01",
+  "name": "应交税费—应交增值税",
+  "parent_code": "2221",
+  "normal_balance": "credit"
+ },
+ {
+  "code": "2221.02",
+  "name": "应交税费—应交企业所得税",
+  "parent_code": "2221",
+  "normal_balance": "credit"
+ },
+ {
+  "code": "2221.03",
+  "name": "应交税费—应交个人所得税",
+  "parent_code": "2221",
+  "normal_balance": "credit"
+ },
+ {
+  "code": "2221.04",
+  "name": "应交税费—应交城市维护建设税",
+  "parent_code": "2221",
+  "normal_balance": "credit"
+ },
+ {
+  "code": "2221.05",
+  "name": "应交税费—印花税",
+  "parent_code": "2221",
+  "normal_balance": "credit"
+ },
+ {
+  "code": "2241.01",
+  "name": "其他应付款—股东垫付",
+  "parent_code": "2241",
+  "normal_balance": "credit"
+ },
+ {
+  "code": "2241.02",
+  "name": "其他应付款—代扣个人社保",
+  "parent_code": "2241",
+  "normal_balance": "credit"
+ },
+ {
+  "code": "5601.01",
+  "name": "销售费用—推广费",
+  "parent_code": "5601",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "5602.01",
+  "name": "管理费用—云服务",
+  "parent_code": "5602",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "5602.02",
+  "name": "管理费用—办公费",
+  "parent_code": "5602",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "5602.03",
+  "name": "管理费用—差旅费",
+  "parent_code": "5602",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "5602.04",
+  "name": "管理费用—代理记账费",
+  "parent_code": "5602",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "5602.05",
+  "name": "管理费用—工资",
+  "parent_code": "5602",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "5602.06",
+  "name": "管理费用—社保",
+  "parent_code": "5602",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "5602.07",
+  "name": "管理费用—租金",
+  "parent_code": "5602",
+  "normal_balance": "debit"
+ },
+ {
+  "code": "5603.01",
+  "name": "财务费用—手续费",
+  "parent_code": "5603",
+  "normal_balance": "debit"
+ }
+]

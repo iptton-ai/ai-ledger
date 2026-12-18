@@ -1,0 +1,9 @@
+target/
+data/ai-ledger.db
+data/ai-ledger.db-*
+var/
+*.log
+.DS_Store
+
+.cargo-home/
+shots/

@@ -1,0 +1,21 @@
+[Unit]
+Description=AI Ledger (账房) · Rust
+After=network.target
+
+[Service]
+Type=simple
+User=ledger
+WorkingDirectory=/opt/ai-ledger
+Environment=AI_LEDGER_PORT=8790
+Environment=AI_LEDGER_HOME=/opt/ai-ledger
+EnvironmentFile=-/opt/ai-ledger/ledger.env
+ExecStart=/opt/ai-ledger/ai-ledger
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/ai-ledger/data
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

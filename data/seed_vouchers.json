@@ -1,0 +1,2317 @@
+[
+ {
+  "legacy_id": "entry-1796959122671-vnrqk",
+  "date": "2025-12-31",
+  "period": "2025-12",
+  "summary": "2026 年初余额（代账账套）",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1001",
+    "debit_cents": 252000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 1575251,
+    "credit_cents": 0
+   },
+   {
+    "account": "3104",
+    "debit_cents": 363039,
+    "credit_cents": 0
+   },
+   {
+    "account": "2241",
+    "debit_cents": 0,
+    "credit_cents": 190290
+   },
+   {
+    "account": "3001",
+    "debit_cents": 0,
+    "credit_cents": 2000000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122672-fnur2",
+  "date": "2026-01-31",
+  "period": "2026-01",
+  "summary": "收到股东投资款（2026.1.28）",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1002",
+    "debit_cents": 3500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "3001",
+    "debit_cents": 0,
+    "credit_cents": 3500000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122673-ykm2m",
+  "date": "2026-01-31",
+  "period": "2026-01",
+  "summary": "支付款项",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1123",
+    "debit_cents": 8000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 8000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122673-6vmc0",
+  "date": "2026-01-31",
+  "period": "2026-01",
+  "summary": "支付验证费",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5603",
+    "debit_cents": 19,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 19
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122674-h4yh5",
+  "date": "2026-01-31",
+  "period": "2026-01",
+  "summary": "支付社保",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 179579,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 179579
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122675-kl3uy",
+  "date": "2026-01-31",
+  "period": "2026-01",
+  "summary": "提现（12月）1001",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1001",
+    "debit_cents": 195830,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 195830
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122676-hoo4f",
+  "date": "2026-01-31",
+  "period": "2026-01",
+  "summary": "提现（1月）",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1001",
+    "debit_cents": 447830,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 447830
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122676-jsekr",
+  "date": "2026-01-31",
+  "period": "2026-01",
+  "summary": "办公费",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 98900,
+    "credit_cents": 0
+   },
+   {
+    "account": "2241",
+    "debit_cents": 0,
+    "credit_cents": 98900
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122677-0nh11",
+  "date": "2026-02-28",
+  "period": "2026-02",
+  "summary": "支付社保",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 179579,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 179579
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122677-ma5as",
+  "date": "2026-02-28",
+  "period": "2026-02",
+  "summary": "办公费",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 94400,
+    "credit_cents": 0
+   },
+   {
+    "account": "2241",
+    "debit_cents": 0,
+    "credit_cents": 94400
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122678-785vv",
+  "date": "2026-03-31",
+  "period": "2026-03",
+  "summary": "结息",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1002",
+    "debit_cents": 358,
+    "credit_cents": 0
+   },
+   {
+    "account": "5603",
+    "debit_cents": 0,
+    "credit_cents": 358
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122678-djoom",
+  "date": "2026-03-31",
+  "period": "2026-03",
+  "summary": "支付款项",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1123",
+    "debit_cents": 128000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 128000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122679-a577u",
+  "date": "2026-03-31",
+  "period": "2026-03",
+  "summary": "支付社保",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 127409,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 52170,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 179579
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122680-1gclc",
+  "date": "2026-03-31",
+  "period": "2026-03",
+  "summary": "提现",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1001",
+    "debit_cents": 895660,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 447830
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 447830
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122680-m4nfa",
+  "date": "2026-03-31",
+  "period": "2026-03",
+  "summary": "修改1月4号凭证",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 0,
+    "credit_cents": 179579
+   },
+   {
+    "account": "1002",
+    "debit_cents": 179579,
+    "credit_cents": 0
+   },
+   {
+    "account": "5602",
+    "debit_cents": 127409,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 52170,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 179579
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122681-8c794",
+  "date": "2026-03-31",
+  "period": "2026-03",
+  "summary": "修改2月1号凭证",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 0,
+    "credit_cents": 179579
+   },
+   {
+    "account": "1002",
+    "debit_cents": 179579,
+    "credit_cents": 0
+   },
+   {
+    "account": "5602",
+    "debit_cents": 127409,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 52170,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 179579
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122681-ka2gl",
+  "date": "2026-03-31",
+  "period": "2026-03",
+  "summary": "计提1月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "2211",
+    "debit_cents": 0,
+    "credit_cents": 500000
+   },
+   {
+    "account": "5602",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "2211",
+    "debit_cents": 0,
+    "credit_cents": 500000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122682-txhtr",
+  "date": "2026-03-31",
+  "period": "2026-03",
+  "summary": "支付1月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "2211",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 0,
+    "credit_cents": 52170
+   },
+   {
+    "account": "1001",
+    "debit_cents": 0,
+    "credit_cents": 447830
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122682-vq31v",
+  "date": "2026-03-31",
+  "period": "2026-03",
+  "summary": "支付2月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "2211",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 0,
+    "credit_cents": 52170
+   },
+   {
+    "account": "1001",
+    "debit_cents": 0,
+    "credit_cents": 447830
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122683-8chlk",
+  "date": "2026-03-31",
+  "period": "2026-03",
+  "summary": "计提本月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "2211",
+    "debit_cents": 0,
+    "credit_cents": 500000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122683-mrzwd",
+  "date": "2026-03-31",
+  "period": "2026-03",
+  "summary": "支付本月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "2211",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 0,
+    "credit_cents": 52170
+   },
+   {
+    "account": "2221",
+    "debit_cents": 0,
+    "credit_cents": 10305
+   },
+   {
+    "account": "1001",
+    "debit_cents": 0,
+    "credit_cents": 437525
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122684-p93z3",
+  "date": "2026-04-30",
+  "period": "2026-04",
+  "summary": "支付款项",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1123",
+    "debit_cents": 128000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 128000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122684-el3rp",
+  "date": "2026-04-30",
+  "period": "2026-04",
+  "summary": "支付个税",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "2221",
+    "debit_cents": 10305,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 10305
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122685-v6kd8",
+  "date": "2026-04-30",
+  "period": "2026-04",
+  "summary": "支付社保",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 127409,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 52170,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 179579
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122686-8le1x",
+  "date": "2026-04-30",
+  "period": "2026-04",
+  "summary": "收到验证款",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1002",
+    "debit_cents": 55,
+    "credit_cents": 0
+   },
+   {
+    "account": "5603",
+    "debit_cents": 0,
+    "credit_cents": 55
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122686-6vbak",
+  "date": "2026-04-30",
+  "period": "2026-04",
+  "summary": "支付租金(2026.5.1-2026.5.31)",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 128000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1123",
+    "debit_cents": 0,
+    "credit_cents": 128000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122687-mwkxn",
+  "date": "2026-04-30",
+  "period": "2026-04",
+  "summary": "支付餐费",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 46200,
+    "credit_cents": 0
+   },
+   {
+    "account": "2241",
+    "debit_cents": 0,
+    "credit_cents": 46200
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122687-utvxz",
+  "date": "2026-04-30",
+  "period": "2026-04",
+  "summary": "交通费",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 8790,
+    "credit_cents": 0
+   },
+   {
+    "account": "2241",
+    "debit_cents": 0,
+    "credit_cents": 8790
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122688-wnc6c",
+  "date": "2026-04-30",
+  "period": "2026-04",
+  "summary": "计提本月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "2211",
+    "debit_cents": 0,
+    "credit_cents": 500000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122689-708g5",
+  "date": "2026-04-30",
+  "period": "2026-04",
+  "summary": "支付本月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "2211",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 0,
+    "credit_cents": 52170
+   },
+   {
+    "account": "1001",
+    "debit_cents": 0,
+    "credit_cents": 447830
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122690-qcmnv",
+  "date": "2026-05-31",
+  "period": "2026-05",
+  "summary": "收到创业补贴",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1002",
+    "debit_cents": 360000,
+    "credit_cents": 0
+   },
+   {
+    "account": "5301",
+    "debit_cents": 0,
+    "credit_cents": 360000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122690-tsq6a",
+  "date": "2026-05-31",
+  "period": "2026-05",
+  "summary": "收到验证款",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1002",
+    "debit_cents": 1,
+    "credit_cents": 0
+   },
+   {
+    "account": "5603",
+    "debit_cents": 0,
+    "credit_cents": 1
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122691-amr1a",
+  "date": "2026-05-31",
+  "period": "2026-05",
+  "summary": "支付社保",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 127409,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 52170,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 179579
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122691-nx26z",
+  "date": "2026-05-31",
+  "period": "2026-05",
+  "summary": "支付租金（2026.6.1-2026.6.30）",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 128000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 128000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122692-dt5gb",
+  "date": "2026-05-31",
+  "period": "2026-05",
+  "summary": "计提本月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "2211",
+    "debit_cents": 0,
+    "credit_cents": 500000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122692-0fujr",
+  "date": "2026-05-31",
+  "period": "2026-05",
+  "summary": "支付上月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "2211",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 0,
+    "credit_cents": 52170
+   },
+   {
+    "account": "2241",
+    "debit_cents": 0,
+    "credit_cents": 447830
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122693-h3pgq",
+  "date": "2026-06-30",
+  "period": "2026-06",
+  "summary": "服务收入",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1122",
+    "debit_cents": 158273,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 377,
+    "credit_cents": 0
+   },
+   {
+    "account": "5001",
+    "debit_cents": 0,
+    "credit_cents": 157079
+   },
+   {
+    "account": "2221",
+    "debit_cents": 0,
+    "credit_cents": 1571
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122693-fbhqd",
+  "date": "2026-06-30",
+  "period": "2026-06",
+  "summary": "收到款项",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1002",
+    "debit_cents": 377,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 377
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122694-mwtxr",
+  "date": "2026-06-30",
+  "period": "2026-06",
+  "summary": "结息",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1002",
+    "debit_cents": 332,
+    "credit_cents": 0
+   },
+   {
+    "account": "5603",
+    "debit_cents": 0,
+    "credit_cents": 332
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122694-fpkbl",
+  "date": "2026-06-30",
+  "period": "2026-06",
+  "summary": "验证款退回",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5603",
+    "debit_cents": 0,
+    "credit_cents": 19
+   },
+   {
+    "account": "1002",
+    "debit_cents": 19,
+    "credit_cents": 0
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122695-60j30",
+  "date": "2026-06-30",
+  "period": "2026-06",
+  "summary": "计提印花税",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5403",
+    "debit_cents": 687,
+    "credit_cents": 0
+   },
+   {
+    "account": "2221",
+    "debit_cents": 0,
+    "credit_cents": 687
+   },
+   {
+    "account": "2221",
+    "debit_cents": 687,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 687
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122695-8nh5i",
+  "date": "2026-06-30",
+  "period": "2026-06",
+  "summary": "支付社保",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 127409,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 52170,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 179579
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122696-m1iy7",
+  "date": "2026-06-30",
+  "period": "2026-06",
+  "summary": "计提本月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "2211",
+    "debit_cents": 0,
+    "credit_cents": 500000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122696-b8vso",
+  "date": "2026-06-30",
+  "period": "2026-06",
+  "summary": "支付本月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "2211",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 0,
+    "credit_cents": 52170
+   },
+   {
+    "account": "2241",
+    "debit_cents": 0,
+    "credit_cents": 447830
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122697-74lrm",
+  "date": "2026-06-30",
+  "period": "2026-06",
+  "summary": "支付租金（2026.7.1-2026.7.31）",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 128000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 128000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122697-5pss5",
+  "date": "2026-06-30",
+  "period": "2026-06",
+  "summary": "税金减免",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "2221",
+    "debit_cents": 1571,
+    "credit_cents": 0
+   },
+   {
+    "account": "5301",
+    "debit_cents": 0,
+    "credit_cents": 1571
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122698-0bspt",
+  "date": "2026-07-31",
+  "period": "2026-07",
+  "summary": "服务收入",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1122",
+    "debit_cents": 4578,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 4578,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 4578,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 4624,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 2830,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 26083,
+    "credit_cents": 0
+   },
+   {
+    "account": "5001",
+    "debit_cents": 0,
+    "credit_cents": 46849
+   },
+   {
+    "account": "2221",
+    "debit_cents": 0,
+    "credit_cents": 422
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122699-6zs1t",
+  "date": "2026-07-31",
+  "period": "2026-07",
+  "summary": "销项负数",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 4624
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 4578
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 4578
+   },
+   {
+    "account": "5001",
+    "debit_cents": 13689,
+    "credit_cents": 0
+   },
+   {
+    "account": "2221",
+    "debit_cents": 91,
+    "credit_cents": 0
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122699-bkjno",
+  "date": "2026-07-31",
+  "period": "2026-07",
+  "summary": "收到款项",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1002",
+    "debit_cents": 158273,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 158273
+   },
+   {
+    "account": "1002",
+    "debit_cents": 2830,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 2830
+   },
+   {
+    "account": "1002",
+    "debit_cents": 4578,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 4578
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122700-yx8ip",
+  "date": "2026-07-31",
+  "period": "2026-07",
+  "summary": "支付社保",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 127409,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 52170,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 179579
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122700-q25qj",
+  "date": "2026-07-31",
+  "period": "2026-07",
+  "summary": "计提本月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "2211",
+    "debit_cents": 0,
+    "credit_cents": 500000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122701-hw0zy",
+  "date": "2026-07-31",
+  "period": "2026-07",
+  "summary": "支付本月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "2211",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 0,
+    "credit_cents": 52170
+   },
+   {
+    "account": "2241",
+    "debit_cents": 0,
+    "credit_cents": 447830
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122701-qc272",
+  "date": "2026-07-31",
+  "period": "2026-07",
+  "summary": "支付租金（2026.8.1-2026.8.31）",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 128000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 128000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122702-wuvz6",
+  "date": "2026-08-31",
+  "period": "2026-08",
+  "summary": "服务收入",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1122",
+    "debit_cents": 8548,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 9905,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 8548,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 26865,
+    "credit_cents": 0
+   },
+   {
+    "account": "5001",
+    "debit_cents": 0,
+    "credit_cents": 53332
+   },
+   {
+    "account": "2221",
+    "debit_cents": 0,
+    "credit_cents": 534
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122703-sft8g",
+  "date": "2026-08-31",
+  "period": "2026-08",
+  "summary": "收到款项",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1002",
+    "debit_cents": 26083,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 26083
+   },
+   {
+    "account": "1002",
+    "debit_cents": 9905,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 9905
+   },
+   {
+    "account": "1002",
+    "debit_cents": 26865,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 26865
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122703-gs4jn",
+  "date": "2026-08-31",
+  "period": "2026-08",
+  "summary": "支付社保",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 127409,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 52170,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 179579
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122704-1q7je",
+  "date": "2026-08-31",
+  "period": "2026-08",
+  "summary": "支付租金（2026.9.1-2026.9.30）",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 128000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 128000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122704-pfgee",
+  "date": "2026-08-31",
+  "period": "2026-08",
+  "summary": "计提本月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "2211",
+    "debit_cents": 0,
+    "credit_cents": 500000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122705-2b0o4",
+  "date": "2026-08-31",
+  "period": "2026-08",
+  "summary": "支付本月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "2211",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 0,
+    "credit_cents": 52170
+   },
+   {
+    "account": "2241",
+    "debit_cents": 0,
+    "credit_cents": 447830
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122705-3nkp1",
+  "date": "2026-08-31",
+  "period": "2026-08",
+  "summary": "收到验证款",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1002",
+    "debit_cents": 9,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 29,
+    "credit_cents": 0
+   },
+   {
+    "account": "5603",
+    "debit_cents": 0,
+    "credit_cents": 38
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122706-zzmko",
+  "date": "2026-09-30",
+  "period": "2026-09",
+  "summary": "服务收入",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1122",
+    "debit_cents": 4288,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 41725,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 3545,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 1429,
+    "credit_cents": 0
+   },
+   {
+    "account": "5001",
+    "debit_cents": 0,
+    "credit_cents": 50483
+   },
+   {
+    "account": "2221",
+    "debit_cents": 0,
+    "credit_cents": 504
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122707-buigf",
+  "date": "2026-09-30",
+  "period": "2026-09",
+  "summary": "收到款项",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1002",
+    "debit_cents": 41725,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 41725
+   },
+   {
+    "account": "1002",
+    "debit_cents": 5717,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 5717
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122707-nnmsd",
+  "date": "2026-09-30",
+  "period": "2026-09",
+  "summary": "收到创业补贴",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1002",
+    "debit_cents": 1000000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 480000,
+    "credit_cents": 0
+   },
+   {
+    "account": "5301",
+    "debit_cents": 0,
+    "credit_cents": 1480000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122708-b08zi",
+  "date": "2026-09-30",
+  "period": "2026-09",
+  "summary": "结息",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1002",
+    "debit_cents": 258,
+    "credit_cents": 0
+   },
+   {
+    "account": "5603",
+    "debit_cents": 0,
+    "credit_cents": 258
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122708-ipziy",
+  "date": "2026-09-30",
+  "period": "2026-09",
+  "summary": "支付款项",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1123",
+    "debit_cents": 128000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 128000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122709-qgak0",
+  "date": "2026-09-30",
+  "period": "2026-09",
+  "summary": "支付社保",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 127625,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 52170,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 179795
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122709-w2xqx",
+  "date": "2026-09-30",
+  "period": "2026-09",
+  "summary": "支付租金（2026.10.1-2026.10.31）",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 128000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1123",
+    "debit_cents": 0,
+    "credit_cents": 128000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122710-313km",
+  "date": "2026-09-30",
+  "period": "2026-09",
+  "summary": "计提本月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "2211",
+    "debit_cents": 0,
+    "credit_cents": 500000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122711-pq1eq",
+  "date": "2026-09-30",
+  "period": "2026-09",
+  "summary": "支付本月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "2211",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 0,
+    "credit_cents": 52170
+   },
+   {
+    "account": "2241",
+    "debit_cents": 0,
+    "credit_cents": 447830
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122711-c98c2",
+  "date": "2026-09-30",
+  "period": "2026-09",
+  "summary": "税金减免",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "2221",
+    "debit_cents": 469,
+    "credit_cents": 0
+   },
+   {
+    "account": "5301",
+    "debit_cents": 0,
+    "credit_cents": 469
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122712-9wfw8",
+  "date": "2026-09-30",
+  "period": "2026-09",
+  "summary": "计提税金及附加",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5403",
+    "debit_cents": 31,
+    "credit_cents": 0
+   },
+   {
+    "account": "2221",
+    "debit_cents": 0,
+    "credit_cents": 31
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122713-dy47h",
+  "date": "2026-10-31",
+  "period": "2026-10",
+  "summary": "服务收入",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1122",
+    "debit_cents": 36165,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 140000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 9147,
+    "credit_cents": 0
+   },
+   {
+    "account": "5001",
+    "debit_cents": 0,
+    "credit_cents": 183477
+   },
+   {
+    "account": "2221",
+    "debit_cents": 0,
+    "credit_cents": 1835
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122713-28epg",
+  "date": "2026-10-31",
+  "period": "2026-10",
+  "summary": "成本",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5401",
+    "debit_cents": 50000,
+    "credit_cents": 0
+   },
+   {
+    "account": "2202",
+    "debit_cents": 0,
+    "credit_cents": 50000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122714-ego11",
+  "date": "2026-10-31",
+  "period": "2026-10",
+  "summary": "收到款项",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1002",
+    "debit_cents": 140000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 140000
+   },
+   {
+    "account": "1002",
+    "debit_cents": 36165,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 36165
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122714-esyl7",
+  "date": "2026-10-31",
+  "period": "2026-10",
+  "summary": "支付款项",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1123",
+    "debit_cents": 128000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 128000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122715-8306i",
+  "date": "2026-10-31",
+  "period": "2026-10",
+  "summary": "缴纳各项税金",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "2221",
+    "debit_cents": 900,
+    "credit_cents": 0
+   },
+   {
+    "account": "2221",
+    "debit_cents": 31,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 931
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122716-l3zh7",
+  "date": "2026-10-31",
+  "period": "2026-10",
+  "summary": "支付社保",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 140283,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 58162,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 198445
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122716-kp3iv",
+  "date": "2026-10-31",
+  "period": "2026-10",
+  "summary": "计提本月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "2211",
+    "debit_cents": 0,
+    "credit_cents": 500000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122717-k1b7j",
+  "date": "2026-10-31",
+  "period": "2026-10",
+  "summary": "支付本月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "2211",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "2241",
+    "debit_cents": 58162,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 0,
+    "credit_cents": 58162
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 500000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122717-7woxs",
+  "date": "2026-10-31",
+  "period": "2026-10",
+  "summary": "支付款项",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1122",
+    "debit_cents": 80000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 10000
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 20000
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 20000
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 20000
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 50000
+   },
+   {
+    "account": "1002",
+    "debit_cents": 20000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 20000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 9147,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 9147
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122718-qjuwr",
+  "date": "2026-10-31",
+  "period": "2026-10",
+  "summary": "支付租金（2026.11.1-2026.11.30）",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 128000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1123",
+    "debit_cents": 0,
+    "credit_cents": 128000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122719-u6o4s",
+  "date": "2026-11-30",
+  "period": "2026-11",
+  "summary": "服务收入",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1122",
+    "debit_cents": 1837,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 21194,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 630000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 1578,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 3430,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 980,
+    "credit_cents": 0
+   },
+   {
+    "account": "5001",
+    "debit_cents": 0,
+    "credit_cents": 652493
+   },
+   {
+    "account": "2221",
+    "debit_cents": 0,
+    "credit_cents": 6526
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122719-w8xsb",
+  "date": "2026-11-30",
+  "period": "2026-11",
+  "summary": "成本",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5401",
+    "debit_cents": 70000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 50000
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 20000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122720-uy4us",
+  "date": "2026-11-30",
+  "period": "2026-11",
+  "summary": "收到股东投资款（2026.11.25）",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1002",
+    "debit_cents": 5000000,
+    "credit_cents": 0
+   },
+   {
+    "account": "3001",
+    "debit_cents": 0,
+    "credit_cents": 5000000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122720-j3k8k",
+  "date": "2026-11-30",
+  "period": "2026-11",
+  "summary": "收到款项",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1002",
+    "debit_cents": 21194,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 21194
+   },
+   {
+    "account": "1002",
+    "debit_cents": 3430,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 3430
+   },
+   {
+    "account": "1002",
+    "debit_cents": 630000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1122",
+    "debit_cents": 0,
+    "credit_cents": 630000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122721-rkq69",
+  "date": "2026-11-30",
+  "period": "2026-11",
+  "summary": "支付款项",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1123",
+    "debit_cents": 128000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 128000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122722-02br4",
+  "date": "2026-11-30",
+  "period": "2026-11",
+  "summary": "补支付1-10月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "2241",
+    "debit_cents": 1670683,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 1670683
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122722-f86nm",
+  "date": "2026-11-30",
+  "period": "2026-11",
+  "summary": "支付社保",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 306483,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 58162,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 198445
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 18375
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 18650
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 18375
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 18650
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 18650
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 18375
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 18375
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 18375
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 18375
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122723-vvvra",
+  "date": "2026-11-30",
+  "period": "2026-11",
+  "summary": "计提本月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "2211",
+    "debit_cents": 0,
+    "credit_cents": 500000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122724-0zzzr",
+  "date": "2026-11-30",
+  "period": "2026-11",
+  "summary": "支付本月工资",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "2211",
+    "debit_cents": 500000,
+    "credit_cents": 0
+   },
+   {
+    "account": "2241",
+    "debit_cents": 58162,
+    "credit_cents": 0
+   },
+   {
+    "account": "1221",
+    "debit_cents": 0,
+    "credit_cents": 58162
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 500000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122725-7puwj",
+  "date": "2026-11-30",
+  "period": "2026-11",
+  "summary": "支付验证款",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5603",
+    "debit_cents": 2,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 2
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122725-m4w4p",
+  "date": "2026-11-30",
+  "period": "2026-11",
+  "summary": "验证款退回",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5603",
+    "debit_cents": 0,
+    "credit_cents": 2
+   },
+   {
+    "account": "1002",
+    "debit_cents": 2,
+    "credit_cents": 0
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122727-4gbav",
+  "date": "2026-11-30",
+  "period": "2026-11",
+  "summary": "手续费",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5603",
+    "debit_cents": 15000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1002",
+    "debit_cents": 0,
+    "credit_cents": 15000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796959122727-36mii",
+  "date": "2026-11-30",
+  "period": "2026-11",
+  "summary": "支付租金（2026.12.1-2026.12.31）",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "5602",
+    "debit_cents": 128000,
+    "credit_cents": 0
+   },
+   {
+    "account": "1123",
+    "debit_cents": 0,
+    "credit_cents": 128000
+   }
+  ]
+ },
+ {
+  "legacy_id": "entry-1796960974780-vqvae",
+  "date": "2026-11-30",
+  "period": "2026-11",
+  "summary": "收到股东追加投资 20,000（原往来款重分类）",
+  "source": "migration:opc-tax-state",
+  "lines": [
+   {
+    "account": "1002",
+    "debit_cents": 2000000,
+    "credit_cents": 0
+   },
+   {
+    "account": "3001",
+    "debit_cents": 0,
+    "credit_cents": 2000000
+   }
+  ]
+ }
+]

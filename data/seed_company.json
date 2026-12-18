@@ -1,0 +1,18 @@
+{
+ "name": "深圳市研翎科技有限公司",
+ "tax_no": "91440300MAK50AGB78",
+ "taxpayer_type": "small_scale",
+ "standard": "small_enterprise",
+ "region": "深圳",
+ "city": "深圳",
+ "district": "福田区",
+ "authority": "国家税务总局深圳市福田区税务局",
+ "social_unit": "33175113",
+ "employee_count": 1,
+ "fiscal_year": 2026,
+ "accountant": {
+  "name": "深圳市创富港财务代理有限公司",
+  "contact": "陈成民",
+  "contractEnd": "2026-11-30"
+ }
+}
