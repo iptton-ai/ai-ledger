@@ -15,6 +15,8 @@ use anyhow::Result;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -360,11 +362,19 @@ pub async fn chat(state: &AppState, req: ChatRequest) -> Result<Value> {
     // 2) 运行 Agent
     let start = Instant::now();
     let ai_cfg = state.ai_config();
+    // 取消标记：POST /api/conversations/{id}/stop 置位，run_llm 轮询后中断在途请求。
+    let cancel = Arc::new(AtomicBool::new(false));
+    state.active_chats.lock().unwrap().insert(conversation_id.clone(), cancel.clone());
     let outcome = if ai_cfg.enabled() {
-        run_llm(state, &ai_cfg, &conversation_id, &history, &message, &period, &company, &pstatus).await
+        run_llm(state, &ai_cfg, &conversation_id, &history, &message, &period, &company, &pstatus, cancel.clone()).await
     } else {
         run_offline(state, &conversation_id, &message, &period)
     };
+    {
+        let mut active = state.active_chats.lock().unwrap();
+        if active.get(&conversation_id).map(|f| Arc::ptr_eq(f, &cancel)).unwrap_or(false) { active.remove(&conversation_id); }
+    }
+    let stopped = cancel.load(Ordering::SeqCst);
     let latency = start.elapsed().as_millis() as i64;
 
     // 3) 落库 assistant 消息 / run / 提案
@@ -374,7 +384,7 @@ pub async fn chat(state: &AppState, req: ChatRequest) -> Result<Value> {
         let conn = state.db.lock().unwrap();
         let proposal_ids: Vec<Value> = proposals.iter().filter_map(|p| p["id"].as_str().map(|s| json!(s))).collect();
         let tool_call_ids: Vec<Value> = outcome.tool_calls.iter().filter_map(|t| t["id"].as_str().map(|s| json!(s))).collect();
-        let mut meta = json!({"mode": outcome.mode, "model": outcome.model, "warnings": outcome.warnings, "proposal_ids": proposal_ids, "tool_call_ids": tool_call_ids});
+        let mut meta = json!({"mode": outcome.mode, "model": outcome.model, "warnings": outcome.warnings, "proposal_ids": proposal_ids, "tool_call_ids": tool_call_ids, "tokens": outcome.tokens, "latency_ms": latency, "stopped": stopped});
         if let Some(p) = proposals.first() { meta["proposal_id"] = p["id"].clone(); }
         conn.execute("INSERT INTO messages (id, conversation_id, role, msg_type, content, status, meta_json, created_at) VALUES (?1,?2,'assistant','assistant',?3,'done',?4,?5)", rusqlite::params![short_id("msg"), conversation_id, outcome.text, meta.to_string(), now()])?;
         for p in &proposals { if let Some(pid) = p["id"].as_str() { conn.execute("UPDATE proposals SET conversation_id = COALESCE(conversation_id, ?1) WHERE id = ?2", rusqlite::params![conversation_id, pid]).ok(); } }
@@ -583,7 +593,7 @@ pub fn revise_from_text(conn: &Connection, proposal_id: &str, text: &str, actor:
 
 // ───────────────────────────── LLM（OpenAI 兼容 function calling） ─────────────────────────────
 
-async fn run_llm(state: &AppState, cfg: &AiConfig, conv_id: &str, history: &[(String, String)], user_msg: &str, period: &str, company: &Value, pstatus: &str) -> AgentOutcome {
+async fn run_llm(state: &AppState, cfg: &AiConfig, conv_id: &str, history: &[(String, String)], user_msg: &str, period: &str, company: &Value, pstatus: &str, cancel: Arc<AtomicBool>) -> AgentOutcome {
     let base = cfg.base_url.clone().unwrap_or_default();
     let api_key = cfg.api_key.clone().unwrap_or_default();
     let client = match reqwest::Client::builder().timeout(Duration::from_secs(90)).build() { Ok(c) => c, Err(e) => return AgentOutcome { text: format!("模型客户端初始化失败：{}", e), proposals: vec![], tool_calls: vec![], mode: "llm".into(), model: cfg.model.clone(), tokens: 0, latency_ms: 0, warnings: vec![] } };
@@ -600,10 +610,16 @@ async fn run_llm(state: &AppState, cfg: &AiConfig, conv_id: &str, history: &[(St
     messages.push(json!({"role": "user", "content": user_msg}));
     let mut tokens = 0i64; let mut proposals: Vec<Value> = Vec::new(); let mut tool_calls_out: Vec<Value> = Vec::new(); let mut final_text = String::new();
     let mut all_tool_text = String::new();
+    let mut stopped = false;
 
     for _round in 0..6 {
+        if cancel.load(Ordering::SeqCst) { stopped = true; break; }
         let body = json!({"model": cfg.model, "messages": messages, "tools": tool_defs(), "tool_choice": "auto", "temperature": 0.1});
-        let resp = client.post(format!("{}/chat/completions", base.trim_end_matches('/'))).header("Authorization", format!("Bearer {}", api_key)).header("Content-Type", "application/json").json(&body).send().await;
+        let fut = client.post(format!("{}/chat/completions", base.trim_end_matches('/'))).header("Authorization", format!("Bearer {}", api_key)).header("Content-Type", "application/json").json(&body).send();
+        let resp = tokio::select! {
+            r = fut => r,
+            _ = async { while !cancel.load(Ordering::SeqCst) { tokio::time::sleep(Duration::from_millis(150)).await; } } => { stopped = true; break; }
+        };
         let v: Value = match resp {
             Ok(r) => {
                 let status = r.status();
@@ -644,6 +660,7 @@ async fn run_llm(state: &AppState, cfg: &AiConfig, conv_id: &str, history: &[(St
         final_text = msg["content"].as_str().unwrap_or("").to_string();
         break;
     }
+    if stopped && final_text.trim().is_empty() { final_text = "已停止生成。".into(); }
     if final_text.trim().is_empty() { final_text = "我没有完成这一步（工具调用超过上限或模型没有返回内容）。已生成的提案仍待你确认；可以换一种说法再试。".into(); }
     let warnings = check_numbers(&final_text, &all_tool_text);
     AgentOutcome { text: final_text, proposals, tool_calls: tool_calls_out, mode: "llm".into(), model: cfg.model.clone(), tokens, latency_ms: 0, warnings }

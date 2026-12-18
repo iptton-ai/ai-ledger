@@ -92,9 +92,12 @@ ai-ledger/
 | GET | `/api/policies?q=` | 政策列表/搜索 |
 | GET | `/api/obligations?period=` | 义务日历（当期/季度/上月/年度） |
 | POST | `/api/obligations/{id}` `{status, note}` | 标记 pending/doing/done/skipped |
-| GET | `/api/conversations` | 对话列表 |
-| GET | `/api/conversations/{id}` | 对话详情：messages + tool_calls + proposals |
-| POST | `/api/chat` `{conversation_id?, message, period?}` | AI 对话（离线/LLM） |
+| GET/POST | `/api/conversations` | 对话列表（`active` 是否在生成、过滤 archived）/ 新建空会话 `{title, period}` |
+| GET | `/api/conversations/{id}` | 对话详情：messages + tool_calls + proposals + `active` |
+| POST | `/api/chat` `{conversation_id?, message, period?}` | AI 对话（离线/LLM）。独立 task 执行：浏览器断开也会跑完落库 |
+| POST | `/api/conversations/{id}/stop` | 置取消标记，中断在途模型请求；落「已停止生成。」 |
+| POST | `/api/conversations/{id}/branch` `{through?}` | 分叉：复制到 through 消息（含）为新会话；复制 tool_calls，不复制待确认提案 |
+| POST | `/api/conversations/{id}/rename` `{title}` / `/archive` | 重命名 / 删除（archived=1，软删） |
 | GET | `/api/events?limit=` | 审计事件 + chain_ok |
 | GET | `/api/audit/verify` | 哈希链校验 |
 

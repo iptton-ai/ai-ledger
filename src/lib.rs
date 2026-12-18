@@ -3,6 +3,7 @@ pub mod api;
 pub mod assets;
 pub mod backup;
 pub mod bank;
+pub mod chatops;
 pub mod db;
 pub mod eval;
 pub mod invoice;
@@ -20,7 +21,9 @@ pub mod taxpacket;
 
 use ai::AiConfig;
 use rusqlite::Connection;
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
 
 #[derive(Clone)]
@@ -31,6 +34,8 @@ pub struct AppState {
     pub ai: AiConfig,
     /// 设置页保存的模型配置（app_settings.ai_config），优先于环境变量。
     pub ai_saved: Arc<RwLock<Option<AiConfig>>>,
+    /// 正在进行的对话（conversation_id → 取消标记）；「停止生成」用。
+    pub active_chats: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
 }
 
 impl AppState {
@@ -41,7 +46,7 @@ impl AppState {
         bank::ensure_default_accounts(&conn)?;
         payroll::ensure_default_employee(&conn)?;
         let saved = AiConfig::load_saved(&conn);
-        Ok(Self { db: Arc::new(Mutex::new(conn)), data_dir, static_dir, ai: AiConfig::from_env(), ai_saved: Arc::new(RwLock::new(saved)) })
+        Ok(Self { db: Arc::new(Mutex::new(conn)), data_dir, static_dir, ai: AiConfig::from_env(), ai_saved: Arc::new(RwLock::new(saved)), active_chats: Arc::new(Mutex::new(HashMap::new())) })
     }
 
     /// 当前生效的模型配置：设置页保存的优先，其次环境变量。

@@ -125,3 +125,33 @@ async fn llm_http_error_surfaces_provider_detail() {
     assert!(text.contains("messages is empty"), "{}", text);
 }
 
+
+async fn slow_handler() -> Json<Value> {
+    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+    Json(json!({"choices": [{"message": {"role": "assistant", "content": "太晚了"}}]}))
+}
+
+#[tokio::test]
+async fn chat_stop_interrupts_inflight_request() {
+    let app = Router::new().route("/v1/chat/completions", post(slow_handler));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+    let st = test_state(format!("http://{}/v1", addr));
+    let st2 = st.clone();
+    let h = tokio::spawn(async move {
+        ai::chat(&st2, ChatRequest { conversation_id: None, message: "慢问题".into(), period: Some("2026-12".into()) }).await.unwrap()
+    });
+    let mut flag = None;
+    for _ in 0..100 {
+        if let Some(f) = st.active_chats.lock().unwrap().values().next().cloned() { flag = Some(f); break; }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let flag = flag.expect("chat 应登记 active_chats");
+    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    let r = tokio::time::timeout(std::time::Duration::from_secs(5), h).await.expect("停止应及时返回").unwrap();
+    assert_eq!(r["reply"]["content"], "已停止生成。");
+    assert_eq!(r["mode"], "llm");
+    assert!(st.active_chats.lock().unwrap().is_empty(), "结束后要清掉 active 标记");
+}
+

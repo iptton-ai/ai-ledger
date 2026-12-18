@@ -5,6 +5,58 @@ const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+/* ───────────────────────── 安全 Markdown 渲染（无依赖：先转义 HTML 再转换） ───────────────────────── */
+function mdInline(s){
+  s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
+  return s;
+}
+function renderMarkdown(md){
+  const lines = String(md == null ? '' : md).replace(/\r\n?/g, '\n').split('\n');
+  let out = '', para = [], listType = null, i = 0;
+  const flushPara = () => { if (para.length) { out += '<p>' + para.join('<br>') + '</p>'; para = []; } };
+  const closeList = () => { if (listType) { out += '</' + listType + '>'; listType = null; } };
+  const inline = t => mdInline(esc(t));
+  while (i < lines.length) {
+    const line = lines[i], t = line.trim();
+    if (/^```/.test(t)) {
+      flushPara(); closeList();
+      const lang = t.slice(3).trim(); const buf = []; i++;
+      while (i < lines.length && !/^```/.test(lines[i].trim())) { buf.push(lines[i]); i++; }
+      i++;
+      out += '<pre class="md-code"><code' + (lang ? ' data-lang="' + esc(lang) + '"' : '') + '>' + esc(buf.join('\n')) + '</code></pre>';
+      continue;
+    }
+    if (!t) { flushPara(); closeList(); i++; continue; }
+    let m = t.match(/^(#{1,4})\s+(.+)$/);
+    if (m) { flushPara(); closeList(); const lv = Math.min(m[1].length + 2, 6); out += '<h' + lv + ' class="md-h">' + inline(m[2]) + '</h' + lv + '>'; i++; continue; }
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) { flushPara(); closeList(); out += '<hr>'; i++; continue; }
+    if (t.includes('|') && i + 1 < lines.length && lines[i+1].includes('|') && /^\s*\|?\s*:?-{2,}/.test(lines[i+1])) {
+      flushPara(); closeList();
+      const split = l => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(x => x.trim());
+      const head = split(line); let j = i + 2; const rows = [];
+      while (j < lines.length && lines[j].trim() && lines[j].includes('|')) { rows.push(split(lines[j])); j++; }
+      out += '<div class="md-table-wrap"><table class="md-table"><thead><tr>' + head.map(c => '<th>' + inline(c) + '</th>').join('') + '</tr></thead><tbody>' +
+        rows.map(r => '<tr>' + r.map(c => '<td>' + inline(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+      i = j; continue;
+    }
+    if (/^>\s?/.test(t)) {
+      flushPara(); closeList(); const buf = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) { buf.push(lines[i].replace(/^\s*>\s?/, '')); i++; }
+      out += '<blockquote>' + buf.map(inline).join('<br>') + '</blockquote>'; continue;
+    }
+    m = t.match(/^[-*•]\s+(.+)$/);
+    if (m) { flushPara(); if (listType !== 'ul') { closeList(); out += '<ul class="md-list">'; listType = 'ul'; } out += '<li>' + inline(m[1]) + '</li>'; i++; continue; }
+    m = t.match(/^\d+[.)]\s+(.+)$/);
+    if (m) { flushPara(); if (listType !== 'ol') { closeList(); out += '<ol class="md-list">'; listType = 'ol'; } out += '<li>' + inline(m[1]) + '</li>'; i++; continue; }
+    closeList(); para.push(inline(t)); i++;
+  }
+  flushPara(); closeList();
+  return out || '<span class="muted">（空）</span>';
+}
+
 function fmt(cents){ const n = Number(cents || 0); const neg = n < 0; const a = Math.abs(n); const yuan = Math.floor(a / 100); const fen = String(a % 100).padStart(2, '0'); return (neg ? '-' : '') + '¥' + yuan.toLocaleString('en-US') + '.' + fen; }
 function fmtSigned(cents){ const n = Number(cents || 0); return (n > 0 ? '+' : '') + fmt(n); }
 function periodLabel(p){ if(!p) return ''; const parts = p.split('-'); return parts[0] + ' 年 ' + Number(parts[1]) + ' 月'; }
@@ -55,6 +107,7 @@ async function api(path, opts){
   opts = opts || {};
   const init = { method: opts.method || 'GET', headers: {'Content-Type':'application/json'} };
   if (opts.body !== undefined) init.body = JSON.stringify(opts.body);
+  if (opts.signal) init.signal = opts.signal;
   const res = await fetch(path, init);
   let data = null;
   try { data = await res.json(); } catch(e) {}
@@ -179,10 +232,12 @@ async function viewToday(root){
 }
 
 async function quickSend(text){
+  // 先建会话再发（有 conv id 才能停止 / 刷新后恢复 active）
   try {
-    toast('账房正在核对…');
-    const r = await api('/api/chat', { method:'POST', body:{ message:text, period:S.period } });
-    if (S.view === 'chat' && S.param === r.conversation_id) { await renderRoute(); } else { location.hash = '#/chat/' + r.conversation_id; }
+    const c = await api('/api/conversations', { method:'POST', body:{ title: text.slice(0,22), period: S.period } });
+    history.pushState(null, '', '#/chat/' + c.conversation.id);
+    await renderRoute();
+    await sendChat(text, c.conversation.id);
   } catch(e) { toast(e.message, 'err'); }
 }
 
@@ -400,30 +455,51 @@ async function viewClose(root){
 
 /* ───────────────────────── 对话 ───────────────────────── */
 function composerHtml(){
-  return '<div class="chat-composer"><div class="quick-wrap"><input id="chat-input" placeholder="继续说一句，例如：这笔算差旅费" autocomplete="off"><button class="send-btn" id="chat-send" title="发送">↑</button></div><div class="tiny mt8" style="padding-left:4px">AI 只提案，确认后才入账 · 当前上下文：' + periodLabel(S.period) + ' 账套</div></div>';
+  return '<div class="chat-composer"><div class="quick-wrap"><textarea id="chat-input" rows="1" placeholder="继续说一句，例如：这笔算差旅费" autocomplete="off"></textarea><button class="send-btn" id="chat-send" title="发送（Enter）" aria-label="发送">↑</button></div><div class="tiny mt8" style="padding-left:4px">AI 只提案，确认后才入账 · Enter 发送 · Shift+Enter 换行 · 当前上下文：' + periodLabel(S.period) + ' 账套</div></div>';
 }
 function renderChatEmpty(){
-  return '<div class="chat-empty"><div style="font-size:17px;font-weight:600;color:var(--ink)">说一句话，或把发票拖进来</div><div class="tiny mt8">账房会先查账、查政策、算税，再给你一份可确认的提案。</div><div class="chips"><button class="chip" data-act="quick" data-text="华为云 12 月发票，帮我记一下">华为云 12 月发票，帮我记一下</button><button class="chip" data-act="quick" data-text="这个月要交什么税？">这个月要交什么税？</button><button class="chip" data-act="quick" data-text="12 月工资还是 5000">12 月工资还是 5000</button></div></div>' + composerHtml();
+  return '<div class="chat-empty"><div style="font-size:17px;font-weight:600;color:var(--ink)">说一句话，或把发票拖进来</div><div class="tiny mt8">账房会先查账、查政策、算税，再给你一份可确认的提案。</div><div class="chips"><button class="chip" data-act="quick" data-text="这个月要交什么税？">这个月要交什么税？</button><button class="chip" data-act="quick" data-text="账上还有多少没平的？">账上还有多少没平的？</button><button class="chip" data-act="quick" data-text="帮我看看今年的利润">帮我看看今年的利润</button><button class="chip" data-act="quick" data-text="查一下最近 5 张凭证">查一下最近 5 张凭证</button></div></div>' + composerHtml();
 }
 function stepHtml(t){
   const res = JSON.stringify(t.result);
   return '<div class="step"><div class="step-head"><span class="badge ' + (t.status === 'ok' ? 'jade' : 'red') + '">' + (t.status === 'ok' ? '✓' : '!') + '</span><span class="strong">' + esc(t.name) + '</span><span>' + esc(t.purpose || '') + '</span><span style="margin-left:auto">' + (t.duration_ms || 0) + ' ms</span></div><details><summary class="tiny">args / result</summary><pre>' + esc(JSON.stringify(t.args)) + '\n\n' + esc(res.slice(0, 2600)) + '</pre></details></div>';
+}
+function msgActions(m, isLast){
+  const a = ['<button class="msg-act" data-act="msg-copy" data-id="' + esc(m.id) + '" aria-label="复制这条消息">复制</button>'];
+  if (m.role === 'user') a.push('<button class="msg-act" data-act="msg-edit" data-id="' + esc(m.id) + '">编辑重发</button>');
+  a.push('<button class="msg-act" data-act="msg-branch" data-id="' + esc(m.id) + '">分叉</button>');
+  if (m.role === 'assistant' && isLast) a.push('<button class="msg-act" data-act="msg-regen">重新生成</button>');
+  return '<div class="msg-actions">' + a.join('') + '</div>';
+}
+function msgMetaLine(m){
+  const meta = m.meta || {};
+  const bits = [];
+  if (meta.model) bits.push(esc(meta.model));
+  if (meta.tokens) bits.push(Number(meta.tokens).toLocaleString('en-US') + ' tokens');
+  if (meta.latency_ms) bits.push((meta.latency_ms / 1000).toFixed(1) + ' 秒');
+  if (m.created_at) bits.push(esc(String(m.created_at).slice(11, 16)));
+  if (meta.stopped) bits.push('已停止');
+  return '<div class="msg-meta tiny">' + bits.join(' · ') + '</div>';
 }
 function renderThread(detail){
   const msgs = detail.messages || [];
   const tools = detail.tool_calls || [];
   const toolMap = new Map(tools.map(t => [t.id, t]));
   const propMap = new Map((detail.proposals || []).map(p => [p.id, p]));
-  let html = '<div class="chat-head"><div><b style="font-size:16px">' + esc(detail.conversation.title) + '</b> <span class="tiny">· ' + periodLabel(detail.conversation.period || S.period) + ' 账套</span></div><a class="tiny" href="#/inbox">查看收件箱 →</a></div><div class="chat-thread" id="chat-thread">';
-  msgs.forEach(m => {
-    if (m.role === 'user') { html += '<div class="msg user"><div class="bubble">' + esc(m.content) + '</div></div>'; return; }
+  let html = '<div class="chat-head"><div><b style="font-size:16px">' + esc(detail.conversation.title) + '</b> <span class="tiny">· ' + periodLabel(detail.conversation.period || S.period) + ' 账套</span></div><div class="row"><button class="btn sm" data-act="conv-rename">重命名</button><button class="btn sm ghost" data-act="conv-archive">删除</button><a class="tiny" href="#/inbox">收件箱 →</a></div></div><div class="chat-thread" id="chat-thread">';
+  msgs.forEach((m, idx) => {
+    const isLast = idx === msgs.length - 1;
+    if (m.role === 'user') {
+      html += '<div class="msg user" data-mid="' + esc(m.id) + '"><div class="msg-col"><div class="bubble">' + esc(m.content) + '</div>' + msgActions(m, false) + '<div class="msg-meta tiny">' + esc(String(m.created_at || '').slice(11, 16)) + '</div></div></div>';
+      return;
+    }
     const meta = m.meta || {};
-    html += '<div class="msg assistant"><div class="avatar-s">账</div><div class="bubble">' + esc(m.content);
+    html += '<div class="msg assistant" data-mid="' + esc(m.id) + '"><div class="avatar-s">账</div><div class="msg-col"><div class="bubble md">' + renderMarkdown(m.content);
     const ids = meta.tool_call_ids || [];
     const tc = ids.map(id => toolMap.get(id)).filter(Boolean);
     if (tc.length) html += '<div class="worklog"><details><summary>工作记录 · ' + tc.length + ' 步 · ' + tc.reduce((s,x) => s + (x.duration_ms || 0), 0) + ' ms</summary>' + tc.map(stepHtml).join('') + '</details></div>';
     if ((meta.warnings || []).length) html += meta.warnings.map(w => '<div class="warn">' + esc(w) + '</div>').join('');
-    html += '</div></div>';
+    html += '</div>' + msgMetaLine(m) + msgActions(m, isLast) + '</div></div>';
     const pids = meta.proposal_ids || (meta.proposal_id ? [meta.proposal_id] : []);
     pids.forEach(pid => { const p = propMap.get(pid); if (p) html += '<div style="margin-left:36px">' + proposalCard(p) + '</div>'; });
   });
@@ -431,27 +507,166 @@ function renderThread(detail){
   return html;
 }
 async function viewChat(root, convId){
+  S.chatConvId = convId || null;
+  if (S.chatTimer) { clearInterval(S.chatTimer); S.chatTimer = null; }
+  if (S.activePoll) { clearInterval(S.activePoll); S.activePoll = null; }
   const convs = await api('/api/conversations');
   S.conversations = convs.conversations || [];
   let detail = null;
   if (convId) { try { detail = await api('/api/conversations/' + convId); } catch(e) { detail = null; } }
   S.chatDetail = detail;
-  const convList = S.conversations.length ? S.conversations.map(c => '<a class="conv-item ' + (c.id === convId ? 'active' : '') + '" href="#/chat/' + esc(c.id) + '"><div class="ct">' + esc(c.title) + '</div><div class="cs">' + esc((c.last_message || '').slice(0, 44)) + (c.pending ? ' · 待确认 ' + c.pending : '') + '</div></a>').join('') : '<div class="empty tiny">还没有对话</div>';
-  root.innerHTML = '<div class="chat-wrap"><aside class="conv-col"><div class="conv-col-head"><b>对话</b><button class="btn sm" data-act="new-chat">＋ 新对话</button></div><div class="conv-list">' + convList + '</div></aside><section class="chat-col">' + (detail ? renderThread(detail) : renderChatEmpty()) + '</section></div>';
+  const convList = S.conversations.length ? S.conversations.map(c => '<a class="conv-item ' + (c.id === convId ? 'active' : '') + '" href="#/chat/' + esc(c.id) + '"><div class="ct">' + esc(c.title) + '</div><div class="cs">' + (c.active ? '● 生成中 · ' : '') + esc((c.last_message || '').slice(0, 44)) + (c.pending ? ' · 待确认 ' + c.pending : '') + '</div></a>').join('') : '<div class="empty tiny">还没有对话</div>';
+  root.innerHTML = '<div class="chat-wrap"><aside class="conv-col"><div class="conv-col-head"><b>对话</b><button class="btn sm" data-act="new-chat">＋ 新对话</button></div><div class="conv-list">' + convList + '</div></aside><section class="chat-col">' + (detail ? renderThread(detail) : renderChatEmpty()) + (detail ? '<button class="btn sm chat-bottom hidden" id="chat-bottom" data-act="chat-bottom">↓ 回到底部</button>' : '') + '</section></div>';
   const input = $('#chat-input'), btn = $('#chat-send');
-  const send = async () => { const v = input.value.trim(); if (!v) return; await sendChat(v, convId); };
-  if (input) input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+  const send = async () => { const v = (input.value || '').trim(); if (!v) return; await sendChat(v, convId); };
+  if (input) {
+    input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+    input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 220) + 'px'; });
+  }
   if (btn) btn.addEventListener('click', send);
-  const th = $('#chat-thread'); if (th) th.scrollTop = th.scrollHeight;
+  const th = $('#chat-thread');
+  if (th) {
+    th.scrollTop = th.scrollHeight;
+    th.addEventListener('scroll', () => { const b = $('#chat-bottom'); if (b) b.classList.toggle('hidden', th.scrollHeight - th.scrollTop - th.clientHeight < 240); });
+  }
+  if (detail && detail.active) { chatAppendPending(); startChatWaitTimer(); startActivePoll(convId); }
   if (input) input.focus();
+}
+function startActivePoll(convId){
+  // 刷新后仍显示「正在思考」：每 2.5 秒问一次是否已跑完，跑完就重绘。
+  if (S.activePoll) clearInterval(S.activePoll);
+  S.activePoll = setInterval(async () => {
+    try {
+      const d = await api('/api/conversations/' + convId);
+      if (!d.active) { clearInterval(S.activePoll); S.activePoll = null; await renderRoute(); }
+    } catch(e) { /* 忽略瞬时错误 */ }
+  }, 2500);
+}
+function chatThreadEnsure(){
+  let thread = $('#chat-thread');
+  if (!thread) {
+    const col = $('.chat-col');
+    if (col) {
+      const empty = col.querySelector('.chat-empty'); if (empty) empty.style.display = 'none';
+      thread = document.createElement('div'); thread.className = 'chat-thread'; thread.id = 'chat-thread';
+      col.insertBefore(thread, col.querySelector('.chat-composer'));
+    }
+  }
+  return thread;
+}
+function chatAppendUser(text){
+  const thread = chatThreadEnsure(); if (!thread) return;
+  const u = document.createElement('div'); u.className = 'msg user';
+  u.innerHTML = '<div class="msg-col"><div class="bubble">' + esc(text) + '</div></div>';
+  thread.appendChild(u); thread.scrollTop = thread.scrollHeight;
+}
+function chatAppendPending(){
+  const thread = chatThreadEnsure(); if (!thread) return null;
+  const p = document.createElement('div'); p.className = 'msg assistant'; p.id = 'chat-pending';
+  p.innerHTML = '<div class="avatar-s">账</div><div class="msg-col"><div class="bubble"><span class="thinking">正在思考</span> <span class="tiny" id="chat-wait">已等待 0 秒（模型推理可能需要 30–120 秒）</span></div><div class="msg-actions"><button class="msg-act" data-act="chat-stop" aria-label="停止生成">■ 停止生成</button></div></div>';
+  thread.appendChild(p); thread.scrollTop = thread.scrollHeight;
+  return p;
+}
+function startChatWaitTimer(){
+  if (S.chatTimer) clearInterval(S.chatTimer);
+  const t0 = Date.now();
+  S.chatTimer = setInterval(() => { const el = $('#chat-wait'); if (!el) return; el.textContent = '已等待 ' + Math.floor((Date.now() - t0) / 1000) + ' 秒（模型推理可能需要 30–120 秒）'; }, 1000);
+  return S.chatTimer;
 }
 async function sendChat(text, convId){
   const input = $('#chat-input'), btn = $('#chat-send');
-  if (input) input.disabled = true; if (btn) btn.disabled = true;
+  if (input) { input.disabled = true; input.value = ''; input.style.height = 'auto'; }
+  if (btn) btn.disabled = true;
+  chatAppendUser(text);
+  chatAppendPending();
+  startChatWaitTimer();
+  let cid = convId;
+  const ctrl = new AbortController();
+  const timeout = setTimeout(() => ctrl.abort(), 6 * 60 * 1000);
   try {
-    const r = await api('/api/chat', { method:'POST', body:{ message:text, period:S.period, conversation_id: convId || null } });
-    if (!convId) location.hash = '#/chat/' + r.conversation_id; else await renderRoute();
-  } catch(e) { toast(e.message, 'err'); if (input) input.disabled = false; if (btn) btn.disabled = false; }
+    if (!cid) {
+      const c = await api('/api/conversations', { method:'POST', body:{ title: text.slice(0,22), period: S.period } });
+      cid = c.conversation.id;
+      S.chatConvId = cid;
+      history.replaceState(null, '', '#/chat/' + cid);
+    }
+    const r = await api('/api/chat', { method:'POST', body:{ message:text, period:S.period, conversation_id: cid }, signal: ctrl.signal });
+    clearTimeout(timeout);
+    if (S.chatTimer) { clearInterval(S.chatTimer); S.chatTimer = null; }
+    await renderRoute();
+  } catch(e) {
+    clearTimeout(timeout);
+    if (S.chatTimer) { clearInterval(S.chatTimer); S.chatTimer = null; }
+    const pend = $('#chat-pending'); if (pend) pend.remove();
+    const msg = (e && e.name === 'AbortError') ? '等待超时（6 分钟），已取消等待。可以重新生成。' : (e.message || String(e));
+    toast(msg, 'err');
+    if (input) { input.disabled = false; input.value = text; }
+    if (btn) btn.disabled = false;
+    const th = $('#chat-thread');
+    if (th) { th.insertAdjacentHTML('beforeend', '<div class="msg assistant"><div class="avatar-s">账</div><div class="msg-col"><div class="bubble"><span class="warn">发送失败：' + esc(msg) + '</span></div></div></div>'); th.scrollTop = th.scrollHeight; }
+  }
+}
+
+/* ───────────────────────── 消息操作 / 对话管理 ───────────────────────── */
+async function msgCopy(id){
+  const m = ((S.chatDetail || {}).messages || []).find(x => x.id === id);
+  if (!m) return;
+  try { await navigator.clipboard.writeText(m.content); toast('已复制'); }
+  catch(e) { toast('复制失败：' + e.message, 'err'); }
+}
+function msgEdit(id){
+  const msgs = (S.chatDetail || {}).messages || [];
+  const m = msgs.find(x => x.id === id); if (!m) return;
+  openModal('<h3>编辑并重发</h3><p class="muted small">会从这条消息之前开一个新分支对话，原对话保留。</p><textarea id="msg-edit-text" class="form-input" rows="5" style="resize:vertical">' + esc(m.content) + '</textarea><div class="form-row"><button class="btn primary" data-act="msg-edit-confirm" data-id="' + esc(id) + '">发送</button><button class="btn" data-act="close-modal">取消</button></div>');
+  const t = $('#msg-edit-text'); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+}
+async function msgEditConfirm(id){
+  const msgs = (S.chatDetail || {}).messages || [];
+  const i = msgs.findIndex(x => x.id === id); if (i < 0) return;
+  const text = (($('#msg-edit-text') || {}).value || '').trim();
+  if (!text) { toast('内容不能为空', 'err'); return; }
+  const prev = i > 0 ? msgs[i - 1].id : null;
+  closeModal();
+  await branchConversation(prev, text);
+}
+async function branchConversation(throughId, thenSendText){
+  try {
+    const r = await api('/api/conversations/' + S.chatConvId + '/branch', { method:'POST', body:{ through: throughId || null } });
+    history.pushState(null, '', '#/chat/' + r.conversation_id);
+    await renderRoute();
+    if (thenSendText) await sendChat(thenSendText, r.conversation_id);
+    else toast('已分叉为新对话');
+  } catch(e) { toast(e.message, 'err'); }
+}
+async function msgRegen(){
+  const msgs = (S.chatDetail || {}).messages || [];
+  let i = msgs.length - 1;
+  while (i >= 0 && msgs[i].role !== 'user') i--;
+  if (i < 0) { toast('找不到可重新生成的提问', 'err'); return; }
+  const prev = i > 0 ? msgs[i - 1].id : null;
+  await branchConversation(prev, msgs[i].content);
+}
+async function stopChat(){
+  if (!S.chatConvId) return;
+  const b = document.querySelector('[data-act="chat-stop"]');
+  if (b) { b.disabled = true; b.textContent = '正在停止…'; }
+  try { await api('/api/conversations/' + S.chatConvId + '/stop', { method:'POST', body:{} }); }
+  catch(e) { toast(e.message, 'err'); }
+}
+async function convRename(){
+  if (!S.chatConvId) return;
+  const cur = ((S.chatDetail || {}).conversation || {}).title || '';
+  const t = prompt('对话名称', cur);
+  if (t == null) return;
+  const v = t.trim(); if (!v) return;
+  try { await api('/api/conversations/' + S.chatConvId + '/rename', { method:'POST', body:{ title: v } }); toast('已重命名'); await renderRoute(); }
+  catch(e) { toast(e.message, 'err'); }
+}
+async function convArchive(){
+  if (!S.chatConvId) return;
+  if (!confirm('删除这个对话？（只归档对话记录，不影响已入账的凭证）')) return;
+  try { await api('/api/conversations/' + S.chatConvId + '/archive', { method:'POST', body:{} }); toast('已删除对话'); location.hash = '#/chat'; }
+  catch(e) { toast(e.message, 'err'); }
 }
 
 /* ───────────────────────── 设置 ───────────────────────── */
@@ -658,7 +873,7 @@ document.addEventListener('click', async (e) => {
   const act = el.dataset.act;
   try {
     if (act === 'quick') { quickSend(el.dataset.text); }
-    else if (act === 'new-chat') { location.hash = '#/chat'; }
+    else if (act === 'new-chat') { if (location.hash === '#/chat') await renderRoute(); else location.hash = '#/chat'; }
     else if (act === 'ledger-filter') { S.ledgerFilter = el.dataset.filter; await renderRoute(); }
     else if (act === 'report-tab') { S.reportTab = el.dataset.tab; await renderRoute(); }
     else if (act === 'open-proposal') { await openProposalModal(el.dataset.id); }
@@ -717,6 +932,15 @@ document.addEventListener('click', async (e) => {
     else if (act === 'ai-save') { await aiSaveConfig(); }
     else if (act === 'ai-test') { await aiTestConnection(); }
     else if (act === 'ai-clear') { await aiClearConfig(); }
+    else if (act === 'chat-stop') { await stopChat(); }
+    else if (act === 'chat-bottom') { const t = $('#chat-thread'); if (t) t.scrollTo({ top: t.scrollHeight, behavior: 'smooth' }); }
+    else if (act === 'msg-copy') { await msgCopy(el.dataset.id); }
+    else if (act === 'msg-edit') { msgEdit(el.dataset.id); }
+    else if (act === 'msg-edit-confirm') { await msgEditConfirm(el.dataset.id); }
+    else if (act === 'msg-branch') { await branchConversation(el.dataset.id, null); }
+    else if (act === 'msg-regen') { await msgRegen(); }
+    else if (act === 'conv-rename') { await convRename(); }
+    else if (act === 'conv-archive') { await convArchive(); }
   } catch(err) { toast(err.message || String(err), 'err'); }
 });
 

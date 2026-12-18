@@ -30,7 +30,7 @@ CARGO_HOME="$PWD/.cargo-home" cargo run --release
 | 账本内核 | 整数分、借贷平衡、66 科目、过账/冲销、期间锁定/重开、凭证号连续、试算平衡、利润表/资产负债表/现金流量表/明细账、哈希链审计、**年末结转（3103→3104）** |
 | 税引擎 | 小规模增值税（30 万临界/专票/未开票/红冲）、附加税、企税（小型微利 5%）、累计预扣个税、深圳 2026 社保、印花税、义务日历 |
 | 政策库 | 12 条带生效日期/地区/身份/官方链接/条款原文；无匹配即报错，不套旧值 |
-| AI Agent | 9 个白名单工具、提案状态机、改一句（保留版本）、对话工作记录、离线规则引擎 + LLM function calling |
+| AI Agent | 9 个白名单工具、提案状态机、改一句（保留版本）、对话工作记录、离线规则引擎 + LLM function calling；**对话体验**：思考计时+停止、Markdown 渲染、编辑重发/分叉/重新生成/复制、重命名/删除、Enter 发送 Shift+Enter 换行、刷新后恢复进行中状态（见 docs/07） |
 | 税务护栏 | 7 类 guard + 数字出处校验 |
 | **发票接入** | 数电票 **XML / OFD / PDF / JSON** 解析、SHA-256 归档去重、发票→采购/销售提案、人工查验任务与结果记录、忽略 |
 | **银行对账** | CSV / JSON / XLSX 导入（UTF-8/GBK）、自动匹配（±7 天 + 金额方向 + 关键词打分）、手工匹配/取消/忽略、未达账项与余额调节表 |
@@ -54,6 +54,7 @@ CARGO_HOME="$PWD/.cargo-home" cargo run --release
 | [docs/04-验收与测试报告.md](docs/04-验收与测试报告.md) | 测试结果、对账基线、税务 golden、E2E、资源占用、限制 |
 | [docs/05-运行与部署.md](docs/05-运行与部署.md) | 本机/小服务器部署、systemd、备份恢复、升级注意 |
 | [docs/06-V1.1-后续开发交付报告.md](docs/06-V1.1-后续开发交付报告.md) | **V1.1 交付报告：新增能力、验证结果、决策点、已知限制** |
+| [docs/07-对话体验全面分析.md](docs/07-对话体验全面分析.md) | **对话体验体检与实施：状态/停止/Markdown/编辑重发/分叉/重新生成/会话管理** |
 | [docs/screenshots/](docs/screenshots/) | V1.0 真实运行截图（1440 宽）；`v11/` 为 V1.1 新页面截图 |
 | `src/` | Rust 后端（invoice/bank/taxpacket/assets/payroll/backup/plan/eval 为 V1.1 新增） |
 | `data/` | 科目/政策/迁移种子（accounts_66.json、subaccounts.json、policies.json、seed_vouchers.json…） |

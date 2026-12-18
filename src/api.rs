@@ -53,7 +53,7 @@ impl From<anyhow::Error> for ApiError {
         let msg = e.to_string();
         let (code, rest) = match msg.split_once(": ") { Some((c, r)) if c.chars().all(|ch| ch.is_ascii_lowercase() || ch == '_') => (c.to_string(), r.to_string()), _ => ("error".to_string(), msg.clone()) };
         let status = match code.as_str() {
-            "proposal_not_found" | "voucher_not_found" => StatusCode::NOT_FOUND,
+            "proposal_not_found" | "voucher_not_found" | "conversation_not_found" | "message_not_found" => StatusCode::NOT_FOUND,
             "period_closed" | "already_closed" | "not_closed" | "already_reversed" | "proposal_not_ready" | "invalid_state" | "pending_proposals" => StatusCode::CONFLICT,
             "invalid_entry" | "guard_blocked" | "evidence_required" | "invalid_payload" | "reason_required" | "invalid_arguments" => StatusCode::UNPROCESSABLE_ENTITY,
             _ => StatusCode::BAD_REQUEST,
@@ -91,8 +91,12 @@ pub fn router(state: AppState) -> Router {
         .route("/api/policies", get(policies))
         .route("/api/obligations", get(obligations))
         .route("/api/obligations/{id}", post(update_obligation))
-        .route("/api/conversations", get(conversations))
+        .route("/api/conversations", get(conversations).post(create_conversation))
         .route("/api/conversations/{id}", get(conversation_detail))
+        .route("/api/conversations/{id}/branch", post(conversation_branch))
+        .route("/api/conversations/{id}/stop", post(conversation_stop))
+        .route("/api/conversations/{id}/rename", post(conversation_rename))
+        .route("/api/conversations/{id}/archive", post(conversation_archive))
         .route("/api/chat", post(chat))
         .route("/api/events", get(events))
         .route("/api/audit/verify", get(audit_verify))
@@ -330,9 +334,46 @@ async fn update_obligation(State(st): State<AppState>, Path(id): Path<String>, J
 
 async fn conversations(State(st): State<AppState>) -> ApiResult<Json<Value>> {
     let conn = st.db.lock().unwrap();
-    let mut stmt = conn.prepare("SELECT c.id, c.title, c.state, c.period, c.created_at, c.last_message_at, (SELECT content FROM messages m WHERE m.conversation_id = c.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS last_msg, (SELECT COUNT(*) FROM proposals p WHERE p.conversation_id = c.id AND p.status IN ('needs_info','ready','risky')) AS pending FROM conversations c ORDER BY c.last_message_at DESC LIMIT 50")?;
-    let list: Vec<Value> = stmt.query_map([], |r| Ok(json!({"id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?, "state": r.get::<_, String>(2)?, "period": r.get::<_, Option<String>>(3)?, "created_at": r.get::<_, String>(4)?, "last_message_at": r.get::<_, String>(5)?, "last_message": r.get::<_, Option<String>>(6)?, "pending": r.get::<_, i64>(7)?})))?.filter_map(|r| r.ok()).collect();
+    let active_ids: Vec<String> = st.active_chats.lock().unwrap().keys().cloned().collect();
+    let mut stmt = conn.prepare("SELECT c.id, c.title, c.state, c.period, c.created_at, c.last_message_at, (SELECT content FROM messages m WHERE m.conversation_id = c.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS last_msg, (SELECT COUNT(*) FROM proposals p WHERE p.conversation_id = c.id AND p.status IN ('needs_info','ready','risky')) AS pending FROM conversations c WHERE c.archived = 0 ORDER BY c.last_message_at DESC LIMIT 50")?;
+    let list: Vec<Value> = stmt.query_map([], |r| Ok(json!({"id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?, "state": r.get::<_, String>(2)?, "period": r.get::<_, Option<String>>(3)?, "created_at": r.get::<_, String>(4)?, "last_message_at": r.get::<_, String>(5)?, "last_message": r.get::<_, Option<String>>(6)?, "pending": r.get::<_, i64>(7)?})))?.filter_map(|r| r.ok()).map(|mut v| { let a = v["id"].as_str().map(|id| active_ids.iter().any(|x| x == id)).unwrap_or(false); v["active"] = json!(a); v }).collect();
     Ok(Json(json!({"conversations": list})))
+}
+
+async fn create_conversation(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let conn = st.db.lock().unwrap();
+    let t: String = body["title"].as_str().unwrap_or("新对话").trim().chars().take(40).collect();
+    let title = if t.is_empty() { "新对话".to_string() } else { t };
+    let period = body["period"].as_str().filter(|s| s.len() == 7).map(|s| s.to_string()).unwrap_or_else(db::current_period);
+    let id = format!("conv_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
+    let at = db::now();
+    conn.execute("INSERT INTO conversations (id,title,state,period,created_at,last_message_at) VALUES (?1,?2,'active',?3,?4,?4)", rusqlite::params![id, title, period, at])?;
+    Ok(Json(json!({"conversation": {"id": id, "title": title, "period": period, "created_at": at}})))
+}
+
+async fn conversation_branch(State(st): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let conn = st.db.lock().unwrap();
+    let through = body["through"].as_str().filter(|s| !s.is_empty());
+    let new_id = crate::chatops::branch_conversation(&conn, &id, through)?;
+    Ok(Json(json!({"conversation_id": new_id})))
+}
+
+async fn conversation_stop(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let flag = st.active_chats.lock().unwrap().get(&id).cloned();
+    let stopped = if let Some(f) = flag { f.store(true, std::sync::atomic::Ordering::SeqCst); true } else { false };
+    Ok(Json(json!({"stopped": stopped})))
+}
+
+async fn conversation_rename(State(st): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let conn = st.db.lock().unwrap();
+    crate::chatops::rename_conversation(&conn, &id, body["title"].as_str().unwrap_or(""))?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn conversation_archive(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let conn = st.db.lock().unwrap();
+    crate::chatops::archive_conversation(&conn, &id)?;
+    Ok(Json(json!({"ok": true})))
 }
 
 async fn conversation_detail(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
@@ -344,13 +385,24 @@ async fn conversation_detail(State(st): State<AppState>, Path(id): Path<String>)
     let tools: Vec<Value> = stmt2.query_map(rusqlite::params![id], |r| Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "purpose": r.get::<_, String>(2)?, "args": serde_json::from_str::<Value>(&r.get::<_, String>(3)?).unwrap_or(Value::Null), "result": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or(Value::Null), "status": r.get::<_, String>(5)?, "duration_ms": r.get::<_, i64>(6)?, "created_at": r.get::<_, String>(7)?})))?.filter_map(|r| r.ok()).collect();
     let mut stmt3 = conn.prepare("SELECT id, kind, status, title, payload_json, evidence_json, confidence, source, explanation, policy_refs_json, guard_json, version, conversation_id, created_at, updated_at, decided_at, decided_by, voucher_id, voucher_ids_json FROM proposals WHERE conversation_id = ?1 ORDER BY created_at ASC")?;
     let proposals: Vec<Value> = stmt3.query_map(rusqlite::params![id], |r| { let payload: String = r.get(4)?; Ok(json!({"id": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?, "status": r.get::<_, String>(2)?, "title": r.get::<_, String>(3)?, "payload": serde_json::from_str::<Value>(&payload).unwrap_or(Value::Null), "evidence": serde_json::from_str::<Value>(&r.get::<_, String>(5)?).unwrap_or(json!([])), "confidence": r.get::<_, String>(6)?, "source": r.get::<_, String>(7)?, "explanation": r.get::<_, String>(8)?, "policy_refs": serde_json::from_str::<Value>(&r.get::<_, String>(9)?).unwrap_or(json!([])), "guards": serde_json::from_str::<Value>(&r.get::<_, String>(10)?).unwrap_or(json!([])), "version": r.get::<_, i64>(11)?, "conversation_id": r.get::<_, Option<String>>(12)?, "created_at": r.get::<_, String>(13)?, "updated_at": r.get::<_, String>(14)?, "decided_at": r.get::<_, Option<String>>(15)?, "decided_by": r.get::<_, Option<String>>(16)?, "voucher_id": r.get::<_, Option<String>>(17)?, "voucher_ids": serde_json::from_str::<Value>(&r.get::<_, String>(18)?).unwrap_or(json!([]))})) })?.filter_map(|r| r.ok()).collect();
-    Ok(Json(json!({"conversation": conv, "messages": messages, "tool_calls": tools, "proposals": proposals})))
+    let active = st.active_chats.lock().map(|m| m.contains_key(&id)).unwrap_or(false);
+    Ok(Json(json!({"conversation": conv, "messages": messages, "tool_calls": tools, "proposals": proposals, "active": active})))
 }
 
 async fn chat(State(st): State<AppState>, Json(req): Json<ChatRequest>) -> ApiResult<Json<Value>> {
+    // 放进独立 task：浏览器刷新/关页会断开请求、丢掉 handler future，但对话要继续跑完并落库，
+    // 否则 active_chats 会留下永远「生成中」的僵尸会话。
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<Value, String>>();
     let st2 = st.clone();
-    let out = ai::chat(&st2, req).await?;
-    Ok(Json(out))
+    tokio::spawn(async move {
+        let out = ai::chat(&st2, req).await.map_err(|e| e.to_string());
+        let _ = tx.send(out);
+    });
+    match rx.await {
+        Ok(Ok(v)) => Ok(Json(v)),
+        Ok(Err(e)) => Err(ApiError::from(anyhow::anyhow!(e))),
+        Err(_) => Err(ApiError::bad("error", "对话任务失败")),
+    }
 }
 
 async fn events(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
