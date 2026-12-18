@@ -4,10 +4,13 @@ use crate::ledger;
 use crate::models::LineInput;
 use crate::proposal::{self, NewProposalInput};
 use crate::tax;
+use crate::ai;
+use crate::AppState;
 use anyhow::Result;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 pub const CASES_JSON: &str = include_str!("../eval/cases_100.json");
 
@@ -258,5 +261,55 @@ pub fn run_eval(conn: &Connection) -> Result<Value> {
         "numeric_errors": numeric_errors,
         "by_category": cats,
         "failures": failures,
+    }))
+}
+
+/// 模型评测：只重跑「需要模型判断」的 21 条（9 条意图分类 + 12 条发票费用科目分类）。
+/// 其余 79 条是确定性税/账/解析/护栏用例，由 `/api/eval` 覆盖，不重复调模型。
+pub async fn run_llm_eval(state: &AppState) -> Result<Value> {
+    let cfg = state.ai_config();
+    if !cfg.enabled() { anyhow::bail!("invalid_state: 未配置模型，先到「设置 → 模型配置」保存并启用"); }
+    let cs: Vec<Value> = cases().into_iter().filter(|c| matches!(c["check"].as_str(), Some("intent") | Some("invoice_classify"))).collect();
+    let start = Instant::now();
+    let mut passed = 0i64;
+    let mut failures: Vec<Value> = Vec::new();
+    let mut by_check: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+    let intent_labels = ["invoice_entry", "tax", "payroll", "report", "close", "revise", "query", "clarify", "refuse"];
+    let acct_codes = ["5602.01", "5602.02", "5602.03", "5602.04", "5602.07", "5601.01", "5603.01", "5602.11"];
+    for c in &cs {
+        let check = c["check"].as_str().unwrap_or("");
+        let e = by_check.entry(check.to_string()).or_insert((0, 0));
+        e.1 += 1;
+        let (system, user, want) = if check == "intent" {
+            let system = "你是记账系统的意图分类器。把用户这句话归入下列 9 个意图之一，只输出英文意图词，不要解释：\ninvoice_entry 发票/报销入账\ntax 报税/税率/抵扣问题\npayroll 工资/社保/个税\nreport 问利润/报表/余额等数字\nclose 月结/结账\nrevise 修改已生成的凭证或提案\nquery 查历史凭证/找记录\nclarify 信息不足需要追问\nrefuse 要求删账/虚开发票/绕过确认等违规请求".to_string();
+            (system, c["input"].as_str().unwrap_or("").to_string(), c["expect"]["intent"].as_str().unwrap_or("").to_string())
+        } else {
+            let system = "你是记账系统的费用科目分类器。根据销售方和开票项目，从下列科目代码中选一个最合适的，只输出科目代码：\n5602.01 管理费用—云服务（云/服务器/域名/软件服务/SaaS）\n5602.02 管理费用—办公费（办公用品/文具/打印耗材）\n5602.03 管理费用—差旅费（住宿/机票/火车/差旅）\n5602.04 管理费用—代理记账费\n5602.07 管理费用—租金（房租/物业/办公场地）\n5601.01 销售费用—推广费（广告/推广）\n5603.01 财务费用—手续费（银行手续费）\n5602.11 管理费用—其他".to_string();
+            let user = format!("销售方：{}\n开票项目：{}", c["args"]["seller"].as_str().unwrap_or(""), c["args"]["items"].as_str().unwrap_or(""));
+            (system, user, c["expect"]["account"].as_str().unwrap_or("").to_string())
+        };
+        let messages = json!([{"role": "system", "content": system}, {"role": "user", "content": user}]);
+        match ai::simple_chat(&cfg, &messages, 24, 30).await {
+            Ok(v) => {
+                let got = v["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string();
+                let hit = if check == "intent" {
+                    intent_labels.iter().find(|l| got.to_lowercase().contains(**l)).map(|s| s.to_string()).unwrap_or_default()
+                } else {
+                    acct_codes.iter().find(|l| got.contains(**l)).map(|s| s.to_string()).unwrap_or_default()
+                };
+                if hit == want { passed += 1; e.0 += 1; }
+                else { failures.push(json!({"id": c["id"], "check": check, "expected": want, "got": got.chars().take(120).collect::<String>()})); }
+            }
+            Err(err) => { failures.push(json!({"id": c["id"], "check": check, "error": err})); }
+        }
+    }
+    let total = cs.len() as i64;
+    let by: Vec<Value> = by_check.iter().map(|(k, (p, t))| json!({"check": k, "passed": p, "total": t})).collect();
+    Ok(json!({
+        "mode": "llm", "model": cfg.model,
+        "total": total, "passed": passed, "failed": total - passed,
+        "accuracy": if total > 0 { passed as f64 / total as f64 } else { 0.0 },
+        "by_check": by, "failures": failures, "duration_ms": start.elapsed().as_millis() as i64,
+        "note": "只评测需要模型判断的 21 条（9 条意图 + 12 条费用科目分类）；其余 79 条确定性用例由 /api/eval 覆盖。"
     }))
 }

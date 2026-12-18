@@ -21,7 +21,7 @@ pub mod taxpacket;
 use ai::AiConfig;
 use rusqlite::Connection;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -29,6 +29,8 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub static_dir: PathBuf,
     pub ai: AiConfig,
+    /// 设置页保存的模型配置（app_settings.ai_config），优先于环境变量。
+    pub ai_saved: Arc<RwLock<Option<AiConfig>>>,
 }
 
 impl AppState {
@@ -38,6 +40,16 @@ impl AppState {
         seed::migrate_legacy_bank_subaccount(&conn)?;
         bank::ensure_default_accounts(&conn)?;
         payroll::ensure_default_employee(&conn)?;
-        Ok(Self { db: Arc::new(Mutex::new(conn)), data_dir, static_dir, ai: AiConfig::from_env() })
+        let saved = AiConfig::load_saved(&conn);
+        Ok(Self { db: Arc::new(Mutex::new(conn)), data_dir, static_dir, ai: AiConfig::from_env(), ai_saved: Arc::new(RwLock::new(saved)) })
+    }
+
+    /// 当前生效的模型配置：设置页保存的优先，其次环境变量。
+    pub fn ai_config(&self) -> AiConfig {
+        self.ai_saved.read().ok().and_then(|g| g.clone()).unwrap_or_else(|| self.ai.clone())
+    }
+
+    pub fn set_ai_saved(&self, cfg: Option<AiConfig>) {
+        if let Ok(mut g) = self.ai_saved.write() { *g = cfg; }
     }
 }

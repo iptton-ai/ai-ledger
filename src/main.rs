@@ -14,7 +14,7 @@ async fn main() -> anyhow::Result<()> {
     let app = api::router(state.clone());
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    println!("AI 账房 listening on http://127.0.0.1:{} (db={}, ai_mode={})", port, db_path.display(), if state.ai.enabled() { "llm" } else { "offline" });
+    println!("AI 账房 listening on http://127.0.0.1:{} (db={}, ai_mode={})", port, db_path.display(), if state.ai_config().enabled() { "llm" } else { "offline" });
     axum::serve(listener, app).await?;
     Ok(())
 }

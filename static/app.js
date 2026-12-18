@@ -97,6 +97,11 @@ function buildSideFoot(){
 async function loadPolicies(){
   try { const p = await api('/api/policies'); S.policies = p.policies || []; } catch(e) { S.policies = []; }
 }
+function applyBootAiChip(){
+  const ai = S.boot.ai || {};
+  $('#ai-mode-chip').textContent = ai.mode === 'llm' ? ('模型 · ' + ai.model) : '离线规则引擎';
+  $('#ai-mode-chip').title = ai.mode === 'llm' ? ('Prompt ' + ai.prompt_version + ' · ' + ai.prompt_hash.slice(0,12)) : '未配置模型：由本地规则引擎生成提案（到「设置 → 模型配置」填写）';
+}
 async function boot(){
   try {
     S.boot = await api('/api/bootstrap');
@@ -105,8 +110,7 @@ async function boot(){
     (S.boot.accounts || []).forEach(a => S.accounts.set(a.code, a));
     buildNav(); buildPeriodSelect(); buildSideFoot();
     (function(){ const p = S.boot.today.split('-'); const d = new Date(S.boot.today + 'T00:00:00'); const wd = ['周日','周一','周二','周三','周四','周五','周六'][d.getDay()]; $('#page-date').textContent = p[0] + ' 年 ' + Number(p[1]) + ' 月 ' + Number(p[2]) + ' 日 · ' + wd; })();
-    $('#ai-mode-chip').textContent = S.boot.ai.mode === 'llm' ? ('模型 · ' + S.boot.ai.model) : '离线规则引擎';
-    $('#ai-mode-chip').title = S.boot.ai.mode === 'llm' ? ('Prompt ' + S.boot.ai.prompt_version + ' · ' + S.boot.ai.prompt_hash.slice(0,12)) : '未配置 AI_LEDGER_LLM_*：由本地规则引擎按同一套工具与护栏生成提案';
+    applyBootAiChip();
     window.addEventListener('hashchange', renderRoute);
     await loadPolicies();
     await renderRoute();
@@ -455,9 +459,28 @@ async function viewSettings(root){
   const pol = await api('/api/policies');
   const ev = await api('/api/events?limit=40');
   const bks = await api('/api/backups');
+  const aiCfg = await api('/api/settings/ai');
+  S.aiPresets = aiCfg.presets || [];
+  const aiPreset = S.aiPresets.find(p => p.id === (aiCfg.preset || '')) || null;
+  const aiModelOptions = (aiPreset ? aiPreset.models : []).map(m => '<option value="' + esc(m) + '"></option>').join('');
+  const aiPresetOpts = '<option value="">— 选择模型提供商 —</option>' + S.aiPresets.map(p => '<option value="' + esc(p.id) + '"' + (p.id === (aiCfg.preset || '') ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('');
+  const aiCard = '<div class="card" id="ai-config-card"><h3 class="h3">模型配置 <span class="badge ' + (aiCfg.mode === 'llm' ? 'jade' : 'amber') + '">' + (aiCfg.mode === 'llm' ? '大模型已启用' : '离线规则引擎') + '</span></h3>' +
+    '<div class="kv"><span>当前模型</span><span class="v mono">' + esc(aiCfg.mode === 'llm' ? aiCfg.model : '未配置') + '</span></div>' +
+    '<div class="kv"><span>配置来源</span><span class="v">' + (aiCfg.source === 'saved' ? '设置页保存（优先）' : (aiCfg.source === 'env' ? '环境变量' : '未配置')) + '</span></div>' +
+    '<div class="form-row"><select id="ai-preset" class="form-input">' + aiPresetOpts + '</select></div>' +
+    '<div class="form-row"><input id="ai-base-url" class="form-input" placeholder="接口地址 base_url（OpenAI 兼容）" value="' + esc(aiCfg.base_url || '') + '"></div>' +
+    '<div class="form-row"><input id="ai-model" class="form-input" list="ai-model-list" placeholder="模型名" value="' + esc(aiCfg.model || '') + '"><datalist id="ai-model-list">' + aiModelOptions + '</datalist></div>' +
+    '<div class="form-row"><input id="ai-api-key" class="form-input" type="password" autocomplete="off" placeholder="' + (aiCfg.api_key_set ? '已保存 ' + esc(aiCfg.api_key_hint) + '（留空则沿用）' : 'API Key') + '"></div>' +
+    '<div class="tiny mt8" id="ai-preset-hint">' + (aiPreset ? (esc(aiPreset.note || '') + (aiPreset.key_url ? ' · <a href="' + esc(aiPreset.key_url) + '" target="_blank" rel="noreferrer">去申请 API Key ↗</a>' : '')) : '选一个国内大模型预设，会自动填好接口地址和常用模型名；也可选「自定义」自己填。') + '</div>' +
+    '<div class="row mt12"><button class="btn primary" data-act="ai-save">保存并启用</button><button class="btn" data-act="ai-test">测试连接</button>' + (aiCfg.mode === 'llm' ? '<button class="btn ghost" data-act="ai-clear">切回离线</button>' : '') + '</div>' +
+    '<div id="ai-test-result" class="tiny mt8"></div>' +
+    '<div class="kv mt12"><span>Prompt 版本</span><span class="v">' + esc(S.boot.ai.prompt_version) + '</span></div>' +
+    '<div class="kv"><span>Prompt SHA-256</span><span class="v mono tiny">' + esc(S.boot.ai.prompt_hash) + '</span></div>' +
+    '<div class="tiny mt8">API Key 只存在本机 SQLite，接口不回显完整 key；保存后立即生效、重启后仍保留。模型只能生成待确认提案，数字由确定性工具算出，你确认后才入账。</div>' +
+  '</div>';
   const c = S.boot.company;
   const bkList = (bks.backups || []).slice(0,10).map(b => '<div class="kv"><span class="tiny">' + esc(b.file) + ' · ' + (b.size_bytes/1024).toFixed(1) + ' KB' + (b.manifest && b.manifest.counts ? ' · 凭证 ' + b.manifest.counts.vouchers : '') + '</span><button class="btn sm" data-act="backup-restore" data-file="' + esc(b.file) + '">恢复</button></div>').join('') || '<div class="tiny">还没有备份。</div>';
-  const backupCard = '<div class="card"><h3 class="h3">备份 / 恢复 / 导出</h3><div class="row"><button class="btn primary" data-act="backup-create">立即备份</button><a class="btn" href="/api/export?format=json" target="_blank">导出 JSON</a><a class="btn" href="/api/export?format=beancount" target="_blank">导出 Beancount</a><a class="btn" href="/api/export?format=csv" target="_blank">导出 CSV(zip)</a></div><div class="mt12">' + bkList + '</div><div class="row mt12"><button class="btn" data-act="eval-run">运行 100 条 AI 评测</button><span id="eval-result" class="tiny"></span></div><div class="tiny mt8">备份 = 一致性 DB 快照 + manifest（sha256/计数/审计链）+ data/*.json；恢复前自动再做一份 pre-restore 备份。</div></div>';
+  const backupCard = '<div class="card"><h3 class="h3">备份 / 恢复 / 导出</h3><div class="row"><button class="btn primary" data-act="backup-create">立即备份</button><a class="btn" href="/api/export?format=json" target="_blank">导出 JSON</a><a class="btn" href="/api/export?format=beancount" target="_blank">导出 Beancount</a><a class="btn" href="/api/export?format=csv" target="_blank">导出 CSV(zip)</a></div><div class="mt12">' + bkList + '</div><div class="row mt12"><button class="btn" data-act="eval-run">运行 100 条 AI 评测（离线规则）</button><button class="btn" data-act="eval-llm-run">用模型跑 21 条分类评测</button><span id="eval-result" class="tiny"></span><span id="eval-llm-result" class="tiny"></span></div><div class="tiny mt8">备份 = 一致性 DB 快照 + manifest（sha256/计数/审计链）+ data/*.json；恢复前自动再做一份 pre-restore 备份。</div></div>';
   const cats = [['asset','资产类'],['liability','负债类'],['equity','所有者权益类'],['cost','成本类'],['profit_loss','损益类']];
   const acctGroups = cats.map(([k,label]) => { const list = (S.boot.accounts || []).filter(a => a.category === k); return '<details class="fold mt8"><summary>' + label + ' · ' + list.length + ' 个</summary><div class="table-wrap mt8"><table class="table"><thead><tr><th>代码</th><th>名称</th><th>方向</th><th>启用</th></tr></thead><tbody>' + list.map(a => '<tr><td class="mono">' + esc(a.code) + '</td><td>' + esc(a.name) + '</td><td>' + (a.normal_balance === 'debit' ? '借' : '贷') + '</td><td>' + (a.is_active ? '✓' : '—') + '</td></tr>').join('') + '</tbody></table></div></details>'; }).join('');
   const evHtml = (ev.events || []).map(e => '<div class="kv"><span class="tiny">' + esc(e.at) + ' · ' + esc(e.actor) + ' · ' + esc(e.action) + ' · ' + esc(e.entity) + ' ' + esc(e.entity_id) + '</span><span class="mono tiny">' + esc((e.hash || '').slice(0,10)) + '</span></div>').join('');
@@ -471,13 +494,7 @@ async function viewSettings(root){
       '<div class="kv"><span>社保单位编号</span><span class="v">' + esc(c.social_unit || '—') + '</span></div>' +
       '<div class="kv"><span>从业人数 / 会计年度</span><span class="v">' + (c.employee_count || 1) + ' 人 · ' + c.fiscal_year + '</span></div>' +
     '</div>' +
-    '<div class="card"><h3 class="h3">AI 引擎</h3>' +
-      '<div class="kv"><span>运行模式</span><span class="v">' + (S.boot.ai.mode === 'llm' ? '模型（OpenAI 兼容）' : '离线规则引擎') + '</span></div>' +
-      '<div class="kv"><span>模型</span><span class="v mono">' + esc(S.boot.ai.model) + '</span></div>' +
-      '<div class="kv"><span>Prompt 版本</span><span class="v">' + esc(S.boot.ai.prompt_version) + '</span></div>' +
-      '<div class="kv"><span>Prompt SHA-256</span><span class="v mono tiny">' + esc(S.boot.ai.prompt_hash) + '</span></div>' +
-      '<div class="tiny mt8">配置 AI_LEDGER_LLM_BASE_URL / AI_LEDGER_LLM_API_KEY / AI_LEDGER_LLM_MODEL 后启用 function calling；未配置时由离线规则引擎按同一套工具与护栏生成提案。</div>' +
-    '</div>' +
+    aiCard +
     '<div class="card"><h3 class="h3">科目表（66 个标准科目 + 二级明细）</h3>' + acctGroups + '</div>' +
   '</div><div>' +
     '<div class="card"><h3 class="h3">政策库（' + (pol.policies || []).length + ' 条）</h3>' + (pol.policies || []).map(p => '<div class="policy-item"><div class="p-title">' + esc(p.doc_no) + '</div><div class="p-body">' + esc(p.title) + '<br>' + esc(p.summary) + '<br><span class="tiny">生效 ' + esc(p.effective_from) + ' → ' + esc(p.effective_to || '长期') + ' · 最后核对 ' + esc(p.last_checked_at) + ' · <a href="' + esc(p.url) + '" target="_blank" rel="noreferrer">官方原文 ↗</a></span></div></div>').join('') + '</div>' +
@@ -585,6 +602,54 @@ function doTaxRecalc(){
   renderRoute();
 }
 
+/* ───────────────────────── 模型配置 ───────────────────────── */
+function aiPresetChanged(){
+  const sel = $('#ai-preset'); if (!sel) return;
+  const preset = (S.aiPresets || []).find(p => p.id === sel.value);
+  if (!preset) return;
+  if ($('#ai-base-url')) $('#ai-base-url').value = preset.base_url || '';
+  if ($('#ai-model')) $('#ai-model').value = preset.default_model || '';
+  const dl = $('#ai-model-list');
+  if (dl) dl.innerHTML = (preset.models || []).map(m => '<option value="' + esc(m) + '"></option>').join('');
+  const hint = $('#ai-preset-hint');
+  if (hint) hint.innerHTML = esc(preset.note || '') + (preset.key_url ? ' · <a href="' + esc(preset.key_url) + '" target="_blank" rel="noreferrer">去申请 API Key ↗</a>' : '');
+  const res = $('#ai-test-result'); if (res) res.textContent = '';
+}
+function aiFormValues(){
+  return { preset: (($('#ai-preset') || {}).value || ''), base_url: ((($('#ai-base-url') || {}).value || '')).trim(), model: ((($('#ai-model') || {}).value || '')).trim(), api_key: ((($('#ai-api-key') || {}).value || '')).trim() };
+}
+async function aiSaveConfig(){
+  const f = aiFormValues();
+  if (!f.base_url) { toast('请填写接口地址', 'err'); return; }
+  if (!f.model) { toast('请填写模型名', 'err'); return; }
+  try {
+    const r = await api('/api/settings/ai', { method: 'POST', body: f });
+    toast('已保存并启用 · ' + r.model);
+    S.boot = await api('/api/bootstrap'); applyBootAiChip();
+    await renderRoute();
+  } catch(e) { toast(e.message, 'err'); }
+}
+async function aiTestConnection(){
+  const f = aiFormValues();
+  const out = $('#ai-test-result');
+  if (out) out.textContent = '正在请求模型…（最长 30 秒）';
+  try {
+    const r = await api('/api/settings/ai/test', { method: 'POST', body: f });
+    if (out) out.innerHTML = r.ok
+      ? '✓ 连接成功 · ' + r.latency_ms + ' ms · 模型 ' + esc(r.model || '') + (r.reply ? ' · 回复：' + esc(r.reply) : '') + (r.usage && r.usage.total_tokens != null ? ' · tokens ' + r.usage.total_tokens : '')
+      : '✗ 连接失败：' + esc(r.error || '未知错误');
+  } catch(e) { if (out) out.textContent = '✗ ' + e.message; }
+}
+async function aiClearConfig(){
+  if (!confirm('切回离线规则引擎？已保存的模型配置（含 API Key）会被删除。')) return;
+  try {
+    const r = await api('/api/settings/ai', { method: 'POST', body: { clear: true } });
+    toast(r.mode === 'llm' ? '已清除保存的配置（环境变量配置仍生效）' : '已切回离线规则引擎');
+    S.boot = await api('/api/bootstrap'); applyBootAiChip();
+    await renderRoute();
+  } catch(e) { toast(e.message, 'err'); }
+}
+
 /* ───────────────────────── global events ───────────────────────── */
 document.addEventListener('click', async (e) => {
   if (e.target && e.target.matches && e.target.matches('[data-modal-mask]')) { closeModal(); return; }
@@ -641,6 +706,7 @@ document.addEventListener('click', async (e) => {
     else if (act === 'backup-create') { await backupCreate(); }
     else if (act === 'backup-restore') { await backupRestore(el.dataset.file); }
     else if (act === 'eval-run') { await runEvalFromSettings(); }
+    else if (act === 'eval-llm-run') { await runLlmEvalFromSettings(); }
     else if (act === 'budget-set') { openBudgetModal(); }
     else if (act === 'budget-set-confirm') { await submitBudget(); }
     else if (act === 'scenario-open') { openScenarioModal(); }
@@ -648,7 +714,14 @@ document.addEventListener('click', async (e) => {
     else if (act === 'year-end-close') { await doYearEndClose(); }
     else if (act === 'reimburse-open') { openReimburseModal(); }
     else if (act === 'reimburse-confirm') { await submitReimburse(); }
+    else if (act === 'ai-save') { await aiSaveConfig(); }
+    else if (act === 'ai-test') { await aiTestConnection(); }
+    else if (act === 'ai-clear') { await aiClearConfig(); }
   } catch(err) { toast(err.message || String(err), 'err'); }
+});
+
+document.addEventListener('change', (e) => {
+  if (e.target && e.target.id === 'ai-preset') aiPresetChanged();
 });
 
 boot();
@@ -937,6 +1010,15 @@ async function backupRestore(file){
 async function runEvalFromSettings(){
   const el = $('#eval-result'); if (el) el.textContent = '正在运行…';
   try { const r = await api('/api/eval'); if (el) el.innerHTML = '通过 <b>' + r.passed + '/' + r.total + '</b> · 准确率 ' + (r.accuracy * 100).toFixed(1) + '% · 数字错误 ' + r.numeric_errors; toast('评测完成：' + r.passed + '/' + r.total); } catch(e) { toast(e.message, 'err'); if (el) el.textContent = '失败：' + e.message; }
+}
+
+async function runLlmEvalFromSettings(){
+  const el = $('#eval-llm-result'); if (el) el.textContent = '正在用模型跑 21 条分类评测…（最长约 1 分钟）';
+  try {
+    const r = await api('/api/eval/llm', { method: 'POST' });
+    if (el) el.innerHTML = '模型 ' + esc(r.model || '') + '：通过 <b>' + r.passed + '/' + r.total + '</b> · ' + (r.accuracy * 100).toFixed(1) + '%' + ((r.failures || []).length ? ' · 失败 ' + r.failures.slice(0, 5).map(f => esc(f.id)).join(', ') : '');
+    toast('模型评测完成：' + r.passed + '/' + r.total);
+  } catch(e) { toast(e.message, 'err'); if (el) el.textContent = '失败：' + e.message; }
 }
 
 /* ───────────────────────── V1.1：预算 / 情景模拟 / 年结 ───────────────────────── */

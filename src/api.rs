@@ -1,4 +1,4 @@
-use crate::ai::{self, ChatRequest};
+use crate::ai::{self, AiConfig, ChatRequest};
 use crate::assets::{self, AssetInput, PrepaidInput};
 use crate::backup;
 use crate::bank;
@@ -127,6 +127,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/restore", post(backup_restore))
         .route("/api/export", get(export_data))
         .route("/api/eval", get(eval_run))
+        .route("/api/eval/llm", post(eval_llm_run))
+        .route("/api/settings/ai", get(ai_settings_get).post(ai_settings_save))
+        .route("/api/settings/ai/test", post(ai_settings_test))
         .route("/api/bank/accounts", get(bank_accounts).post(bank_account_add))
         .route("/api/bank/transactions", get(bank_transactions))
         .route("/api/bank/import", post(bank_import))
@@ -149,12 +152,14 @@ fn qp(q: &HashMap<String, String>, key: &str) -> Option<String> { q.get(key).clo
 async fn health(State(st): State<AppState>) -> Json<Value> {
     let conn = st.db.lock().unwrap();
     let ok: i64 = conn.query_row("SELECT COUNT(*) FROM vouchers", [], |r| r.get(0)).unwrap_or(0);
-    Json(json!({"ok": true, "service": "ai-ledger", "version": env!("CARGO_PKG_VERSION"), "vouchers": ok, "ai_mode": if st.ai.enabled() { "llm" } else { "offline" }, "model": st.ai.model, "prompt_version": prompt::PROMPT_VERSION, "prompt_hash": prompt::prompt_hash()}))
+    let ai = st.ai_config();
+    Json(json!({"ok": true, "service": "ai-ledger", "version": env!("CARGO_PKG_VERSION"), "vouchers": ok, "ai_mode": if ai.enabled() { "llm" } else { "offline" }, "model": if ai.enabled() { ai.model.clone() } else { String::new() }, "prompt_version": prompt::PROMPT_VERSION, "prompt_hash": prompt::prompt_hash()}))
 }
 
 async fn bootstrap(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
     let conn = st.db.lock().unwrap();
     let period = qp(&q, "period").unwrap_or_else(db::current_period);
+    let ai = st.ai_config();
     let company = conn.query_row("SELECT name, tax_no, taxpayer_type, standard, region, city, district, authority, social_unit, employee_count, fiscal_year, accountant_json FROM companies WHERE id = 1", [], |r| Ok(json!({
         "name": r.get::<_, String>(0)?, "tax_no": r.get::<_, String>(1)?, "taxpayer_type": r.get::<_, String>(2)?,
         "standard": r.get::<_, String>(3)?, "region": r.get::<_, String>(4)?, "city": r.get::<_, Option<String>>(5)?,
@@ -165,7 +170,7 @@ async fn bootstrap(State(st): State<AppState>, Query(q): Query<HashMap<String, S
     Ok(Json(json!({
         "company": company, "period": period, "periods": ledger::list_periods(&conn)?,
         "accounts": ledger::accounts(&conn)?,
-        "ai": {"mode": if st.ai.enabled() { "llm" } else { "offline" }, "model": st.ai.model, "prompt_version": prompt::PROMPT_VERSION, "prompt_hash": prompt::prompt_hash()},
+        "ai": {"mode": if ai.enabled() { "llm" } else { "offline" }, "model": if ai.enabled() { ai.model.clone() } else { String::new() }, "preset": ai.preset, "prompt_version": prompt::PROMPT_VERSION, "prompt_hash": prompt::prompt_hash()},
         "today": db::today(),
     })))
 }
@@ -598,6 +603,86 @@ async fn export_data(State(st): State<AppState>, Query(q): Query<HashMap<String,
 async fn eval_run(State(st): State<AppState>) -> ApiResult<Json<Value>> {
     let conn = st.db.lock().unwrap();
     Ok(Json(eval::run_eval(&conn)?))
+}
+
+async fn eval_llm_run(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+    Ok(Json(eval::run_llm_eval(&st).await?))
+}
+
+// ───────────────────────────── 模型配置（设置页） ─────────────────────────────
+
+fn ai_status(st: &AppState) -> Value {
+    let cfg = st.ai_config();
+    let saved = st.ai_saved.read().map(|g| g.is_some()).unwrap_or(false);
+    let source = if saved { "saved" } else if cfg.enabled() { "env" } else { "none" };
+    json!({
+        "mode": if cfg.enabled() { "llm" } else { "offline" },
+        "preset": cfg.preset,
+        "base_url": cfg.base_url.clone().unwrap_or_default(),
+        "model": cfg.model,
+        "api_key_set": cfg.api_key.as_deref().map(|k| !k.is_empty()).unwrap_or(false),
+        "api_key_hint": cfg.masked_key(),
+        "source": source,
+    })
+}
+
+async fn ai_settings_get(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+    let mut v = ai_status(&st);
+    v["presets"] = ai::presets();
+    Ok(Json(v))
+}
+
+async fn ai_settings_save(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    if body["clear"].as_bool().unwrap_or(false) {
+        {
+            let conn = st.db.lock().unwrap();
+            AiConfig::clear_saved(&conn)?;
+            db::append_event(&conn, "user", "settings.ai.clear", "settings", "ai", &json!({}))?;
+        }
+        st.set_ai_saved(None);
+        let mut v = ai_status(&st);
+        v["presets"] = ai::presets();
+        return Ok(Json(v));
+    }
+    let base_url = body["base_url"].as_str().unwrap_or("").trim().to_string();
+    let model = body["model"].as_str().unwrap_or("").trim().to_string();
+    let preset = body["preset"].as_str().unwrap_or("").trim().to_string();
+    if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
+        return Err(ApiError::bad("invalid_arguments", "接口地址必须以 http:// 或 https:// 开头"));
+    }
+    if model.is_empty() { return Err(ApiError::bad("invalid_arguments", "模型名不能为空")); }
+    let provided_key = body["api_key"].as_str().unwrap_or("").trim().to_string();
+    let saved = st.ai_saved.read().map(|g| g.clone()).unwrap_or(None);
+    let api_key = if !provided_key.is_empty() {
+        provided_key
+    } else if let Some(k) = saved.as_ref().and_then(|c| c.api_key.clone()).filter(|k| !k.is_empty()) {
+        k
+    } else {
+        return Err(ApiError::bad("invalid_arguments", "请填写 API Key"));
+    };
+    let cfg = AiConfig { preset: preset.clone(), base_url: Some(base_url.clone()), api_key: Some(api_key), model: model.clone() };
+    {
+        let conn = st.db.lock().unwrap();
+        cfg.save(&conn)?;
+        db::append_event(&conn, "user", "settings.ai.save", "settings", "ai", &json!({"preset": preset, "base_url": base_url, "model": model}))?;
+    }
+    st.set_ai_saved(Some(cfg));
+    let mut v = ai_status(&st);
+    v["presets"] = ai::presets();
+    Ok(Json(v))
+}
+
+async fn ai_settings_test(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    // 候选配置：表单里的值优先；API Key 留空则用已保存的 key 试连。
+    let cur = st.ai_config();
+    let base_url = body["base_url"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+        .or_else(|| cur.base_url.clone()).unwrap_or_default();
+    let model = body["model"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+        .or_else(|| Some(cur.model.clone())).unwrap_or_default();
+    let api_key = body["api_key"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+        .or_else(|| cur.api_key.clone()).unwrap_or_default();
+    let cfg = AiConfig { preset: body["preset"].as_str().unwrap_or("").to_string(), base_url: Some(base_url), api_key: Some(api_key), model };
+    Ok(Json(ai::test_connection(&cfg).await))
 }
 
 // ───────────────────────────── 银行流水与对账 handlers ─────────────────────────────

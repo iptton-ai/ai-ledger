@@ -204,6 +204,9 @@ CREATE TABLE IF NOT EXISTS budgets (
   id TEXT PRIMARY KEY, period TEXT NOT NULL, account_code TEXT NOT NULL, amount_cents INTEGER NOT NULL,
   note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, UNIQUE(period, account_code)
 );
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at TEXT NOT NULL
+);
 "#;
 
 pub fn now() -> String {

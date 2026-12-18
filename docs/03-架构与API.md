@@ -117,9 +117,9 @@ curl -s -X POST http://127.0.0.1:8790/api/proposals/<id>/confirm -d '{}' -H 'Con
 | `AI_LEDGER_DATA_DIR` | `$HOME/data` | 数据目录（种子 JSON、DB） |
 | `AI_LEDGER_STATIC_DIR` | `$HOME/static` | 前端目录 |
 | `AI_LEDGER_DB` | `$DATA_DIR/ai-ledger.db` | SQLite 文件 |
-| `AI_LEDGER_LLM_BASE_URL` | — | OpenAI 兼容 base（如 https://api.deepseek.com/v1） |
-| `AI_LEDGER_LLM_API_KEY` | — | 模型 key（仅内存/env，不落库） |
-| `AI_LEDGER_LLM_MODEL` | `deepseek-chat` | 模型名 |
+| `AI_LEDGER_LLM_BASE_URL` | — | OpenAI 兼容 base（如 https://api.deepseek.com/v1）；设置页保存的配置优先 |
+| `AI_LEDGER_LLM_API_KEY` | — | 模型 key（环境变量方式仅内存；设置页保存会写入本机 SQLite `app_settings`，接口只回显后 4 位） |
+| `AI_LEDGER_LLM_MODEL` | —（未配置为空，不再默认显示 deepseek-chat） | 模型名 |
 
 ## 6. 前端
 
@@ -197,7 +197,11 @@ curl -s -X POST http://127.0.0.1:8790/api/proposals/<id>/confirm -d '{}' -H 'Con
 | POST | `/api/proposals/confirm-batch` `{ids:[...]}` | 批量确认（逐个重跑 guard；已入账跳过） |
 | POST/GET | `/api/backup`，GET `/api/backups`，POST `/api/restore` `{file}` | 备份/列表/恢复 |
 | GET | `/api/export?format=json\|beancount\|csv` | 导出（Attachment 下载） |
-| GET | `/api/eval` | 运行 100 条评测 |
+| GET | `/api/eval` | 运行 100 条离线规则/确定性引擎评测 |
+| POST | `/api/eval/llm` | 用已配置模型重跑 21 条分类评测（9 意图 + 12 费用科目）；未配置模型返回 409 `invalid_state` |
+| GET | `/api/settings/ai` | 模型配置状态（masked key、source=saved/env/none）+ 12 个预设（deepseek/qwen/zhipu/kimi/doubao/tencent/baidu/minimax/siliconflow/spark/yi/custom） |
+| POST | `/api/settings/ai` | 保存并启用模型 `{preset, base_url, model, api_key?}`；api_key 留空沿用已保存 key；`{clear:true}` 切回离线。写入 `app_settings.ai_config`，立即生效，重启仍在；审计事件不含 key |
+| POST | `/api/settings/ai/test` | 测试连接（表单值优先，key 留空用已保存 key）；最小 `/chat/completions` 调用，30s 超时，返回 ok/latency_ms/reply/usage 或 error |
 | GET/POST | `/api/budget` | 预算列表（预算/实际/差异）/ 设置预算 `{period, account_code, amount_cents, note?}` |
 | POST | `/api/scenario` `{period, changes:[{account_code, amount_cents}]}` | 情景模拟（不写账） |
 | POST | `/api/close/year-end` `{year}` | 年末结转（要求当年 12 个月已结账；只做一次） |
@@ -215,4 +219,3 @@ curl -s -X POST http://127.0.0.1:8790/api/proposals/<id>/confirm -d '{}' -H 'Con
 ### 7.5 前端路由新增
 
 `#/bank`、`#/assets`、`#/payroll`；收件箱新增上传/查验/忽略/报销单；税务页义务行「申报包」；报表页「本月预算 vs 实际」+「情景模拟」；月结页 12 月结账后「年末结转」；设置页「备份/恢复/导出 + 运行 100 条评测」。
-

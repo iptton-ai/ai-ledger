@@ -17,21 +17,116 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct AiConfig {
-    pub base_url: Option<String>,
-    pub api_key: Option<String>,
-    pub model: String,
+    #[serde(default)] pub preset: String,
+    #[serde(default)] pub base_url: Option<String>,
+    #[serde(default)] pub api_key: Option<String>,
+    #[serde(default)] pub model: String,
 }
 
 impl AiConfig {
+    /// 环境变量兜底（`AI_LEDGER_LLM_*`）。未配置 model 时不再默认显示 deepseek-chat。
     pub fn from_env() -> Self {
         let base_url = std::env::var("AI_LEDGER_LLM_BASE_URL").ok().filter(|s| !s.trim().is_empty());
         let api_key = std::env::var("AI_LEDGER_LLM_API_KEY").ok().filter(|s| !s.trim().is_empty());
-        let model = std::env::var("AI_LEDGER_LLM_MODEL").unwrap_or_else(|_| "deepseek-chat".to_string());
-        Self { base_url, api_key, model }
+        let model = std::env::var("AI_LEDGER_LLM_MODEL").ok().filter(|s| !s.trim().is_empty()).unwrap_or_default();
+        Self { preset: String::new(), base_url, api_key, model }
     }
-    pub fn enabled(&self) -> bool { self.base_url.is_some() && self.api_key.is_some() }
+    pub fn enabled(&self) -> bool {
+        self.base_url.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false)
+            && self.api_key.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false)
+    }
+    /// 从 app_settings 读取「设置页保存」的模型配置（优先于环境变量）。
+    pub fn load_saved(conn: &Connection) -> Option<Self> {
+        let raw: String = conn.query_row("SELECT value_json FROM app_settings WHERE key = 'ai_config'", [], |r| r.get(0)).ok()?;
+        let mut cfg: AiConfig = serde_json::from_str(&raw).ok()?;
+        cfg.base_url = cfg.base_url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        cfg.api_key = cfg.api_key.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        cfg.model = cfg.model.trim().to_string();
+        Some(cfg)
+    }
+    pub fn save(&self, conn: &Connection) -> Result<()> {
+        let raw = serde_json::to_string(self)?;
+        conn.execute("INSERT INTO app_settings (key, value_json, updated_at) VALUES ('ai_config', ?1, ?2) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at", rusqlite::params![raw, now()])?;
+        Ok(())
+    }
+    pub fn clear_saved(conn: &Connection) -> Result<()> {
+        conn.execute("DELETE FROM app_settings WHERE key = 'ai_config'", [])?;
+        Ok(())
+    }
+    /// 只回显后 4 位，绝不在接口里返回完整 key。
+    pub fn masked_key(&self) -> String {
+        let k = self.api_key.as_deref().unwrap_or("");
+        if k.is_empty() { return String::new(); }
+        let tail: String = k.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+        format!("••••{}", tail)
+    }
+}
+
+/// 国内主流大模型 + 自定义 OpenAI 兼容接口的预设。
+/// 端点是各家官方 OpenAI 兼容地址；模型名核对日期 2026-12-18。
+pub fn presets() -> Value {
+    fn p(id: &str, name: &str, base_url: &str, default_model: &str, models: &[&str], key_url: &str, note: &str) -> Value {
+        json!({"id": id, "name": name, "base_url": base_url, "default_model": default_model, "models": models, "key_url": key_url, "note": note})
+    }
+    json!([
+        p("deepseek", "DeepSeek 深度求索", "https://api.deepseek.com/v1", "deepseek-flash", &["deepseek-flash", "deepseek-v4-pro"], "https://platform.deepseek.com/api_keys", "官方 OpenAI 兼容接口；deepseek-flash 快而省，deepseek-v4-pro 更强。"),
+        p("qwen", "通义千问 · 阿里云百炼", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus", &["qwen-plus", "qwen-max", "qwen-flash", "qwen3.8-max", "qwen4-max"], "https://bailian.console.aliyun.com/", "百炼 OpenAI 兼容模式；若开通了业务空间专属域名，可把接口地址换成控制台给的域名。"),
+        p("zhipu", "智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-5.4", &["glm-5.4", "glm-5.3", "glm-5.3-flash"], "https://bigmodel.cn/usercenter/proj-mgmt/apikeys", "智谱开放平台 OpenAI 兼容接口。"),
+        p("kimi", "Kimi · 月之暗面", "https://api.moonshot.cn/v1", "kimi-k3.1-pro", &["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3"], "https://platform.kimi.com/console/api-keys", "Kimi K3.1 Pro / K3；旧 moonshot-v1-* 已下线。"),
+        p("doubao", "豆包 · 火山方舟", "https://ark.cn-beijing.volces.com/api/v3", "doubao-seed-2-2-turbo-261215", &["doubao-seed-2-2-turbo-261215", "doubao-seed-2-1-pro-260915", "doubao-seed-2-1-turbo-260628"], "https://console.volcengine.com/ark", "方舟模型 ID 或接入点 ID（ep-...）均可。"),
+        p("tencent", "腾讯混元 TokenHub", "https://tokenhub.tencentmaas.com/v1", "hy3", &["hy3"], "https://console.cloud.tencent.com/", "腾讯云大模型服务平台 TokenHub（旧混元域名逐步下线）。"),
+        p("baidu", "百度文心 · 千帆", "https://qianfan.baidubce.com/v2", "ernie-5.0", &["ernie-5.0", "ernie-5.0-thinking-preview"], "https://console.bce.baidu.com/qianfan/", "千帆 V2 OpenAI 兼容接口。"),
+        p("minimax", "MiniMax", "https://api.minimax.cn/v1", "MiniMax-M3", &["MiniMax-M3", "MiniMax-M4", "MiniMax-M3.1-Flash"], "https://platform.minimaxi.com/", "MiniMax 国内站 OpenAI 兼容接口。"),
+        p("siliconflow", "硅基流动 SiliconFlow", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V4.1-Flash", &["deepseek-ai/DeepSeek-V4.1-Flash", "deepseek-ai/DeepSeek-V4-Flash", "deepseek-ai/DeepSeek-V4-Pro-0813", "Qwen/Qwen3.8-27B"], "https://cloud.siliconflow.cn/account/ak", "一个 key 调多家开源模型；模型名带厂商前缀。"),
+        p("spark", "讯飞星火", "https://spark-api-open.xf-yun.com/x2/", "spark-x", &["spark-x"], "https://console.xfyun.cn/", "Spark X2 OpenAI 兼容接口（base_url 带 /x2/）。"),
+        p("yi", "零一万物", "https://api.lingyiwanwu.com/v1", "yi-lightning", &["yi-lightning"], "https://platform.lingyiwanwu.com/", "零一万物开放平台。"),
+        p("custom", "自定义（OpenAI 兼容）", "", "", &[], "", "任何兼容 /chat/completions 的服务：自己填接口地址与模型名。")
+    ])
+}
+
+/// 最小 OpenAI 兼容 /chat/completions 调用（不走工具、不写库）。
+pub async fn simple_chat(cfg: &AiConfig, messages: &Value, max_tokens: u32, timeout_secs: u64) -> Result<Value, String> {
+    let base = cfg.base_url.clone().unwrap_or_default();
+    let api_key = cfg.api_key.clone().unwrap_or_default();
+    if base.trim().is_empty() || api_key.trim().is_empty() || cfg.model.trim().is_empty() {
+        return Err("模型配置不完整：需要接口地址、API Key、模型名".into());
+    }
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(timeout_secs)).build().map_err(|e| e.to_string())?;
+    let body = json!({"model": cfg.model, "messages": messages, "max_tokens": max_tokens, "stream": false});
+    let resp = client.post(format!("{}/chat/completions", base.trim_end_matches('/')))
+        .header("Authorization", format!("Bearer {}", api_key.trim()))
+        .header("Content-Type", "application/json")
+        .json(&body).send().await.map_err(|e| format!("连接失败：{}", e))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    if !status.is_success() {
+        let msg = v["error"]["message"].as_str().map(|s| s.to_string())
+            .or_else(|| v["message"].as_str().map(|s| s.to_string()))
+            .unwrap_or_else(|| text.chars().take(300).collect());
+        return Err(format!("HTTP {}：{}", status.as_u16(), msg));
+    }
+    let empty = v.get("choices").and_then(|c| c.as_array()).map(|a| a.is_empty()).unwrap_or(true);
+    if empty { return Err(format!("响应里没有 choices：{}", text.chars().take(200).collect::<String>())); }
+    Ok(v)
+}
+
+/// 「测试连接」：发一条最小对话，返回连通性、延迟与 token 用量。
+pub async fn test_connection(cfg: &AiConfig) -> Value {
+    let start = Instant::now();
+    let messages = json!([{"role": "user", "content": "请只回复：OK"}]);
+    match simple_chat(cfg, &messages, 32, 30).await {
+        Ok(v) => {
+            let reply = v["choices"][0]["message"]["content"].as_str().unwrap_or("");
+            json!({"ok": true, "latency_ms": start.elapsed().as_millis() as i64,
+                "reply": reply.chars().take(120).collect::<String>(),
+                "model": v["model"].as_str().unwrap_or(cfg.model.as_str()),
+                "usage": v["usage"].clone()})
+        }
+        Err(e) => json!({"ok": false, "latency_ms": start.elapsed().as_millis() as i64, "error": e}),
+    }
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -263,8 +358,9 @@ pub async fn chat(state: &AppState, req: ChatRequest) -> Result<Value> {
 
     // 2) 运行 Agent
     let start = Instant::now();
-    let outcome = if state.ai.enabled() {
-        run_llm(state, &conversation_id, &history, &message, &period, &company, &pstatus).await
+    let ai_cfg = state.ai_config();
+    let outcome = if ai_cfg.enabled() {
+        run_llm(state, &ai_cfg, &conversation_id, &history, &message, &period, &company, &pstatus).await
     } else {
         run_offline(state, &conversation_id, &message, &period)
     };
@@ -486,8 +582,7 @@ pub fn revise_from_text(conn: &Connection, proposal_id: &str, text: &str, actor:
 
 // ───────────────────────────── LLM（OpenAI 兼容 function calling） ─────────────────────────────
 
-async fn run_llm(state: &AppState, conv_id: &str, history: &[(String, String)], user_msg: &str, period: &str, company: &Value, pstatus: &str) -> AgentOutcome {
-    let cfg = &state.ai;
+async fn run_llm(state: &AppState, cfg: &AiConfig, conv_id: &str, history: &[(String, String)], user_msg: &str, period: &str, company: &Value, pstatus: &str) -> AgentOutcome {
     let base = cfg.base_url.clone().unwrap_or_default();
     let api_key = cfg.api_key.clone().unwrap_or_default();
     let client = match reqwest::Client::builder().timeout(Duration::from_secs(90)).build() { Ok(c) => c, Err(e) => return AgentOutcome { text: format!("模型客户端初始化失败：{}", e), proposals: vec![], tool_calls: vec![], mode: "llm".into(), model: cfg.model.clone(), tokens: 0, latency_ms: 0, warnings: vec![] } };

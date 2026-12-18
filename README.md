@@ -17,16 +17,11 @@ CARGO_HOME="$PWD/.cargo-home" cargo run --release
 # → http://127.0.0.1:8790
 ```
 
-- 未配置模型：使用离线规则引擎（同一套工具/提案/护栏，数字仍来自确定性引擎）。
-- 接真实模型（OpenAI 兼容 function calling）：
+- **模型配置在「设置 → 模型配置」里**：选国内大模型预设（DeepSeek / 通义千问 / 智谱 GLM / Kimi / 豆包 / 腾讯混元 / 百度文心 / MiniMax / 硅基流动 / 讯飞星火 / 零一万物 / 自定义），填 API Key → 测试连接 → 保存并启用。立即生效、重启后仍在（存 SQLite `app_settings`，接口只回显后 4 位，key 不写审计日志）。
+- 未配置模型时用离线规则引擎（同一套工具/提案/护栏，数字仍来自确定性引擎）；也可用环境变量 `AI_LEDGER_LLM_BASE_URL` / `AI_LEDGER_LLM_API_KEY` / `AI_LEDGER_LLM_MODEL`，设置页保存的配置优先于环境变量。
+- 评测：`GET /api/eval` 是 100 条离线规则 + 确定性引擎回归；`POST /api/eval/llm` 只重跑需要模型判断的 21 条（9 条意图分类 + 12 条费用科目分类），设置页有「用模型跑 21 条分类评测」按钮（需先配置模型）。
 
-```bash
-export AI_LEDGER_LLM_BASE_URL=https://api.deepseek.com/v1
-export AI_LEDGER_LLM_API_KEY=sk-...
-export AI_LEDGER_LLM_MODEL=deepseek-chat
-```
-
-首次启动自动 seed：66 个《小企业会计准则》科目 + 30 个二级明细、12 条政策、95 张迁移凭证、义务日历、1 张演示数电票、1 个待确认提案（华为云 ¥100）。重置演示：停服后删除 `data/ai-ledger.db*` 再启动。
+首次启动自动 seed：66 个《小企业会计准则》科目 + 30 个二级明细、12 条政策、95 张迁移凭证、义务日历、1 张演示数电票、1 个待确认提案（华为云 ¥100）。重置演示：停服后删除 `data/ai-ledger.db*` 再启动。**2026-12-18 已清掉 E2E 测试遗留和演示票，当前正式账套只保留 95 张迁移凭证**（删库重置会重新 seed 出演示票/提案，仅供演示与测试）。
 
 ## 已实现
 
@@ -47,7 +42,7 @@ export AI_LEDGER_LLM_MODEL=deepseek-chat
 | **AI 评测** | `eval/cases_100.json` 100 条（8 类分布同附录 C）+ `GET /api/eval`，实测 **100/100、数字错误 0** |
 | 前端 | 今天 / 收件箱 / 账本 / **银行** / 报表 / 税务 / **资产** / **工资** / 月结 / 对话 / 设置；Stitch 暖纸+墨字+玉绿 |
 | 迁移 | opc-tax state.json 95 张凭证 → 新账本，旧 23 科目→66 科目映射，与代账三表差异 0；历史 1002 归入 1002.01（银行对账用） |
-| 测试 | **88 项 cargo test** + Playwright 全链路 E2E（V1.0 12 步 + V1.1 9 步，0 console error） |
+| 测试 | **91 项 cargo test** + Playwright 全链路 E2E（V1.0 12 步 + V1.1 9 步，0 console error） |
 
 ## 目录
 
@@ -64,7 +59,7 @@ export AI_LEDGER_LLM_MODEL=deepseek-chat
 | `data/` | 科目/政策/迁移种子（accounts_66.json、subaccounts.json、policies.json、seed_vouchers.json…） |
 | `eval/` | 100 条 AI 评测用例（`cases_100.json`，由 `scripts/gen_eval_cases.py` 生成） |
 | `static/` | 原生 SPA（无构建链、无 CDN） |
-| `tests/` | 88 项测试（原 37 项 + V1.1 51 项） |
+| `tests/` | 91 项测试（原 37 项 + V1.1 51 项 + 模型配置 3 项） |
 | `scripts/` | build_seed.mjs、gen_eval_cases.py、e2e*.py、parse_bank.py、backup.sh / restore.sh |
 
 ## 核心数字（与代账一致，差异 0）
@@ -77,7 +72,7 @@ export AI_LEDGER_LLM_MODEL=deepseek-chat
 ## 测试
 
 ```bash
-CARGO_HOME="$PWD/.cargo-home" cargo test     # 88 passed
+CARGO_HOME="$PWD/.cargo-home" cargo test     # 91 passed
 python3 scripts/e2e_v11.py                   # 服务运行中 + playwright（V1.1 新能力全链路）
 python3 scripts/e2e_full.py                  # V1.0 全链路（需较干净的演示账套）
 curl -s http://127.0.0.1:8790/api/eval        # 100 条评测结果
