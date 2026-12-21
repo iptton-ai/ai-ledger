@@ -510,7 +510,7 @@ fn run_offline(state: &AppState, conv_id: &str, message: &str, period: &str) -> 
             let vat = &ts["vat"];
             let due = ts["tax_due_cents"].as_i64().unwrap_or(0);
             let q = ts["quarter"].as_str().unwrap_or("");
-            let next = ts["obligations"].as_array().and_then(|a| a.iter().find(|o| o["status"] != "done")).cloned().unwrap_or(Value::Null);
+            let next = ts["obligations"].as_array().and_then(|a| a.iter().find(|o| o["status"] != "done" && o["status"] != "skipped")).cloned().unwrap_or(Value::Null);
             let next_txt = if next.is_null() { String::new() } else { format!("下一件：{}，截止 {}。", next["title"].as_str().unwrap_or(""), next["due_at"].as_str().unwrap_or("")) };
             let comps = ts["tax_components"].as_array().cloned().unwrap_or_default();
             let cents_of = |key: &str| comps.iter().find(|c| c["key"] == key).and_then(|c| c["cents"].as_i64()).unwrap_or(0);

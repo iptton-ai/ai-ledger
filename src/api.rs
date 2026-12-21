@@ -320,20 +320,37 @@ async fn close_checklist(State(st): State<AppState>, Query(q): Query<HashMap<Str
 async fn close_period(State(st): State<AppState>, Json(body): Json<Value>) -> Response {
     let mut conn = st.db.lock().unwrap();
     let period = body["period"].as_str().unwrap_or("").to_string();
+    if period.len() != 7 || period.as_bytes()[4] != b'-' {
+        return ApiError::bad("invalid_arguments", "期间格式应为 YYYY-MM").into_response();
+    }
+    let confirm_zero_activity = body["confirm_zero_activity"].as_bool().unwrap_or(false);
     // 先跑月结清单：can_close=false 时服务端拦截（HTTP 400 + close_blocked + blockers）。
+    // 例外：仅缺凭证且显式 confirm_zero_activity=true 时，允许零业务月份结账并追加审计留痕。
     // 期间已结账（status != open）时沿用 ledger::close_period 的 already_closed（409）语义。
     let checklist = match service::checklist(&conn, &period) {
         Ok(c) => c,
         Err(e) => return ApiError::from(e).into_response(),
     };
+    let mut zero_activity = false;
     if checklist["can_close"].as_bool() != Some(true) && checklist["status"].as_str() == Some("open") {
         let blockers = checklist["blockers"].clone();
-        let titles: Vec<String> = blockers.as_array().map(|arr| arr.iter().filter_map(|b| b["title"].as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
-        let message = format!("还有 {} 项未完成，不能结账：{}", titles.len(), titles.join("、"));
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": message, "code": "close_blocked", "blockers": blockers}))).into_response();
+        let only_vouchers_missing = blockers.as_array().map(|arr| arr.len() == 1 && arr[0]["code"] == "vouchers").unwrap_or(false);
+        if confirm_zero_activity && only_vouchers_missing {
+            zero_activity = true;
+        } else {
+            let titles: Vec<String> = blockers.as_array().map(|arr| arr.iter().filter_map(|b| b["title"].as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+            let message = format!("还有 {} 项未完成，不能结账：{}", titles.len(), titles.join("、"));
+            return (StatusCode::BAD_REQUEST, Json(json!({"error": message, "code": "close_blocked", "blockers": blockers}))).into_response();
+        }
     }
     match ledger::close_period(&mut conn, &period, "user") {
-        Ok(r) => Json(r).into_response(),
+        Ok(mut r) => {
+            if zero_activity {
+                let _ = db::append_event(&conn, "user", "period.close_zero_activity", "period", &period, &json!({"reason": "zero_activity_confirmed"}));
+                r["zero_activity"] = json!(true);
+            }
+            Json(r).into_response()
+        }
         Err(e) => ApiError::from(e).into_response(),
     }
 }
@@ -422,6 +439,9 @@ async fn update_obligation(State(st): State<AppState>, Path(id): Path<String>, J
     let status = body["status"].as_str().unwrap_or("pending");
     if !["pending", "doing", "done", "skipped"].contains(&status) { return Err(ApiError::bad("invalid_state", "无效状态")); }
     let note = body["note"].as_str().unwrap_or("");
+    if status == "done" && note.trim().is_empty() {
+        return Err(ApiError::bad("note_required", "标记完成必须填写回执编号或办理说明（如：未见回执，待核验）"));
+    }
     let n = conn.execute("UPDATE tax_obligations SET status = ?1, note = ?2, updated_at = ?3 WHERE id = ?4", rusqlite::params![status, note, db::now(), id])?;
     if n == 0 { return Err(ApiError::not_found("not_found", "义务不存在")); }
     db::append_event(&conn, "user", "obligation.update", "obligation", &id, &json!({"status": status, "note": note}))?;

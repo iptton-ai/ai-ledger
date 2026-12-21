@@ -387,3 +387,125 @@ async fn http_contract_and_close_blocked() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn dashboard_historical_period_truncates_data_through() {
+    let conn = seeded();
+    let d06 = service::dashboard(&conn, "2026-06").unwrap();
+    let dt = d06["data_through"].as_str().unwrap_or("");
+    assert!(dt.is_empty() || dt <= "2026-06-30", "data_through 应 <= 2026-06-30，实际 {}", dt);
+    assert_eq!(d06["latest_voucher_date"], "2026-11-30");
+
+    let d12 = service::dashboard(&conn, "2026-12").unwrap();
+    assert_eq!(d12["data_through"], "2026-11-30");
+    assert_eq!(d12["latest_voucher_date"], "2026-11-30");
+}
+
+#[test]
+fn tax_summary_exposes_basis_period_and_split_totals() {
+    let conn = seeded();
+    let ts = service::tax_summary(&conn, "2026-12", None, None).unwrap();
+    assert_eq!(ts["quarterly_vat_cents"], ts["vat"]["total_tax_cents"]);
+    assert_eq!(
+        ts["non_quarterly_cents"].as_i64().unwrap(),
+        ts["cit"]["tax_cents"].as_i64().unwrap() + ts["stamp"]["total_cents"].as_i64().unwrap()
+    );
+    assert_eq!(
+        ts["tax_due_cents"].as_i64().unwrap(),
+        ts["quarterly_vat_cents"].as_i64().unwrap() + ts["non_quarterly_cents"].as_i64().unwrap()
+    );
+    for c in ts["tax_components"].as_array().unwrap() {
+        assert!(c["basis_period"].is_string(), "缺 basis_period: {}", c);
+        assert!(c["basis_label"].is_string(), "缺 basis_label: {}", c);
+    }
+    let notes = ts["notes"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join("\n");
+    assert!(notes.contains("时间口径"), "{}", notes);
+}
+
+#[test]
+fn bank_check_is_scoped_to_period() {
+    let conn = seeded();
+    // 在 2026-11 插入一笔未匹配流水，不应阻塞 2026-12 的银行检查项（2026-12 无流水仍为 na）。
+    conn.execute(
+        "INSERT INTO bank_transactions (id, account_id, txn_date, direction, amount_cents, counterparty, memo, imported_at, match_status, match_note) VALUES ('bt_test_nov', '1002.01', '2026-11-15', 'out', 10000, '测试', '未匹配', '2026-11-15T00:00:00Z', 'unmatched', '')",
+        [],
+    ).unwrap();
+    let c11 = service::checklist(&conn, "2026-11").unwrap();
+    let b11 = c11["items"].as_array().unwrap().iter().find(|i| i["code"] == "bank").unwrap();
+    assert_eq!(b11["state"], "fail");
+    assert_eq!(c11["can_close"], false);
+
+    let c12 = service::checklist(&conn, "2026-12").unwrap();
+    let b12 = c12["items"].as_array().unwrap().iter().find(|i| i["code"] == "bank").unwrap();
+    assert_eq!(b12["state"], "na", "其他月份的未匹配流水不应阻塞 2026-12");
+}
+
+#[test]
+fn next_obligation_skips_skipped_status() {
+    let conn = seeded();
+    let before = service::dashboard(&conn, "2026-12").unwrap();
+    let first_id = before["next_obligation"]["id"].as_str().unwrap().to_string();
+    conn.execute("UPDATE tax_obligations SET status = 'skipped' WHERE id = ?1", rusqlite::params![first_id]).unwrap();
+    let after = service::dashboard(&conn, "2026-12").unwrap();
+    assert_ne!(after["next_obligation"]["id"].as_str().unwrap_or(""), first_id);
+}
+
+#[tokio::test]
+async fn http_close_zero_activity_and_obligation_note_required() {
+    let (base, dir) = spawn_app().await;
+    let client = reqwest::Client::new();
+
+    // 1) 标记完成无备注必须被后端拦截（400 note_required）
+    let bad_ob = client.post(format!("{}/api/obligations/books:2026-10", base))
+        .json(&serde_json::json!({"status": "done", "note": "   "}))
+        .send().await.unwrap();
+    assert_eq!(bad_ob.status(), reqwest::StatusCode::BAD_REQUEST);
+    let bad_ob_body: Value = bad_ob.json().await.unwrap();
+    assert_eq!(bad_ob_body["code"], "note_required");
+
+    let ok_ob = client.post(format!("{}/api/obligations/books:2026-10", base))
+        .json(&serde_json::json!({"status": "done", "note": "未见回执，待核验"}))
+        .send().await.unwrap();
+    assert_eq!(ok_ob.status(), reqwest::StatusCode::OK);
+
+    // 2) 非法期间格式被拦截
+    let bad_per = client.post(format!("{}/api/close", base))
+        .json(&serde_json::json!({"period": "202612"}))
+        .send().await.unwrap();
+    assert_eq!(bad_per.status(), reqwest::StatusCode::BAD_REQUEST);
+    let bad_per_body: Value = bad_per.json().await.unwrap();
+    assert_eq!(bad_per_body["code"], "invalid_arguments");
+
+    // 3) 默认结账 2026-12 被拦；因仍有待确认提案与未入账发票，即使 confirm_zero_activity=true 也必须被拦
+    let blocked = client.post(format!("{}/api/close", base))
+        .json(&serde_json::json!({"period": "2026-12"}))
+        .send().await.unwrap();
+    assert_eq!(blocked.status(), reqwest::StatusCode::BAD_REQUEST);
+
+    let zero_blocked = client.post(format!("{}/api/close", base))
+        .json(&serde_json::json!({"period": "2026-12", "confirm_zero_activity": true}))
+        .send().await.unwrap();
+    assert_eq!(zero_blocked.status(), reqwest::StatusCode::BAD_REQUEST);
+
+    // 4) 清掉 2026-12 的待确认提案与未入账发票后（仅剩 vouchers fail）：默认仍被拦，显式 confirm_zero_activity=true 放行
+    {
+        let db_conn = rusqlite::Connection::open(dir.join("test.db")).unwrap();
+        db_conn.execute("UPDATE proposals SET status = 'rejected' WHERE status IN ('needs_info','ready','risky')", []).unwrap();
+        db_conn.execute("UPDATE invoices SET status = 'ignored' WHERE status NOT IN ('posted','ignored')", []).unwrap();
+    }
+    let empty_blocked = client.post(format!("{}/api/close", base))
+        .json(&serde_json::json!({"period": "2026-12"}))
+        .send().await.unwrap();
+    assert_eq!(empty_blocked.status(), reqwest::StatusCode::BAD_REQUEST);
+
+    let zero_ok = client.post(format!("{}/api/close", base))
+        .json(&serde_json::json!({"period": "2026-12", "confirm_zero_activity": true}))
+        .send().await.unwrap();
+    let zero_status = zero_ok.status();
+    let zero_body: Value = zero_ok.json().await.unwrap();
+    assert_eq!(zero_status, reqwest::StatusCode::OK, "body={}", zero_body);
+    assert_eq!(zero_body["status"], "closed");
+    assert_eq!(zero_body["zero_activity"], true);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -46,21 +46,25 @@ pub fn tax_summary(conn: &Connection, period: &str, special_override: Option<i64
     let cit_cents = cit.tax_cents;
     let stamp_cents = stamp.total_cents;
     let tax_components = vec![
-        json!({"key": "vat", "label": "增值税", "cents": vat_cents, "notes": vat.notes.clone(), "policy_ids": vat.policy_ids.clone()}),
-        json!({"key": "city_tax", "label": "城市维护建设税", "cents": city_tax_cents, "notes": ["城市维护建设税按增值税额的 7% 计算，再按「六税两费」减半征收。"], "policy_ids": ["six-taxes-2023-12"]}),
-        json!({"key": "surtax", "label": "教育费附加及地方教育附加", "cents": surtax_cents, "notes": ["季度销售额不超过 30 万元时免征教育费附加、地方教育附加；超过后随增值税附征。"], "policy_ids": ["surcharge-exempt-2016-12", "six-taxes-2023-12"]}),
-        json!({"key": "cit", "label": "企业所得税", "cents": cit_cents, "notes": cit.notes.clone(), "policy_ids": cit.policy_ids.clone()}),
-        json!({"key": "stamp", "label": "印花税", "cents": stamp_cents, "notes": ["营业账簿印花税按实收资本与资本公积合计的 0.25‰ 计算并减半；买卖合同按 0.03% 计算并减半（小规模「六税两费」）。"], "policy_ids": stamp.policy_ids.clone()}),
+        json!({"key": "vat", "label": "增值税", "cents": vat_cents, "basis_period": "quarter", "basis_label": "本季发生额", "notes": vat.notes.clone(), "policy_ids": vat.policy_ids.clone()}),
+        json!({"key": "city_tax", "label": "城市维护建设税", "cents": city_tax_cents, "basis_period": "quarter", "basis_label": "本季发生额", "notes": ["城市维护建设税按增值税额的 7% 计算，再按「六税两费」减半征收。"], "policy_ids": ["six-taxes-2023-12"]}),
+        json!({"key": "surtax", "label": "教育费附加及地方教育附加", "cents": surtax_cents, "basis_period": "quarter", "basis_label": "本季发生额", "notes": ["季度销售额不超过 30 万元时免征教育费附加、地方教育附加；超过后随增值税附征。"], "policy_ids": ["surcharge-exempt-2016-12", "six-taxes-2023-12"]}),
+        json!({"key": "cit", "label": "企业所得税", "cents": cit_cents, "basis_period": "ytd", "basis_label": "本年累计利润（未扣已预缴）", "notes": cit.notes.clone(), "policy_ids": cit.policy_ids.clone()}),
+        json!({"key": "stamp", "label": "印花税", "cents": stamp_cents, "basis_period": "annual_capital", "basis_label": "营业账簿按年度新增（存量不重复缴纳）", "notes": ["营业账簿印花税按实收资本与资本公积合计的 0.25‰ 计算并减半；买卖合同按 0.03% 计算并减半（小规模「六税两费」）。营业账簿仅对年度新增资本按年缴纳，存量资本不会按季重复征收。"], "policy_ids": stamp.policy_ids.clone()}),
     ];
     let components_sum_cents: i64 = [vat_cents, city_tax_cents, surtax_cents, cit_cents, stamp_cents].iter().sum();
     let tax_due_cents = components_sum_cents;
-    let tax_due_consistent = tax_due_cents == vat.total_tax_cents + cit.tax_cents + stamp.total_cents;
+    let quarterly_vat_cents = vat.total_tax_cents;
+    let non_quarterly_cents = cit_cents + stamp_cents;
+    let tax_due_consistent = tax_due_cents == quarterly_vat_cents + non_quarterly_cents;
     Ok(json!({
         "period": period, "quarter": q, "quarter_months": tax::quarter_months(period),
         "sales_cents": sales, "general_cents": general, "special_cents": special, "unissued_cents": unissued,
         "vat": vat, "cit": cit, "stamp": stamp,
         "ytd_profit_cents": ytd_profit,
         "tax_due_cents": tax_due_cents,
+        "quarterly_vat_cents": quarterly_vat_cents,
+        "non_quarterly_cents": non_quarterly_cents,
         "tax_components": tax_components,
         "components_sum_cents": components_sum_cents,
         "tax_due_consistent": tax_due_consistent,
@@ -69,6 +73,7 @@ pub fn tax_summary(conn: &Connection, period: &str, special_override: Option<i64
         "notes": [
             "本页为按已录入数据估算，不等于申报表；提交申报前需与发票、银行流水、申报口径核对。",
             "增值税按季申报；上表「应缴」是当季估算，不按月累加。",
+            "时间口径提示：增值税、城建税及附加为本季发生额；企业所得税按本年累计利润估算（未扣本年已预缴）；营业账簿印花税仅对年度新增资本按年缴纳，不按季重复征收。",
             "合计公式：本季估算应缴（tax_due_cents）= 增值税 + 城市维护建设税 + 教育费附加及地方教育附加 + 企业所得税 + 印花税，等于 tax_components 五项 cents 之和；tax_due_consistent 为 true 表示合计与分项一致。"
         ]
     }))
@@ -155,11 +160,12 @@ pub fn dashboard(conn: &Connection, period: &str) -> Result<Value> {
         Ok(json!({"id": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?, "status": r.get::<_, String>(2)?, "title": r.get::<_, String>(3)?, "date": p.get("date").cloned().unwrap_or(Value::Null), "summary": p.get("summary").cloned().unwrap_or(Value::Null), "confidence": r.get::<_, String>(5)?, "created_at": r.get::<_, String>(6)?}))
     })?.filter_map(|r| r.ok()).collect();
     let recent = ledger::list_vouchers(conn, Some(period), 5)?;
-    let next_obligation: Option<Value> = ts["obligations"].as_array().and_then(|arr| arr.iter().find(|o| o["status"] != "done").cloned());
+    let next_obligation: Option<Value> = ts["obligations"].as_array().and_then(|arr| arr.iter().find(|o| o["status"] != "done" && o["status"] != "skipped").cloned());
     let quarter_remaining = (tax::THRESHOLD_QUARTER_CENTS - ts["sales_cents"].as_i64().unwrap_or(0)).max(0);
     let voucher_count: i64 = conn.query_row("SELECT COUNT(*) FROM vouchers WHERE period = ?1 AND status = 'posted'", params![period], |r| r.get(0))?;
     let prev_voucher_count: i64 = conn.query_row("SELECT COUNT(*) FROM vouchers WHERE period = ?1 AND status = 'posted'", params![prev], |r| r.get(0))?;
-    let data_through: Option<String> = conn.query_row("SELECT MAX(date) FROM vouchers WHERE status = 'posted'", [], |r| r.get(0)).unwrap_or(None);
+    let data_through: Option<String> = conn.query_row("SELECT MAX(date) FROM vouchers WHERE status = 'posted' AND date <= ?1", params![&as_of], |r| r.get(0)).unwrap_or(None);
+    let latest_voucher_date: Option<String> = conn.query_row("SELECT MAX(date) FROM vouchers WHERE status = 'posted'", [], |r| r.get(0)).unwrap_or(None);
     let has_activity = voucher_count > 0;
     let prev_has_activity = prev_voucher_count > 0;
     let overdue_list = overdue_obligations(conn, &today)?;
@@ -189,7 +195,7 @@ pub fn dashboard(conn: &Connection, period: &str) -> Result<Value> {
         "total_cents": cash_total, "accounts": cash_accounts
     });
     let tax_components: Vec<Value> = ts["tax_components"].as_array().cloned().unwrap_or_default().iter()
-        .map(|c| json!({"key": c["key"].clone(), "label": c["label"].clone(), "cents": c["cents"].clone()})).collect();
+        .map(|c| json!({"key": c["key"].clone(), "label": c["label"].clone(), "cents": c["cents"].clone(), "basis_period": c["basis_period"].clone(), "basis_label": c["basis_label"].clone()})).collect();
     let tax_due_cents = ts["tax_due_cents"].as_i64().unwrap_or(0);
     let tax_quarter = ts["quarter"].as_str().unwrap_or("").to_string();
     let sales_cents = ts["sales_cents"].as_i64().unwrap_or(0);
@@ -209,6 +215,7 @@ pub fn dashboard(conn: &Connection, period: &str) -> Result<Value> {
     Ok(json!({
         "period": period, "as_of": as_of, "today": today,
         "data_through": data_through,
+        "latest_voucher_date": latest_voucher_date,
         "has_activity": has_activity, "voucher_count": voucher_count,
         "prev_has_activity": prev_has_activity, "prev_voucher_count": prev_voucher_count,
         "cash_cents": cash, "cash_breakdown": cash_breakdown,
@@ -252,7 +259,7 @@ pub fn checklist(conn: &Connection, period: &str) -> Result<Value> {
         check_item("balance", "资产负债表平衡", if bs.balanced { "ok" } else { "fail" }, format!("资产 ¥{} = 负债 ¥{} + 权益 ¥{}", yuan(bs.asset_total_cents), yuan(bs.liability_total_cents), yuan(bs.equity_total_cents)), Value::Null),
         check_item("tax", "税金估算已生成", "ok", tax_detail, json!("tax")),
     ];
-    let (bank_item, bank_total, bank_unmatched) = bank_check_item(conn);
+    let (bank_item, bank_total, bank_unmatched) = bank_check_item(conn, period);
     items.push(bank_item);
     let blockers: Vec<Value> = items.iter().filter(|i| i["state"] == "fail").cloned().collect();
     let can_close = status == "open" && blockers.is_empty();
@@ -265,10 +272,10 @@ pub fn checklist(conn: &Connection, period: &str) -> Result<Value> {
     Ok(json!({"period": period, "status": status, "items": items, "blockers": blockers, "can_close": can_close, "summary": summary}))
 }
 
-/// 返回 (清单项, 流水总数, 未匹配数)。没有流水时是 na（不是 ✓），不阻塞结账。
-fn bank_check_item(conn: &Connection) -> (Value, i64, i64) {
-    let total: i64 = conn.query_row("SELECT COUNT(*) FROM bank_transactions", [], |r| r.get(0)).unwrap_or(0);
-    let unmatched: i64 = conn.query_row("SELECT COUNT(*) FROM bank_transactions WHERE match_status = 'unmatched'", [], |r| r.get(0)).unwrap_or(0);
+/// 返回 (清单项, 当期流水总数, 当期未匹配数)。按账期过滤；没有流水时是 na（不是 ✓），不阻塞结账。
+fn bank_check_item(conn: &Connection, period: &str) -> (Value, i64, i64) {
+    let total: i64 = conn.query_row("SELECT COUNT(*) FROM bank_transactions WHERE substr(txn_date, 1, 7) = ?1", params![period], |r| r.get(0)).unwrap_or(0);
+    let unmatched: i64 = conn.query_row("SELECT COUNT(*) FROM bank_transactions WHERE substr(txn_date, 1, 7) = ?1 AND match_status = 'unmatched'", params![period], |r| r.get(0)).unwrap_or(0);
     let item = if total == 0 {
         check_item("bank", "银行对账", "na", "尚未导入银行流水，无法对账".to_string(), json!("bank"))
     } else {
