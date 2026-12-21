@@ -3,7 +3,7 @@
 > 对象：深圳市研翎科技有限公司（一人公司 / 增值税小规模纳税人 / 深圳）  
 > 日期：2026-12-18 · 版本：v1.1（V1 + V1.1 后续开发）  
 > 依据：《AI-Native 小企业记账系统-实现计划》《AI 对话设计规范》与 Stitch 12 屏设计稿  
-> 关键变更：**后台 Rust（axum + rusqlite + SQLite WAL）**；**税务场景专项 Prompt + 确定性护栏**。
+> 关键变更：**后台 Rust（axum + rusqlite + SQLite WAL）**；**税务场景专项 Prompt + 确定性护栏**；**2026-12-21 新手体验整改**（P0 数字/状态、P1 易用性、悬浮助手 v1，见 docs/13、docs/14）。
 
 ```
 一句话 + 数据源  →  AI 调工具（查重/查政策/算税）  →  提案卡  →  你确认  →  确定性引擎过账  →  三表/税务/月结
@@ -41,7 +41,7 @@ CARGO_HOME="$PWD/.cargo-home" cargo run --release
 | **备份 / 导出** | zip 备份（VACUUM INTO 一致性快照 + manifest）、恢复校验与 pre-restore 备份、JSON / CSV zip / **Beancount** 导出 |
 | **预算 / 情景模拟** | 月度科目预算 vs 实际；假设情景测算利润与增值税（只算不写账）；**报销单**生成提案 |
 | **AI 评测** | `eval/cases_100.json` 100 条（8 类分布同附录 C）+ `GET /api/eval`，实测 **100/100、数字错误 0** |
-| 前端 | 今天 / 收件箱 / 账本 / **银行** / 报表 / 税务 / **资产** / **工资** / 月结 / 对话 / 设置；Stitch 暖纸+墨字+玉绿 |
+| 前端 | 今天 / 收件箱 / 账本 / **银行** / 报表 / 税务 / **资产** / **工资** / 月结 / 对话 / 设置；Stitch 暖纸+墨字+玉绿；**新手体验整改**：空账期/数据截至日/税额分项/全量逾期/月结三态/手机导航/拖拽、术语与为什么抽屉、账本搜索、工资模板预览、设置高级折叠、悬浮「问账房」助手（docs/13、docs/14） |
 | 迁移 | opc-tax state.json 95 张凭证 → 新账本，旧 23 科目→66 科目映射，与代账三表差异 0；历史 1002 归入 1002.01（银行对账用） |
 | 测试 | **91 项 cargo test** + Playwright 全链路 E2E（V1.0 12 步 + V1.1 9 步，0 console error） |
 
@@ -59,6 +59,8 @@ CARGO_HOME="$PWD/.cargo-home" cargo run --release
 | [docs/08-对话页美化与易用性重构.md](docs/08-对话页美化与易用性重构.md) | **对话页美化与易用性重构：全高布局/输入框置底/空态预设/长对话提问导航/自定义下拉** |
 | [docs/11-账房App-桥接协议.md](docs/11-账房App-桥接协议.md) | **账房 App × DSH：同源网关 + 网站直实现 DSH 服务契约**（线协议逐字段调研在 docs/research/） |
 | [docs/12-新手视角界面体验审查-2026-12-21.md](docs/12-新手视角界面体验审查-2026-12-21.md) | **新手视角界面体验审查：P0 数字/状态误导、AI 问答实测、悬浮 AI 助手方案**（证据图在 docs/screenshots/ux-review-20261221/） |
+| [docs/13-新手体验整改-接口契约与实施计划.md](docs/13-新手体验整改-接口契约与实施计划.md) | **整改契约**：dashboard/tax/obligations/checklist 新字段、任务表、文件所有权、验收门禁 |
+| [docs/14-新手体验整改-验收报告.md](docs/14-新手体验整改-验收报告.md) | **整改交付报告**：P0 8/8、P1 16/16、悬浮助手 v1；隔离 20/20 与真实 8790 只读复验；遗留项 |
 | [docs/screenshots/](docs/screenshots/) | V1.0 真实运行截图（1440 宽）；`v11/` 为 V1.1 新页面截图 |
 | `src/` | Rust 后端（invoice/bank/taxpacket/assets/payroll/backup/plan/eval 为 V1.1 新增） |
 | `data/` | 科目/政策/迁移种子（accounts_66.json、subaccounts.json、policies.json、seed_vouchers.json…） |
@@ -80,9 +82,11 @@ CARGO_HOME="$PWD/.cargo-home" cargo run --release
 ## 测试
 
 ```bash
-CARGO_HOME="$PWD/.cargo-home" cargo test     # 91 passed
-python3 scripts/e2e_v11.py                   # 服务运行中 + playwright（V1.1 新能力全链路）
+CARGO_HOME="$PWD/.cargo-home" cargo test     # 默认在 bank_tests 停；--no-fail-fast 看全量（4 个既有基线失败见 AGENTS.md）
+python3 scripts/e2e_v11.py                   # 服务运行中 + playwright（V1.1 新能力全链路，已适配工资预览确认/设置高级折叠）
 python3 scripts/e2e_full.py                  # V1.0 全链路（需较干净的演示账套）
+bash scripts/run_ux_qa.sh                    # 新手体验整改验收：隔离 DB 副本 + 8791，A1–A6 + U1–U14（20 项）
+python3 scripts/e2e_ux_audit.py --base-url http://127.0.0.1:8790 --read-only   # 真实账套只读复验（不写库）
 curl -s http://127.0.0.1:8790/api/eval        # 100 条评测结果
 ```
 

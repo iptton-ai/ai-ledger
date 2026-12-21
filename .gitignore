@@ -9,3 +9,4 @@ var/
 node_modules/
 shots/
 data/backups/
+__pycache__/
