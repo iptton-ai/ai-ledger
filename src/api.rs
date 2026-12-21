@@ -199,6 +199,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/employees", get(employees_list).post(employee_save))
         .route("/api/payroll/runs", get(payroll_runs))
         .route("/api/payroll/import", post(payroll_import))
+        .route("/api/payroll/carry-forward", post(payroll_carry_forward))
         .route("/api/payroll/runs/{id}/proposals", post(payroll_run_proposals))
         .route("/api/payroll/runs/{id}/confirm", post(payroll_run_confirm))
         .route("/api/proposals/confirm-batch", post(proposals_confirm_batch))
@@ -737,6 +738,13 @@ async fn payroll_import(State(st): State<AppState>, Json(body): Json<Value>) -> 
     let bytes = b64_field(&body, "content_base64")?;
     let mut conn = lock_db(&st);
     Ok(Json(payroll::import_payroll(&mut conn, &period, &filename, &bytes)?))
+}
+
+async fn payroll_carry_forward(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let period = body["period"].as_str().unwrap_or("").to_string();
+    if ledger::parse_period(&period).is_none() { return Err(ApiError::bad("invalid_arguments", "period 应为 YYYY-MM（月份 01–12）")); }
+    let mut conn = lock_db(&st);
+    Ok(Json(payroll::generate_payroll_from_previous(&mut conn, &period)?))
 }
 
 async fn payroll_run_proposals(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {

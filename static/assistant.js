@@ -10,7 +10,7 @@
   // 不覆盖 window 上已有的同名对象；重复加载本脚本直接返回。
   if (window.Assistant) return;
 
-  var VIEW_LABELS = { today: '今天', inbox: '收件箱', ledger: '账本', bank: '银行', reports: '报表', tax: '税务', assets: '资产', payroll: '工资', close: '月结', chat: '对话', settings: '设置' };
+  var VIEW_LABELS = { today: '今天', inbox: '资料收集', ledger: '账本', bank: '资料收集', reports: '报表', tax: '税务', assets: '资产', payroll: '资料收集', close: '月结', chat: '对话', settings: '设置' };
   var ACTION_HREF = { ledger: '#/ledger', proposals: '#/inbox', inbox: '#/inbox', tax: '#/tax', bank: '#/bank' };
   var WHY_TOPICS = { cash: 'cash', profit: 'profit', tax: 'tax', close: 'close', bank: 'bank', receipt: 'receipt' };
   var WHY_LABELS = {
@@ -448,7 +448,7 @@
     return {
       conclusion: conclusion,
       basis: '<ul class="ans-list">' + parts.join('') + '</ul>',
-      next: linkBtn('#/tax', '去税务页处理义务 →', true) + linkBtn('#/close', '去月结看清单 →') + (pendingCount ? linkBtn('#/inbox', '去收件箱看提案 →') : linkBtn('#/ledger', '去账本 →')),
+      next: linkBtn('#/tax', '去税务页处理义务 →', true) + linkBtn('#/close', '去月结看清单 →') + (pendingCount ? linkBtn('#/inbox/proposals', '去资料收集看提案 →') : linkBtn('#/ledger', '去账本 →')),
       sources: '/api/dashboard?period=' + meta.period + '（overdue / overdue_count / pending_count）；/api/obligations?period=' + meta.period + '；/api/close/checklist?period=' + meta.period + '（blockers / can_close）',
       aiQuestion: '我接下来要做什么？请按逾期义务、月结未完成项和待确认提案给出优先级。'
     };
@@ -693,7 +693,7 @@
     var conclusion, basis;
     if (inv) {
       var statusTxt = inv.status === 'posted' ? '已入账' : (inv.status === 'ignored' ? '已忽略' : (inv.proposal_id ? '待确认提案' : '待处理（还没有提案）'));
-      var nextStep = inv.status === 'posted' ? '已过账，可去账本看对应凭证。' : (inv.proposal_id ? '已经生成提案，需要你在收件箱点「看提案」→ 确认入账后才会过账。' : '先在收件箱点「生成提案」，核对后再确认入账。');
+      var nextStep = inv.status === 'posted' ? '已过账，可去账本看对应凭证。' : (inv.proposal_id ? '已经生成提案，需要你在资料收集点「看提案」→ 确认入账后才会过账。' : '先在资料收集点「生成提案」，核对后再确认入账。');
       conclusion = '这张发票（' + (inv.seller || '销售方') + ' · ' + F(inv.total_cents || 0) + '）现在是「' + statusTxt + '」。' + nextStep;
       basis = '<ul class="ans-list">' +
         li('发票号 ' + E(inv.invoice_no || '—') + ' · 开票日期 ' + E(inv.invoice_date || '—') + ' · 类型 ' + E(inv.invoice_type || '—') + (inv.source_format ? ' · 格式 ' + E(String(inv.source_format).toUpperCase()) : '') + '。') +
@@ -702,7 +702,7 @@
         ((inv.warnings || []).length ? li('提醒：' + (inv.warnings || []).map(E).join('；')) : '') +
         '</ul>';
     } else {
-      conclusion = '收件箱里现在没有发票（invoices.length = 0）。发票入账的路径是：上传 / 拖入归档 → 生成提案 → 你确认 → 过账；系统不会自动入账。';
+      conclusion = '资料收集里现在没有发票（invoices.length = 0）。发票入账的路径是：上传 / 拖入归档 → 生成提案 → 你确认 → 过账；系统不会自动入账。';
       basis = '<ul class="ans-list">' +
         li('/api/invoices → invoices.length = ' + invs.length + '；dashboard.pending_count = ' + Number(d.pending_count || 0) + '，pending_proposals = ' + (Array.isArray(d.pending_proposals) ? d.pending_proposals.length : 0) + '。') +
         li('支持 数电票 XML / OFD / PDF / JSON；上传后自动解析、查重、按 SHA-256 归档。') +
@@ -711,7 +711,7 @@
     }
     return {
       conclusion: conclusion, basis: basis,
-      next: linkBtn('#/inbox', '去收件箱上传 / 确认 →', true) + whyBtn('profit', '这会影响本月利润吗？'),
+      next: linkBtn('#/inbox/invoices', '去资料收集上传 / 确认 →', true) + whyBtn('profit', '这会影响本月利润吗？'),
       sources: '/api/invoices；/api/proposals；/api/dashboard?period=' + meta.period + '（pending_count / pending_proposals）',
       aiQuestion: '这张发票怎么记？请说明从发票到凭证的步骤，以及现在卡在哪一步。'
     };
@@ -724,7 +724,7 @@
     invs.forEach(function (x) { if (!pendingInv && x.status !== 'posted' && x.status !== 'ignored') pendingInv = x; });
     var conclusion, basis;
     if (pendingInv) {
-      var why = pendingInv.proposal_id ? '它已经有提案了，但提案还没被你确认（或还在需要补充信息 / 有风险提示）。' : '它还没有生成提案；需要先在收件箱点「生成提案」。';
+      var why = pendingInv.proposal_id ? '它已经有提案了，但提案还没被你确认（或还在需要补充信息 / 有风险提示）。' : '它还没有生成提案；需要先在资料收集点「生成提案」。';
       conclusion = '这张发票还不能入账：' + why + '只有你在提案上点「确认入账」后，系统才会生成已过账凭证。';
       var prop = null; props.forEach(function (p) { if (p.id === pendingInv.proposal_id) prop = p; });
       basis = '<ul class="ans-list">' +
@@ -733,7 +733,7 @@
         li('入账流程：上传归档 → 生成提案 → 你确认 → 过账；已过账不可改，只能冲销 + 更正。') +
         '</ul>';
     } else if (openProps.length) {
-      conclusion = '现在没有待入账的发票，但收件箱里有 ' + openProps.length + ' 个待确认提案（' + openProps.map(function (p) { return p.title; }).join('、') + '）；确认前不会入账。';
+      conclusion = '现在没有待入账的发票，但资料收集里有 ' + openProps.length + ' 个待确认提案（' + openProps.map(function (p) { return p.title; }).join('、') + '）；确认前不会入账。';
       basis = '<ul class="ans-list">' + openProps.slice(0, 4).map(function (p) { return li(E(p.title || '') + ' · status=' + E(p.status || '') + (p.summary ? ' · ' + E(p.summary) : '')); }).join('') + '</ul>';
     } else {
       conclusion = '现在没有待入账的发票，也没有待确认提案（invoices=' + invs.length + '，open proposals=' + openProps.length + '）。发票要经过：上传 / 拖入归档 → 生成提案 → 你确认 → 过账，系统不会自动入账。';
@@ -741,7 +741,7 @@
     }
     return {
       conclusion: conclusion, basis: basis,
-      next: linkBtn('#/inbox', '去收件箱处理 →', true) + whyBtn('receipt', '发票怎么记？'),
+      next: linkBtn('#/inbox', '去资料收集处理 →', true) + whyBtn('receipt', '发票怎么记？'),
       sources: '/api/invoices（status / proposal_id / verify_status）；/api/proposals（status / guards）',
       aiQuestion: '为什么发票还不能入账？请说明现在卡在哪一步、下一步点哪里。'
     };
@@ -751,14 +751,14 @@
     var invs = invoiceList(data), inv = invs.length ? invs[0] : null;
     var conclusion = '发票查验 = 拿发票号码、开票日期、金额、销售方等信息，去全国增值税发票查验平台核对是不是真的。账房不会自动提交查验；它给你「查验任务」的字段和步骤，你查完回来记录结果。';
     var basis = '<ul class="ans-list">' +
-      li('当前收件箱有 ' + invs.length + ' 张发票' + (inv ? '；第一张 verify_status = ' + E(inv.verify_status || '—') + '（未查验 / 已查验 / 查验未通过）。' : '。')) +
-      li('收件箱每张发票上有「查验」按钮：打开后给出查验平台链接、要填的字段和步骤；记录结果后状态会更新。') +
+      li('当前资料收集有 ' + invs.length + ' 张发票' + (inv ? '；第一张 verify_status = ' + E(inv.verify_status || '—') + '（未查验 / 已查验 / 查验未通过）。' : '。')) +
+      li('资料收集每张发票上有「查验」按钮：打开后给出查验平台链接、要填的字段和步骤；记录结果后状态会更新。') +
       li('未联网查验的发票会标注「未查验」，不代表发票是假的，只是还没核对。') +
       '</ul>';
     return {
       conclusion: conclusion, basis: basis,
-      next: linkBtn('#/inbox', '去收件箱 →', true),
-      sources: '/api/invoices（verify_status）；发票查验任务由收件箱「查验」按钮生成',
+      next: linkBtn('#/inbox/invoices', '去资料收集 →', true),
+      sources: '/api/invoices（verify_status）；发票查验任务由资料收集「查验」按钮生成',
       aiQuestion: '发票查验是什么？怎么查验、查验结果怎么记录？'
     };
   };
@@ -770,7 +770,7 @@
     var basis = '<ul class="ans-list">' + (open.length ? open.slice(0, 4).map(function (p) { return li('<b>' + E(p.title || '') + '</b> · status=' + E(p.status || '') + (p.summary ? ' · ' + E(p.summary) : '')); }).join('') : li('/api/proposals → 没有 status 为 ready / needs_info / risky / blocked 的提案。')) + '</ul>';
     return {
       conclusion: conclusion, basis: basis,
-      next: linkBtn('#/inbox', '去收件箱看提案 →', true),
+      next: linkBtn('#/inbox/proposals', '去资料收集看提案 →', true),
       sources: '/api/proposals；/api/dashboard?period=' + meta.period + '（pending_count / pending_proposals）',
       aiQuestion: '现在有哪些待确认提案？它们确认后会影响什么？'
     };
@@ -832,7 +832,7 @@
     var basis = runs.length ? '<ul class="ans-list">' + runs.slice(0, 4).map(function (r) { return li(E(r.employee_name || '') + '：应发 ' + F(r.gross_cents || 0) + ' · 个人社保 ' + F(r.personal_social_cents || 0) + ' · 单位社保 ' + F(r.unit_social_cents || 0) + ' · 个税 ' + F(r.iit_cents || 0) + ' · 实发 ' + F(r.net_cents || 0) + ' · status=' + E(r.status || '') + '。'); }).join('') + '</ul>' : '<ul class="ans-list">' + li('/api/payroll/runs?period=' + meta.period + ' → runs.length = 0。') + li('工资页提示：每个员工 3 张凭证：计提工资 / 发放工资 / 单位社保 · 可整组确认。') + '</ul>';
     return {
       conclusion: conclusion, basis: basis,
-      next: linkBtn('#/payroll', '去工资页导入工资表 →', true) + linkBtn('#/inbox', '去收件箱确认提案 →'),
+      next: linkBtn('#/inbox/payroll', '去资料收集处理工资 →', true) + linkBtn('#/inbox/proposals', '去确认提案 →'),
       sources: '/api/payroll/runs?period=' + meta.period + '（runs[]：gross_cents / personal_social_cents / unit_social_cents / iit_cents / net_cents / status）',
       aiQuestion: '工资这 3 张凭证是什么？为什么每个员工是 3 张？'
     };
@@ -894,7 +894,7 @@
     var assets = (data.assets && data.assets.assets) || [];
     var totalMonthly = assets.reduce(function (s, a) { return s + Number(a.monthly_depreciation_cents || 0); }, 0);
     var conclusion = '固定资产折旧按直线法：当月新增的资产从次月起计提，月折旧 =（原值 − 净残值）÷ 使用月数，最后一个月补差。当前有 ' + assets.length + ' 项固定资产卡片，月折旧合计 ' + F(totalMonthly) + '。';
-    var basis = assets.length ? '<ul class="ans-list">' + assets.slice(0, 6).map(function (a) { return li('<b>' + E(a.name || '') + '</b> · 原值 ' + F(a.original_cost_cents || 0) + ' · 月折旧 ' + F(a.monthly_depreciation_cents || 0) + ' · 累计折旧 ' + F(a.accumulated_cents || 0) + ' · 净值 ' + F(a.remaining_cents || 0) + ' · ' + (a.status === 'depreciated' ? '已提完' : '使用中')); }).join('') + '</ul>' : '<ul class="ans-list">' + li('/api/assets → assets.length = 0（还没有固定资产卡片）。') + li('点「生成本期折旧提案」只会生成提案，要到收件箱确认后才入账。') + '</ul>';
+    var basis = assets.length ? '<ul class="ans-list">' + assets.slice(0, 6).map(function (a) { return li('<b>' + E(a.name || '') + '</b> · 原值 ' + F(a.original_cost_cents || 0) + ' · 月折旧 ' + F(a.monthly_depreciation_cents || 0) + ' · 累计折旧 ' + F(a.accumulated_cents || 0) + ' · 净值 ' + F(a.remaining_cents || 0) + ' · ' + (a.status === 'depreciated' ? '已提完' : '使用中')); }).join('') + '</ul>' : '<ul class="ans-list">' + li('/api/assets → assets.length = 0（还没有固定资产卡片）。') + li('点「生成本期折旧提案」只会生成提案，要到资料收集确认后才入账。') + '</ul>';
     return {
       conclusion: conclusion, basis: basis,
       next: linkBtn('#/assets', '去资产页 →', true),
@@ -1010,7 +1010,7 @@
         li('本季估算应缴 ' + F(ts.consistent === false ? ts.sum : (ts.due != null ? ts.due : ts.sum)) + ' = tax_components 五项之和；估算，不等于申报表。') +
         li(od.length ? '「' + od.length + ' 项已逾期」在页面顶部，逾期义务不随账期切换消失。' : '当前没有逾期义务。') +
         '</ul>';
-      next = linkBtn('#/tax', '去税务页 →') + linkBtn('#/close', '去月结 →') + linkBtn('#/inbox', '去收件箱 →');
+      next = linkBtn('#/tax', '去税务页 →') + linkBtn('#/close', '去月结 →') + linkBtn('#/inbox', '去资料收集 →');
     } else if (view === 'tax') {
       conclusion = '税务页先看大数字：本季（' + (ts.quarter || '') + '）估算应缴 = 5 个分项之和（增值税、城建税、教育费附加及地方教育附加、企业所得税、印花税）。下面「本月要做的事」按截止日排，逾期项置顶标红；「上期回执」是已完成的历史义务。';
       basis = '<ul class="ans-list">' +
@@ -1035,13 +1035,13 @@
       var runs = (data.payrollRuns && data.payrollRuns.runs) || [], emps = (data.employees && data.employees.employees) || [];
       conclusion = '工资页：先看「本期工资运行」（每个员工 3 张凭证：计提工资 / 发放工资 / 单位社保）；「员工」表里的应发工资、社保缴费工资、专项附加扣除是计算个税和社保的依据。导入工资表（CSV）后先生成提案，确认后才入账。';
       basis = '<ul class="ans-list">' + li('本期工资运行 ' + runs.length + ' 条；员工 ' + emps.length + ' 人。') + (emps[0] ? li(E(emps[0].name) + '：应发 ' + F(emps[0].gross_cents || 0) + ' · 社保缴费工资 ' + F(emps[0].declared_wage_cents || 0) + ' · 专项附加扣除 ' + F(emps[0].special_deduction_cents || 0) + '/月。') : '') + li('每个员工每月 3 张凭证：计提工资 / 发放工资 / 单位社保；整组确认后才入账。') + '</ul>';
-      next = linkBtn('#/inbox', '去收件箱确认提案 →') + whyBtn('payroll-vouchers', '这 3 张凭证是什么？');
+      next = linkBtn('#/inbox/proposals', '去资料收集确认提案 →') + whyBtn('payroll-vouchers', '这 3 张凭证是什么？');
     } else if (view === 'inbox') {
       var invs = invoiceList(data), props = proposalList(data);
       var open = props.filter(function (p) { return ['ready', 'needs_info', 'risky', 'blocked'].indexOf(p.status) >= 0; });
-      conclusion = '收件箱是发票 / 票据进入账本的第一站：上传或拖入发票（XML / OFD / PDF / JSON）→ 系统解析、查重、归档 → 生成提案 → 你在提案上点「确认入账」→ 才生成凭证。待确认提案不会自动入账。';
+      conclusion = '资料收集是发票、银行流水、工资三样月度资料进入账本的第一站：拖入或上传后自动识别分流；生成提案后需你点「确认入账」才生成凭证。';
       basis = '<ul class="ans-list">' + li('当前发票 ' + invs.length + ' 张；待确认提案 ' + open.length + ' 个；dashboard.pending_count = ' + Number(d.pending_count || 0) + '。') + li('已过账不可改；错了只能冲销 + 更正。') + '</ul>';
-      next = linkBtn('#/inbox', '去收件箱 →') + whyBtn('invoice-why-not', '为什么还不能入账？');
+      next = linkBtn('#/inbox', '去资料收集 →') + whyBtn('invoice-why-not', '为什么还不能入账？');
     } else if (view === 'ledger') {
       var vs = (data.vouchers && data.vouchers.vouchers) || [];
       conclusion = '账本页每一行是一张凭证：日期、凭证号、摘要、科目与账户、金额、状态；点一行看借贷分录和依据。已过账不可改；错了只能冲销 + 更正。';
@@ -1055,9 +1055,9 @@
       next = linkBtn('#/today', '回今天页 →') + whyBtn('bank', '银行对账怎么看？');
     } else if (view === 'assets') {
       var assets = (data.assets && data.assets.assets) || [], prepaid = (data.prepaid && data.prepaid.items) || [];
-      conclusion = '资产页有三块：固定资产卡片（直线法，当月增加次月起计提）、待摊费用（按受益期平均摊销）、研发支出辅助账。点「生成本期折旧 / 摊销提案」只是生成提案，要到收件箱确认后才入账。';
+      conclusion = '资产页有三块：固定资产卡片（直线法，当月增加次月起计提）、待摊费用（按受益期平均摊销）、研发支出辅助账。点「生成本期折旧 / 摊销提案」只是生成提案，要到资料收集确认后才入账。';
       basis = '<ul class="ans-list">' + li('固定资产卡片 ' + assets.length + ' 项；待摊费用 ' + prepaid.length + ' 项；本期研发支出归集 ' + F((data.rd || {}).total_cents || 0) + '。') + li('折旧 / 摊销都要先生成提案，确认后才入账。') + '</ul>';
-      next = linkBtn('#/inbox', '去收件箱确认提案 →') + whyBtn('assets-depreciation', '折旧怎么算？');
+      next = linkBtn('#/inbox/proposals', '去资料收集确认提案 →') + whyBtn('assets-depreciation', '折旧怎么算？');
     } else if (view === 'settings') {
       var c = (state.boot || {}).company || {};
       conclusion = '设置页：公司档案、DSH 操作员连接状态、科目表、政策库、备份 / 恢复 / 导出、审计日志。日常不用改；备份可在「立即备份」生成快照。';
@@ -1142,7 +1142,7 @@
       var invs = invoiceList(data);
       var props = proposalList(data);
       var open = props.filter(function (p) { return ['ready', 'needs_info', 'risky', 'blocked'].indexOf(p.status) >= 0; });
-      add('receipt', invs.length ? ('这张发票怎么记？（' + (invs[0].seller || '') + ' · ' + F(invs[0].total_cents || 0) + '）') : '收件箱里还没有发票，怎么开始？');
+      add('receipt', invs.length ? ('这张发票怎么记？（' + (invs[0].seller || '') + ' · ' + F(invs[0].total_cents || 0) + '）') : '资料收集里还没有发票，怎么开始？');
       add('invoice-why-not', '为什么还不能入账？');
       add('proposal', '待确认提案是什么？' + (open.length ? '（' + open.length + ' 个）' : ''));
       add('invoice-verify', '发票查验是什么？');

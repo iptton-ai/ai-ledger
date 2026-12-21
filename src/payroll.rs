@@ -205,6 +205,133 @@ pub fn import_payroll(conn: &mut Connection, period: &str, filename: &str, bytes
     Ok(json!({"period": period, "runs": imported, "count": imported.len()}))
 }
 
+/// 一键沿用上月工资运行（无历史运行则按在职员工花名册）生成指定期间的 draft 工资运行。
+/// 目标期间已存在 proposed/posted（或有关联已入账提案）的员工会自动跳过，保证幂等安全。
+pub fn generate_payroll_from_previous(conn: &mut Connection, period: &str) -> Result<Value> {
+    if ledger::parse_period(period).is_none() {
+        bail!("invalid_arguments: period 应为 YYYY-MM（月份 01–12）");
+    }
+    let months = period.get(5..7).and_then(|s| s.parse::<i64>().ok()).unwrap_or(12).clamp(1, 12);
+
+    struct CarryRow {
+        employee_id: String,
+        employee_name: String,
+        gross_cents: i64,
+        declared_wage_cents: i64,
+        special_deduction_cents: i64,
+    }
+
+    let prev_period: Option<String> = conn
+        .query_row("SELECT MAX(period) FROM payroll_runs WHERE period < ?1", params![period], |r| r.get(0))
+        .optional()?
+        .flatten();
+
+    let (source, source_period, rows): (&str, Option<String>, Vec<CarryRow>) = if let Some(prev) = prev_period {
+        let mut stmt = conn.prepare(
+            "SELECT r.employee_id, COALESCE(e.name, r.employee_name), r.gross_cents, r.declared_wage_cents, r.special_deduction_cents \
+             FROM payroll_runs r LEFT JOIN employees e ON e.id = r.employee_id \
+             WHERE r.period = ?1 ORDER BY r.created_at",
+        )?;
+        let list = stmt
+            .query_map(params![&prev], |r| {
+                Ok(CarryRow {
+                    employee_id: r.get(0)?,
+                    employee_name: r.get(1)?,
+                    gross_cents: r.get(2)?,
+                    declared_wage_cents: r.get(3)?,
+                    special_deduction_cents: r.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        ("previous_period", Some(prev), list)
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT id, name, gross_cents, declared_wage_cents, special_deduction_cents \
+             FROM employees WHERE is_active = 1 ORDER BY created_at",
+        )?;
+        let list = stmt
+            .query_map([], |r| {
+                Ok(CarryRow {
+                    employee_id: r.get(0)?,
+                    employee_name: r.get(1)?,
+                    gross_cents: r.get(2)?,
+                    declared_wage_cents: r.get(3)?,
+                    special_deduction_cents: r.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        ("employees", None, list)
+    };
+
+    if rows.is_empty() {
+        bail!("invalid_arguments: 没有可沿用的上月工资或员工花名册，请先导入工资表");
+    }
+
+    let mut created = Vec::new();
+    let mut skipped = Vec::new();
+    for row in rows {
+        let existing: Option<(String, String)> = conn
+            .query_row(
+                "SELECT id, status FROM payroll_runs WHERE period = ?1 AND employee_id = ?2",
+                params![period, &row.employee_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+
+        if let Some((rid, status)) = existing {
+            let posted: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM proposals WHERE json_extract(payload_json,'$.run_id') = ?1 AND status = 'posted'",
+                    params![&rid],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            if status == "proposed" || status == "posted" || posted > 0 {
+                skipped.push(json!({"id": rid, "employee_id": row.employee_id, "employee_name": row.employee_name, "status": status}));
+                continue;
+            }
+            let declared = if row.declared_wage_cents <= 0 { row.gross_cents } else { row.declared_wage_cents };
+            let calc = tax::payroll(period, row.gross_cents, declared, row.special_deduction_cents, Some(months)).map_err(|e| anyhow!(e))?;
+            conn.execute(
+                "UPDATE payroll_runs SET employee_name=?1, gross_cents=?2, declared_wage_cents=?3, special_deduction_cents=?4, \
+                 personal_social_cents=?5, unit_social_cents=?6, iit_cents=?7, net_cents=?8, months_elapsed=?9, status='draft', proposal_ids_json='[]' \
+                 WHERE id=?10",
+                params![row.employee_name, calc.gross_cents, calc.declared_wage_cents, calc.special_deduction_cents, calc.personal_social_cents, calc.unit_social_cents, calc.iit_cents, calc.net_cents, calc.months_elapsed, &rid],
+            )?;
+            created.push(get_run(conn, &rid)?);
+        } else {
+            let declared = if row.declared_wage_cents <= 0 { row.gross_cents } else { row.declared_wage_cents };
+            let calc = tax::payroll(period, row.gross_cents, declared, row.special_deduction_cents, Some(months)).map_err(|e| anyhow!(e))?;
+            let rid = short("prun");
+            conn.execute(
+                "INSERT INTO payroll_runs (id, period, employee_id, employee_name, gross_cents, declared_wage_cents, special_deduction_cents, \
+                 personal_social_cents, unit_social_cents, iit_cents, net_cents, months_elapsed, status, created_at) \
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'draft',?13)",
+                params![rid, period, row.employee_id, row.employee_name, calc.gross_cents, calc.declared_wage_cents, calc.special_deduction_cents, calc.personal_social_cents, calc.unit_social_cents, calc.iit_cents, calc.net_cents, calc.months_elapsed, now()],
+            )?;
+            created.push(get_run(conn, &rid)?);
+        }
+    }
+
+    append_event(
+        conn,
+        "user",
+        "payroll.carry_forward",
+        "payroll_run",
+        period,
+        &json!({"source": source, "source_period": source_period, "created": created.len(), "skipped": skipped.len()}),
+    )?;
+    Ok(json!({
+        "period": period,
+        "source": source,
+        "source_period": source_period,
+        "runs": created,
+        "count": created.len(),
+        "skipped": skipped,
+        "skipped_count": skipped.len(),
+    }))
+}
+
 /// 为一条工资运行生成 3 张提案（计提 / 发放 / 单位社保），一组确认。
 pub fn create_run_proposals(conn: &mut Connection, run_id: &str, actor: &str) -> Result<Value> {
     let run = get_run(conn, run_id)?;

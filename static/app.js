@@ -105,13 +105,11 @@ const ICONS = {
 
 const NAV = [
   {key:'today', label:'今天', href:'#/today', icon:'today'},
-  {key:'inbox', label:'收件箱', href:'#/inbox', icon:'inbox'},
+  {key:'inbox', label:'资料收集', href:'#/inbox', icon:'inbox'},
   {key:'ledger', label:'账本', href:'#/ledger', icon:'ledger'},
-  {key:'bank', label:'银行', href:'#/bank', icon:'bank'},
   {key:'reports', label:'报表', href:'#/reports', icon:'reports'},
   {key:'tax', label:'税务', href:'#/tax', icon:'tax'},
   {key:'assets', label:'资产', href:'#/assets', icon:'assets'},
-  {key:'payroll', label:'工资', href:'#/payroll', icon:'payroll'},
   {key:'close', label:'月结', href:'#/close', icon:'close'},
   {key:'chat', label:'对话', href:'#/chat', icon:'chat'},
   {key:'settings', label:'设置', href:'#/settings', icon:'settings'}
@@ -120,7 +118,7 @@ const NAV = [
 const S = {
   boot: null, period: null, view: 'today', param: '',
   accounts: new Map(), policies: [], dashboard: null,
-  reportTab: 'pl', ledgerFilter: 'all', taxOverride: {special:0, unissued:0},
+  reportTab: 'pl', ledgerFilter: 'all', inboxTab: 'invoices', taxOverride: {special:0, unissued:0},
   chatDetail: null, conversations: [], vouchers: [], statements: null, tax: null
 };
 
@@ -256,8 +254,20 @@ async function renderRoute(){
     if (S.chatTimer) { clearInterval(S.chatTimer); S.chatTimer = null; }
     if (S.activePoll) { clearInterval(S.activePoll); S.activePoll = null; }
   }
-  $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.view === view));
-  const titles = {today:'今天', inbox:'收件箱', ledger:'账本', bank:'银行', reports:'报表', tax:'税务', assets:'资产', payroll:'工资', close:'月结', chat:'对话', settings:'设置'};
+  const INBOX_TABS = ['proposals', 'invoices', 'bank', 'payroll'];
+  let activeNav = view;
+  if (view === 'inbox') {
+    if (INBOX_TABS.includes(param)) S.inboxTab = param;
+    else if (!INBOX_TABS.includes(S.inboxTab)) S.inboxTab = 'invoices';
+  } else if (view === 'bank') {
+    S.inboxTab = 'bank';
+    activeNav = 'inbox';
+  } else if (view === 'payroll') {
+    S.inboxTab = 'payroll';
+    activeNav = 'inbox';
+  }
+  $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.view === activeNav));
+  const titles = {today:'今天', inbox:'资料收集', ledger:'账本', bank:'资料收集', reports:'报表', tax:'税务', assets:'资产', payroll:'资料收集', close:'月结', chat:'对话', settings:'设置'};
   buildSideFoot();
   buildPeriodSelect();
   const root = $('#view');
@@ -266,13 +276,11 @@ async function renderRoute(){
   if (!(view === 'chat' && prevView === 'chat')) root.innerHTML = '<div class="loading">正在加载…</div>';
   try {
     if (view === 'today') await viewToday(root);
-    else if (view === 'inbox') await viewInbox(root);
+    else if (view === 'inbox' || view === 'bank' || view === 'payroll') await viewInbox(root);
     else if (view === 'ledger') await viewLedger(root);
-    else if (view === 'bank') await viewBank(root);
     else if (view === 'reports') await viewReports(root);
     else if (view === 'tax') await viewTax(root);
     else if (view === 'assets') await viewAssets(root);
-    else if (view === 'payroll') await viewPayroll(root);
     else if (view === 'close') await viewClose(root);
     else if (view === 'chat') await viewChat(root, param);
     else if (view === 'settings') await viewSettings(root);
@@ -380,7 +388,7 @@ function onboardingHtml(){
     '<div class="row between"><b>第一次用账房？3 步上手</b><button type="button" class="btn sm ghost" data-act="onboarding-close">知道了</button></div>' +
     '<div class="onboard-steps">' +
       '<div class="onboard-step"><span class="onboard-num">1</span><div><b>看今天的数字</b><div class="tiny">三张卡：账上还有多少、本月赚了多少、本季估算应缴。</div></div></div>' +
-      '<div class="onboard-step"><span class="onboard-num">2</span><div><b>把发票拖进收件箱</b><div class="tiny">数电票 XML / OFD / PDF / JSON 拖到收件箱，确认提案后才入账。</div></div></div>' +
+      '<div class="onboard-step"><span class="onboard-num">2</span><div><b>把本月资料拖进「资料收集」</b><div class="tiny">发票、银行流水、工资表都在同一页收齐，确认提案后才入账。</div></div></div>' +
       '<div class="onboard-step"><span class="onboard-num">3</span><div><b>月底来月结</b><div class="tiny">按清单逐项核对，确认后锁定当月账期。</div></div></div>' +
     '</div></div>';
 }
@@ -412,7 +420,7 @@ async function viewToday(root){
       ? greeting() + '，今天有 ' + d.pending_count + ' 件事要你决定'
       : greeting() + '，' + pickLine(zeroPendingLines));
   const pending = d.pending_proposals || [];
-  const pendingHtml = pending.length ? pending.map(p => '<div class="card decide-row"><div class="decide-main"><div class="decide-title">' + esc(p.title) + '</div><div class="decide-sub">' + esc(p.summary || '') + ' · 置信度 ' + confLabel(p.confidence) + ' · ' + statusLabel(p.status) + '</div></div><button class="btn primary" data-act="open-proposal" data-id="' + esc(p.id) + '">看提案</button></div>').join('') : '<div class="card empty">今天没有待你确认的事。说一句话，或去收件箱上传发票。</div>';
+  const pendingHtml = pending.length ? pending.map(p => '<div class="card decide-row"><div class="decide-main"><div class="decide-title">' + esc(p.title) + '</div><div class="decide-sub">' + esc(p.summary || '') + ' · 置信度 ' + confLabel(p.confidence) + ' · ' + statusLabel(p.status) + '</div></div><button class="btn primary" data-act="open-proposal" data-id="' + esc(p.id) + '">看提案</button></div>').join('') : '<div class="card empty">今天没有待你确认的事。说一句话，或去资料收集上传本月资料。</div>';
   // P0-4 逾期不随账期消失：Today 首屏列前 3 条
   const overdueList = Array.isArray(d.overdue) ? d.overdue : (d.next_obligation && obOverdue(d.next_obligation) ? [d.next_obligation] : []);
   const overdueCount = typeof d.overdue_count === 'number' ? d.overdue_count : overdueList.length;
@@ -498,10 +506,12 @@ function voucherTable(vs){
     }).join('') + '</tbody></table></div>';
 }
 
-/* ───────────────────────── 收件箱 ───────────────────────── */
-/* ── 收件箱拖拽 / 发票上传（P0-6）：发票文件走同一 uploadInvoiceFile，CSV/XLSX 不假装上传 ── */
+/* ───────────────────────── 资料收集（合并发票 / 银行流水 / 工资 / 提案） ───────────────────────── */
 const INVOICE_EXTS = ['xml', 'ofd', 'pdf', 'json'];
 const SHEET_EXTS = ['csv', 'xlsx', 'xls'];
+const BANK_HEADER_KEYS = ['交易日期', '对方户名', '对方名称', '交易金额', '余额', '摘要', '借方', '贷方', 'txn_date', 'counterparty', 'amount', 'balance'];
+const PAYROLL_HEADER_KEYS = ['应发工资', '应发', '社保缴费工资', '专项附加扣除', '缴费工资', '深户', 'gross', 'declared_wage', 'special_deduction'];
+
 function fileExt(name){
   const s = String(name || '').toLowerCase();
   const i = s.lastIndexOf('.');
@@ -515,57 +525,331 @@ async function uploadInvoiceFile(file){
     const r = await api('/api/invoices/upload', { method:'POST', body:{ filename:file.name, mime:file.type || '', content_base64:b64 } });
     if (r.duplicate) { toast('已存在（' + (r.duplicate_reason === 'same_file' ? '同一文件' : '同一发票号') + '），未重复入账', 'err'); }
     else { toast('已解析并入档：' + (r.invoice ? r.invoice.invoice_no : '')); }
+    S.inboxTab = 'invoices';
     await renderRoute();
   } catch(e) {
     toast(e.message, 'err');
     const st2 = $('#upload-status'); if (st2) st2.textContent = '解析失败：' + e.message;
   }
 }
-function sheetDropNoticeHtml(files){
-  const names = files.map(f => esc(f.name)).join('、');
-  return '<div class="drop-notice">' + names + ' 是银行流水 / 工资表，不能当发票上传：' +
-    '<a class="btn sm" href="#/bank">去银行页导入流水</a><a class="btn sm" href="#/payroll">去工资页导入工资表</a></div>';
+function classifyCsvHeader(text){
+  const lines = String(text || '').split(/\r?\n/).filter(l => l.trim() !== '');
+  if (!lines.length) return 'unknown';
+  const header = lines[0].toLowerCase();
+  const payScore = PAYROLL_HEADER_KEYS.filter(k => header.includes(k.toLowerCase())).length;
+  const bankScore = BANK_HEADER_KEYS.filter(k => header.includes(k.toLowerCase())).length;
+  if (payScore > 0 && payScore >= bankScore) return 'payroll';
+  if (bankScore > 0) return 'bank';
+  return 'unknown';
+}
+function classifyJsonPayload(text){
+  try {
+    const v = JSON.parse(text);
+    const list = Array.isArray(v) ? v : (v && (v.rows || v.employees || v.transactions));
+    if (v && Array.isArray(v.employees)) return 'payroll';
+    if (v && Array.isArray(v.transactions)) return 'bank';
+    if (Array.isArray(list) && list.length && list[0] && typeof list[0] === 'object') {
+      const sample = list[0];
+      if ('gross' in sample || 'gross_cents' in sample || '应发工资' in sample || '姓名' in sample) return 'payroll';
+      if ('txn_date' in sample || 'counterparty' in sample || '交易日期' in sample || '对方户名' in sample) return 'bank';
+    }
+  } catch(e) {}
+  return 'invoice';
+}
+async function openBankImportModal(file, b64){
+  let accounts = S.bankAccounts || [];
+  if (!accounts.length) {
+    try { accounts = (await api('/api/bank/accounts')).accounts || []; S.bankAccounts = accounts; } catch(e) {}
+  }
+  if (!accounts.length) { toast('请先在「银行流水」标签页新增银行账户', 'err'); return; }
+  const curId = (S.bankAccount && accounts.some(a => a.id === S.bankAccount)) ? S.bankAccount : accounts[0].id;
+  S.bankDropPending = { name: file.name, mime: file.type || '', b64: b64 };
+  const opts = accounts.map(a => '<option value="' + esc(a.id) + '"' + (a.id === curId ? ' selected' : '') + '>' + esc(a.name) + ' · ' + esc(a.ledger_code) + '</option>').join('');
+  openModal('<h3>导入银行流水</h3>' +
+    '<div class="tiny">文件：' + esc(file.name) + ' · 期间 ' + esc(S.period) + '</div>' +
+    '<div class="form-row mt12"><label class="small" style="min-width:80px;align-self:center">选择账户</label><select id="bank-drop-account" class="form-input">' + opts + '</select></div>' +
+    '<div class="tiny mt8">导入文件按 SHA-256 归档去重，重复流水会自动跳过。</div>' +
+    '<div class="form-row mt12"><button class="btn primary" data-act="bank-drop-import-confirm">确认导入流水</button><button class="btn" data-act="close-modal">取消</button></div>');
+}
+async function submitBankDropImport(){
+  const p = S.bankDropPending;
+  if (!p) { toast('请重新选择流水文件', 'err'); return; }
+  const sel = $('#bank-drop-account');
+  const accountId = (sel && sel.value) || S.bankAccount;
+  if (!accountId) { toast('请选择银行账户', 'err'); return; }
+  try {
+    toast('正在导入 ' + p.name + ' …');
+    const r = await api('/api/bank/import', { method:'POST', body:{ account_id: accountId, filename: p.name, mime: p.mime, content_base64: p.b64 } });
+    S.bankAccount = accountId;
+    S.bankDropPending = null;
+    S.inboxTab = 'bank';
+    toast('导入完成：新增 ' + r.imported + ' 笔，重复 ' + (r.duplicates || 0) + ' 笔');
+    closeModal();
+    await renderRoute();
+  } catch(e) { toast(e.message, 'err'); }
+}
+function openPayrollPreviewForFile(name, b64){
+  const parsed = payrollParsePreview(name, b64);
+  S.payrollPending = { name: name, b64: b64, period: S.period, parsed: parsed };
+  openModal(payrollPreviewModalHtml(parsed, name, S.period), true);
+}
+function openSheetPickModal(file, b64){
+  S.sheetPickPending = { file: file, name: file.name, mime: file.type || '', b64: b64 };
+  openModal('<h3>这份表格是什么资料？</h3>' +
+    '<p class="muted small">暂未从「' + esc(file.name) + '」表头里明确识别类型，请选择：</p>' +
+    '<div class="row mt12"><button class="btn primary" data-act="sheet-pick-bank">这是银行流水</button><button class="btn" data-act="sheet-pick-payroll">这是工资表</button><button class="btn ghost" data-act="close-modal">取消</button></div>');
 }
 async function handleInboxDropFiles(files){
   const invs = [], sheets = [], other = [];
   files.forEach(f => {
     const ext = fileExt(f.name);
-    if (INVOICE_EXTS.includes(ext)) invs.push(f);
+    if (ext === 'xml' || ext === 'ofd' || ext === 'pdf') invs.push(f);
+    else if (ext === 'json') invs.push(f);
     else if (SHEET_EXTS.includes(ext)) sheets.push(f);
     else other.push(f);
   });
-  if (sheets.length) {
-    toast('CSV / XLSX 是流水或工资表：请到「银行」页导入流水，或「工资」页导入工资表', 'err');
-    const st = $('#upload-status'); if (st) st.innerHTML = sheetDropNoticeHtml(sheets);
+  if (other.length) toast('不支持的文件格式：' + other.map(f => f.name).join('、') + '（支持发票 XML/OFD/PDF/JSON、流水 CSV/XLSX、工资 CSV/JSON）', 'err');
+  for (const f of invs) {
+    if (fileExt(f.name) === 'json') {
+      try {
+        const b64 = await readFileBase64(f);
+        const text = payrollDecodeText(b64);
+        const kind = classifyJsonPayload(text);
+        if (kind === 'payroll') { openPayrollPreviewForFile(f.name, b64); return; }
+        if (kind === 'bank') { await openBankImportModal(f, b64); return; }
+      } catch(e) {}
+    }
+    await uploadInvoiceFile(f);
   }
-  if (other.length) toast('只支持发票文件 XML / OFD / PDF / JSON：' + other.map(f => f.name).join('、'), 'err');
-  for (const f of invs) await uploadInvoiceFile(f);
+  if (sheets.length) {
+    const f = sheets[0];
+    const ext = fileExt(f.name);
+    try {
+      const b64 = await readFileBase64(f);
+      if (ext === 'xlsx' || ext === 'xls') {
+        await openBankImportModal(f, b64);
+        return;
+      }
+      const text = payrollDecodeText(b64);
+      const kind = classifyCsvHeader(text);
+      if (kind === 'payroll') openPayrollPreviewForFile(f.name, b64);
+      else if (kind === 'bank') await openBankImportModal(f, b64);
+      else openSheetPickModal(f, b64);
+    } catch(e) { toast(e.message, 'err'); }
+  }
   if (!invs.length && !sheets.length && !other.length) toast('没有可上传的文件', 'err');
+}
+async function payrollCarryForward(){
+  try {
+    const r = await api('/api/payroll/carry-forward', { method:'POST', body:{ period: S.period } });
+    const srcTxt = r.source === 'previous_period' && r.source_period ? ('沿用 ' + r.source_period + ' 工资') : '按在职员工花名册';
+    if (r.count > 0) {
+      toast('已' + srcTxt + '生成 ' + r.count + ' 条工资运行' + (r.skipped_count ? '（跳过 ' + r.skipped_count + ' 条已生成/入账）' : ''));
+    } else if (r.skipped_count > 0) {
+      toast('本期工资已全部生成或入账（跳过 ' + r.skipped_count + ' 条），无需重复沿用');
+    } else {
+      toast('没有生成新的工资运行');
+    }
+    S.inboxTab = 'payroll';
+    await renderRoute();
+  } catch(e) { toast(e.message, 'err'); }
+}
+
+function bankSectionHtml(accounts, acc, txns, rec){
+  if (!acc) return '<div class="card empty">还没有银行账户。<div class="mt12"><button class="btn primary" data-act="bank-add-account">＋ 新增账户</button></div></div>';
+  const chips = accounts.map(a => '<button class="chip ' + (a.id === acc.id ? 'active' : '') + '" data-act="bank-account" data-id="' + esc(a.id) + '">' + esc(a.name) + ' · ' + esc(a.ledger_code) + '</button>').join('');
+  const rows = txns.length ? txns.map(t => {
+    const dir = t.direction === 'in' ? '<span class="badge jade">收入</span>' : '<span class="badge">支出</span>';
+    let st, ops;
+    if (t.match_status === 'matched') {
+      st = '<span class="badge jade">已匹配</span>';
+      ops = (t.voucher_id ? '<a class="btn sm" href="#/ledger/' + esc(t.voucher_id) + '">' + esc(t.voucher_no || '看凭证') + '</a>' : '') + '<button class="btn sm ghost" data-act="bank-unmatch" data-id="' + esc(t.id) + '">取消匹配</button>';
+    } else if (t.match_status === 'ignored') {
+      st = '<span class="badge">已忽略</span>'; ops = '<button class="btn sm" data-act="bank-unmatch" data-id="' + esc(t.id) + '">恢复</button>';
+    } else {
+      st = '<span class="badge amber">待匹配</span>';
+      ops = '<button class="btn sm" data-act="bank-candidates" data-id="' + esc(t.id) + '">找候选</button><button class="btn sm ghost" data-act="bank-ignore" data-id="' + esc(t.id) + '">忽略</button>';
+    }
+    return '<tr><td class="num">' + esc(t.txn_date) + '</td><td>' + dir + ' <b class="num">' + fmt(t.amount_cents) + '</b></td><td>' + esc(t.counterparty || '') + '<div class="tiny">' + esc(t.memo || '') + '</div></td><td class="num">' + (t.balance_cents == null ? '—' : fmt(t.balance_cents)) + '</td><td>' + st + '</td><td>' + ops + '</td></tr>';
+  }).join('') : '<tr><td colspan="6" class="empty">本期还没有导入银行流水。</td></tr>';
+  const recHtml = rec ? (
+    '<div class="card"><h3 class="h3">余额调节表 · ' + esc(S.period) + ' <span class="badge ' + (rec.reconciled ? 'jade' : 'red') + '">' + (rec.reconciled ? '调节后相等' : '仍有差异') + '</span></h3>' +
+    '<div class="grid-2" style="grid-template-columns:1fr 1fr"><div>' +
+      '<div class="kv"><span>银行对账单余额</span><span class="v">' + fmt(rec.statement_balance_cents) + '</span></div>' +
+      '<div class="kv"><span>加：企业已收、银行未收</span><span class="v">' + fmt((rec.book_side || []).filter(x => x.direction === 'in').reduce((s,x) => s + x.amount_cents, 0)) + '</span></div>' +
+      '<div class="kv"><span>减：企业已付、银行未付</span><span class="v">' + fmt((rec.book_side || []).filter(x => x.direction === 'out').reduce((s,x) => s + x.amount_cents, 0)) + '</span></div>' +
+      '<div class="kv"><span>调节后银行余额</span><span class="v">' + fmt(rec.adjusted_bank_cents) + '</span></div>' +
+    '</div><div>' +
+      '<div class="kv"><span>企业账面余额</span><span class="v">' + fmt(rec.ledger_balance_cents) + '</span></div>' +
+      '<div class="kv"><span>加：银行已收、企业未收</span><span class="v">' + fmt((rec.bank_side || []).filter(x => x.direction === 'in').reduce((s,x) => s + x.amount_cents, 0)) + '</span></div>' +
+      '<div class="kv"><span>减：银行已付、企业未付</span><span class="v">' + fmt((rec.bank_side || []).filter(x => x.direction === 'out').reduce((s,x) => s + x.amount_cents, 0)) + '</span></div>' +
+      '<div class="kv"><span>调节后账面余额</span><span class="v">' + fmt(rec.adjusted_book_cents) + '</span></div>' +
+    '</div></div>' +
+    '<div class="tiny mt8">差异 ' + fmt(rec.difference_cents) + ' · 银行已记企业未记 ' + (rec.bank_side || []).length + ' 笔 · 企业已记银行未记 ' + (rec.book_side || []).length + ' 笔</div></div>'
+  ) : '<div class="card empty">还没有生成余额调节表。导入流水后点「生成余额调节表」。</div>';
+  return '<div class="row" style="margin-bottom:10px">' + chips + '<button class="chip" data-act="bank-add-account">＋ 新增账户</button></div>' +
+    '<div class="card"><div class="row between"><div><div class="strong">' + esc(acc.name) + ' <span class="tiny">→ 科目 ' + esc(acc.ledger_code) + '</span></div><div class="tiny">账面余额 ' + fmt(acc.ledger_balance_cents || 0) + ' · 未匹配 ' + (acc.unmatched_count || 0) + ' 笔</div></div>' +
+      '<div class="row"><label class="btn primary" style="display:inline-block;cursor:pointer">导入流水（CSV / JSON / XLSX）<input id="bank-file" type="file" accept=".csv,.json,.xlsx,.xls" style="display:none"></label><button class="btn" data-act="bank-auto">自动匹配</button></div></div>' +
+      '<div class="tiny mt8">CSV 列名支持：交易日期 / 摘要 / 对方户名 / 交易金额 / 收支方向 / 余额 / 流水号（同义词自动识别）；导入文件按 SHA-256 归档去重。</div></div>' +
+    '<div class="section-row"><h2>流水</h2><span class="tiny">' + txns.length + ' 笔</span></div>' +
+    '<div class="table-wrap"><table class="table"><thead><tr><th>日期</th><th>方向 / 金额</th><th>对方 / 摘要</th><th class="right">余额</th><th>匹配</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div class="section-row"><h2>余额调节</h2><div class="row"><input id="bank-stmt-balance" class="form-input" style="width:170px" type="number" step="0.01" placeholder="对账单余额（元）" value="' + (rec ? (rec.statement_balance_cents / 100).toFixed(2) : '') + '"><button class="btn" data-act="bank-reconcile">生成余额调节表</button></div></div>' + recHtml;
+}
+
+function payrollSectionHtml(runs, emps){
+  const rows = runs.length ? runs.map(r => {
+    let ops = '';
+    if (r.status === 'draft') ops = '<button class="btn sm primary" data-act="payroll-propose" data-id="' + esc(r.id) + '">生成 3 张提案</button>';
+    else if (r.status === 'proposed') ops = '<button class="btn sm primary" data-act="payroll-confirm" data-id="' + esc(r.id) + '">一键确认整组</button>';
+    else ops = '<span class="badge jade">已入账</span>';
+    return '<tr><td><b>' + esc(r.employee_name) + '</b><div class="tiny">' + esc(r.period) + '</div></td><td class="num">' + fmt(r.gross_cents) + '</td><td class="num">' + fmt(r.personal_social_cents) + '</td><td class="num">' + fmt(r.unit_social_cents) + '</td><td class="num">' + fmt(r.iit_cents) + '</td><td class="num"><b>' + fmt(r.net_cents) + '</b></td><td>' + ops + '</td></tr>';
+  }).join('') : '<tr><td colspan="7" class="empty">本期还没有工资表。薪资没变可直接点上方「一键沿用上月 / 花名册」生成，有变动再导入新表。</td></tr>';
+  const empRows = emps.map(e => '<tr><td>' + esc(e.name) + '</td><td>' + esc(e.position || '') + '</td><td class="num">' + fmt(e.gross_cents) + '</td><td class="num">' + fmt(e.declared_wage_cents) + '</td><td class="num">' + fmt(e.special_deduction_cents) + '</td><td>' + (e.deep_hukou ? '深户' : '非深户') + '</td></tr>').join('');
+  return '<div class="card"><div class="row between"><div><h3 class="h3">本月工资</h3><div class="tiny">平时薪资没变化直接「一键沿用上月 / 花名册」；有调薪或增减员再导入 CSV / JSON 新表（导入前会先预览）。</div></div>' +
+      '<div class="row payroll-upload-actions"><button type="button" class="btn primary" data-act="payroll-carry-forward">一键沿用上月 / 花名册</button><label class="btn" style="display:inline-block;cursor:pointer">选择工资表文件<input id="payroll-file" type="file" accept=".csv,.json" style="display:none"></label><button type="button" class="btn ghost" onclick="window.payrollDownloadTemplate(false)">模板</button><button type="button" class="btn ghost" onclick="window.payrollDownloadTemplate(true)">示例</button></div></div></div>' +
+    '<div class="section-row"><h2>' + esc(S.period) + ' 工资运行</h2><span class="tiny">每个员工 3 张凭证：计提工资 / 发放工资 / 单位社保 · 可整组确认</span></div>' +
+    '<div class="table-wrap"><table class="table"><thead><tr><th>员工</th><th class="right">应发</th><th class="right">个人社保</th><th class="right">单位社保</th><th class="right">个税</th><th class="right">实发</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div class="section-row"><h2>员工花名册</h2><span class="tiny">' + emps.length + ' 人</span></div>' +
+    '<div class="table-wrap"><table class="table"><thead><tr><th>姓名</th><th>岗位</th><th class="right">应发工资</th><th class="right">社保缴费工资</th><th class="right">专项附加扣除</th><th>户籍</th></tr></thead><tbody>' + empRows + '</tbody></table></div>';
 }
 
 async function viewInbox(root){
-  const inv = await api('/api/invoices');
-  const props = await api('/api/proposals');
+  const [inv, props, accts, rr, ee] = await Promise.all([
+    api('/api/invoices'),
+    api('/api/proposals'),
+    api('/api/bank/accounts'),
+    api('/api/payroll/runs?period=' + S.period),
+    api('/api/employees')
+  ]);
   const invoices = inv.invoices || [];
   const proposals = props.proposals || [];
   const open = proposals.filter(p => ['ready','needs_info','risky','blocked'].includes(p.status));
-  const done = proposals.filter(p => ['posted','rejected'].includes(p.status)).slice(0,10);
-  const invHtml = invoices.length ? invoices.map(invoiceCard).join('') : '<div class="card empty">还没有发票。把数电票拖到上面的虚线框，或直接说一句话。</div>';
-  root.innerHTML = '<h1 class="h1">收件箱</h1>' +
-    '<div class="card drop-zone" id="invoice-drop"><div class="strong">把数电票拖到这里（XML / OFD / PDF / JSON）</div><div class="tiny mt8">自动解析、查重、归档（SHA-256）· 生成提案需你确认后才入账</div>' +
-    '<div class="tiny mt8">银行流水 CSV / 工资表 XLSX 不在这里上传，请用下面的按钮到对应页面导入</div>' +
-    '<div class="row" style="justify-content:center;margin-top:12px"><label class="btn primary" style="display:inline-block;cursor:pointer">上传发票（XML / OFD / PDF / JSON）<input id="invoice-file" type="file" accept=".xml,.ofd,.pdf,.json" style="display:none"></label><a class="btn" href="#/bank">去银行页导入流水</a><a class="btn" href="#/payroll">去工资页导入工资表</a><button class="btn" data-act="reimburse-open">填报销单</button></div>' +
+  const done = proposals.filter(p => ['posted','rejected'].includes(p.status)).slice(0, 10);
+  const accounts = accts.accounts || [];
+  S.bankAccounts = accounts;
+  if (!S.bankAccount || !accounts.some(a => a.id === S.bankAccount)) S.bankAccount = accounts.length ? accounts[0].id : null;
+  const acc = accounts.find(a => a.id === S.bankAccount) || null;
+  let txns = [], rec = null;
+  if (acc) {
+    const [txRes, recRes] = await Promise.all([
+      api('/api/bank/transactions?account_id=' + encodeURIComponent(acc.id) + '&period=' + S.period),
+      api('/api/bank/reconciliation?account_id=' + encodeURIComponent(acc.id) + '&period=' + S.period + '&saved=1').catch(() => null)
+    ]);
+    txns = txRes.transactions || [];
+    rec = recRes;
+  }
+  const runs = rr.runs || [];
+  const emps = ee.employees || [];
+  const tab = ['proposals', 'invoices', 'bank', 'payroll'].includes(S.inboxTab) ? S.inboxTab : 'invoices';
+  S.inboxTab = tab;
+
+  // 三件套状态汇总
+  const invPending = invoices.filter(x => x.status !== 'posted' && x.status !== 'ignored').length;
+  const invStatusTxt = !invoices.length ? '尚未上传' : (invPending ? (invPending + ' 张待处理') : '全部已处理');
+  const invBadge = !invoices.length ? '' : (invPending ? 'amber' : 'jade');
+  const bankUnmatched = txns.filter(t => t.match_status === 'unmatched').length;
+  const bankStatusTxt = !txns.length ? '本期未导入' : (bankUnmatched ? (bankUnmatched + ' 笔待匹配') : '全部已匹配');
+  const bankBadge = !txns.length ? '' : (bankUnmatched ? 'amber' : 'jade');
+  const payPosted = runs.filter(r => r.status === 'posted').length;
+  const payProposed = runs.filter(r => r.status === 'proposed').length;
+  const payDraft = runs.filter(r => r.status === 'draft').length;
+  const payStatusTxt = !runs.length ? '待生成' : (payPosted === runs.length ? '已全部入账' : (payProposed ? (payProposed + ' 条待确认') : (payDraft + ' 条待出提案')));
+  const payBadge = !runs.length ? '' : (payPosted === runs.length ? 'jade' : 'amber');
+
+  const summaryHtml = '<div class="collect-summary">' +
+    '<button type="button" class="card collect-card' + (tab === 'invoices' ? ' active' : '') + '" data-act="inbox-tab" data-tab="invoices">' +
+      '<div class="collect-card-head"><span>发票</span><span class="badge ' + invBadge + '">' + esc(invStatusTxt) + '</span></div>' +
+      '<div class="collect-card-num">' + invoices.length + ' <span class="tiny">张</span></div>' +
+      '<div class="collect-card-sub">XML / OFD / PDF / JSON</div>' +
+    '</button>' +
+    '<button type="button" class="card collect-card' + (tab === 'bank' ? ' active' : '') + '" data-act="inbox-tab" data-tab="bank">' +
+      '<div class="collect-card-head"><span>银行流水</span><span class="badge ' + bankBadge + '">' + esc(bankStatusTxt) + '</span></div>' +
+      '<div class="collect-card-num">' + txns.length + ' <span class="tiny">笔</span></div>' +
+      '<div class="collect-card-sub">' + esc(acc ? acc.name : '未设置账户') + ' · 本期</div>' +
+    '</button>' +
+    '<div class="card collect-card collect-card-payroll' + (tab === 'payroll' ? ' active' : '') + '" data-act="inbox-tab" data-tab="payroll" role="button" tabindex="0">' +
+      '<div class="collect-card-head"><span>工资</span><span class="badge ' + payBadge + '">' + esc(payStatusTxt) + '</span></div>' +
+      '<div class="collect-card-num">' + runs.length + ' <span class="tiny">条</span></div>' +
+      '<div class="collect-card-sub row between"><span>花名册 ' + emps.length + ' 人</span>' + (!runs.length ? '<button type="button" class="btn sm primary collect-card-act" data-act="payroll-carry-forward">一键沿用</button>' : '') + '</div>' +
+    '</div>' +
+  '</div>';
+
+  const cm = Number(String(S.period || '').slice(5, 7)) || 12;
+  const dropHtml = '<div class="card drop-zone mt12" id="invoice-drop">' +
+    '<div class="strong">把发票、银行流水或工资表拖到这里</div>' +
+    '<div class="tiny mt8">自动识别文件类型并分流：发票（XML / OFD / PDF / JSON）、银行流水（CSV / XLSX / JSON）、工资表（CSV / JSON）</div>' +
+    '<div class="row" style="justify-content:center;margin-top:12px">' +
+      '<label class="btn primary" style="display:inline-block;cursor:pointer">上传发票<input id="invoice-file" type="file" accept=".xml,.ofd,.pdf,.json" style="display:none"></label>' +
+      '<label class="btn" style="display:inline-block;cursor:pointer">导入银行流水<input id="bank-quick-file" type="file" accept=".csv,.json,.xlsx,.xls" style="display:none"></label>' +
+      '<button type="button" class="btn" data-act="payroll-carry-forward">工资一键沿用</button>' +
+      '<button type="button" class="btn" data-act="reimburse-open">填报销单</button>' +
+    '</div>' +
     '<div id="upload-status" class="tiny mt8"></div>' +
-    '<div class="chips" style="justify-content:center;margin-bottom:0"><button class="chip" data-act="quick" data-text="华为云 ' + (Number(String(S.period || '').slice(5, 7)) || 12) + ' 月发票，帮我记一下">华为云 ' + (Number(String(S.period || '').slice(5, 7)) || 12) + ' 月发票，帮我记一下</button><button class="chip" data-act="quick" data-text="' + (Number(String(S.period || '').slice(5, 7)) || 12) + ' 月工资还是 5000">' + (Number(String(S.period || '').slice(5, 7)) || 12) + ' 月工资还是 5000</button></div></div>' +
-    '<div class="section-row"><h2>发票</h2><span class="tiny">' + invoices.length + ' 张 · 未联网查验的标注为「未查验」</span></div><div class="stack">' + invHtml + '</div>' +
-    '<div class="section-row"><h2>待确认提案</h2><span class="tiny">' + open.length + ' 个</span></div>' + (open.length ? open.map(p => proposalCard(p)).join('') : '<div class="card empty">没有待确认的提案。</div>') +
-    (done.length ? '<div class="section-row"><h2>已处理</h2></div>' + done.map(p => proposalCard(p)).join('') : '');
+    '<div class="chips" style="justify-content:center;margin-bottom:0">' +
+      '<button class="chip" data-act="quick" data-text="华为云 ' + cm + ' 月发票，帮我记一下">华为云 ' + cm + ' 月发票，帮我记一下</button>' +
+      '<button class="chip" data-act="quick" data-text="' + cm + ' 月工资还是 5000">' + cm + ' 月工资还是 5000</button>' +
+    '</div>' +
+  '</div>';
+
+  const tabbarHtml = '<div class="tabbar collect-tabs" role="tablist">' +
+    '<button type="button" class="tab' + (tab === 'proposals' ? ' active' : '') + '" data-act="inbox-tab" data-tab="proposals" role="tab">待确认提案 (' + open.length + ')</button>' +
+    '<button type="button" class="tab' + (tab === 'invoices' ? ' active' : '') + '" data-act="inbox-tab" data-tab="invoices" role="tab">发票 (' + invoices.length + ')</button>' +
+    '<button type="button" class="tab' + (tab === 'bank' ? ' active' : '') + '" data-act="inbox-tab" data-tab="bank" role="tab">银行流水 (' + txns.length + ')</button>' +
+    '<button type="button" class="tab' + (tab === 'payroll' ? ' active' : '') + '" data-act="inbox-tab" data-tab="payroll" role="tab">工资 (' + runs.length + ')</button>' +
+  '</div>';
+
+  let panelHtml = '';
+  if (tab === 'proposals') {
+    panelHtml = (open.length ? open.map(p => proposalCard(p)).join('') : '<div class="card empty">没有待确认的提案。</div>') +
+      (done.length ? '<div class="section-row"><h2>已处理</h2></div>' + done.map(p => proposalCard(p)).join('') : '');
+  } else if (tab === 'invoices') {
+    const invHtml = invoices.length ? invoices.map(invoiceCard).join('') : '<div class="card empty">还没有发票。把数电票拖到上面的虚线框，或直接说一句话。</div>';
+    panelHtml = '<div class="section-row" style="margin-top:0"><h2>发票</h2><span class="tiny">' + invoices.length + ' 张 · 未联网查验的标注为「未查验」</span></div><div class="stack">' + invHtml + '</div>';
+  } else if (tab === 'bank') {
+    panelHtml = bankSectionHtml(accounts, acc, txns, rec);
+  } else if (tab === 'payroll') {
+    panelHtml = payrollSectionHtml(runs, emps);
+  }
+
+  root.innerHTML = '<h1 class="h1">资料收集</h1><div class="sub" style="margin:-8px 0 14px">' + periodLabel(S.period) + ' · 收齐发票、银行流水、工资三样资料，确认提案后入账</div>' +
+    summaryHtml + dropHtml + tabbarHtml + '<div class="panel">' + panelHtml + '</div>';
+
   const fileEl = $('#invoice-file');
   if (fileEl) fileEl.addEventListener('change', async () => {
     const f = fileEl.files && fileEl.files[0];
     if (!f) return;
     fileEl.value = '';
     await uploadInvoiceFile(f);
+  });
+  const bqf = $('#bank-quick-file');
+  if (bqf) bqf.addEventListener('change', async () => {
+    const f = bqf.files && bqf.files[0]; if (!f) return;
+    bqf.value = '';
+    try {
+      const b64 = await readFileBase64(f);
+      await openBankImportModal(f, b64);
+    } catch(e) { toast(e.message, 'err'); }
+  });
+  const bf = $('#bank-file');
+  if (bf && acc) bf.addEventListener('change', async () => {
+    const file = bf.files && bf.files[0]; if (!file) return;
+    bf.value = '';
+    try {
+      toast('正在导入 ' + file.name + ' …');
+      const b64 = await readFileBase64(file);
+      const r = await api('/api/bank/import', { method:'POST', body:{ account_id: acc.id, filename:file.name, mime:file.type || '', content_base64:b64 } });
+      toast('导入完成：新增 ' + r.imported + ' 笔，重复 ' + (r.duplicates || 0) + ' 笔');
+      await renderRoute();
+    } catch(e) { toast(e.message, 'err'); }
+  });
+  const pf = $('#payroll-file');
+  if (pf) pf.addEventListener('change', async () => {
+    const file = pf.files && pf.files[0]; if (!file) return;
+    pf.value = '';
+    try {
+      const b64 = await readFileBase64(file);
+      openPayrollPreviewForFile(file.name, b64);
+    } catch(e) { toast(e.message, 'err'); }
   });
   const dz = $('#invoice-drop');
   if (dz) {
@@ -1099,7 +1383,7 @@ function renderChatEmpty(){
     '<h2>今天想查点什么？</h2>' +
     '<p>我会先查账本、政策与算税工具，再回答你。入账只出提案，确认后才记账。</p>' +
     '<div class="suggest-grid">' + cards + '</div>' +
-    '<div class="chat-empty-foot"><span>也可以把数电票传到收件箱</span><span>·</span><a href="#/inbox">去收件箱 →</a></div>' +
+    '<div class="chat-empty-foot"><span>也可以把本月资料传到资料收集</span><span>·</span><a href="#/inbox">去资料收集 →</a></div>' +
     '</div></div>';
 }
 function composerHtml(){
@@ -1797,6 +2081,21 @@ document.addEventListener('click', async (e) => {
     else if (act === 'prepaid-add') { openPrepaidModal(); }
     else if (act === 'prepaid-add-confirm') { await submitPrepaid(); }
     else if (act === 'prepaid-amortize') { await prepaidRunAmortization(); }
+    else if (act === 'inbox-tab') {
+      S.inboxTab = el.dataset.tab;
+      if (S.inboxTab) history.replaceState(null, '', '#/inbox/' + S.inboxTab);
+      await renderRoute();
+    }
+    else if (act === 'bank-drop-import-confirm') { await submitBankDropImport(); }
+    else if (act === 'sheet-pick-bank') {
+      const p = S.sheetPickPending; S.sheetPickPending = null;
+      if (p) await openBankImportModal(p.file, p.b64);
+    }
+    else if (act === 'sheet-pick-payroll') {
+      const p = S.sheetPickPending; S.sheetPickPending = null;
+      if (p) openPayrollPreviewForFile(p.name, p.b64);
+    }
+    else if (act === 'payroll-carry-forward') { await payrollCarryForward(); }
     else if (act === 'payroll-propose') { await payrollPropose(el.dataset.id); }
     else if (act === 'payroll-confirm') { await payrollConfirm(el.dataset.id); }
     else if (act === 'packet') { await openPacketForObligation(el.dataset.obligation); }
@@ -2156,10 +2455,10 @@ async function bankIgnore(txnId){
   try { await api('/api/bank/transactions/' + txnId + '/ignore', { method:'POST', body:{ note:'用户忽略' } }); toast('已忽略该笔流水'); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
 }
 async function assetRunDepreciation(){
-  try { const r = await api('/api/assets/depreciation', { method:'POST', body:{ period:S.period } }); toast('已生成 ' + (r.created || []).length + ' 个折旧提案，共 ' + fmt(r.total_cents || 0) + '，请到收件箱确认'); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+  try { const r = await api('/api/assets/depreciation', { method:'POST', body:{ period:S.period } }); toast('已生成 ' + (r.created || []).length + ' 个折旧提案，共 ' + fmt(r.total_cents || 0) + '，请到资料收集确认'); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
 }
 async function prepaidRunAmortization(){
-  try { const r = await api('/api/prepaid/amortize', { method:'POST', body:{ period:S.period } }); toast('已生成 ' + (r.created || []).length + ' 个摊销提案，共 ' + fmt(r.total_cents || 0) + '，请到收件箱确认'); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+  try { const r = await api('/api/prepaid/amortize', { method:'POST', body:{ period:S.period } }); toast('已生成 ' + (r.created || []).length + ' 个摊销提案，共 ' + fmt(r.total_cents || 0) + '，请到资料收集确认'); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
 }
 async function payrollPropose(id){
   try { const r = await api('/api/payroll/runs/' + id + '/proposals', { method:'POST', body:{} }); toast('已生成 ' + (r.proposals || []).length + ' 张工资提案'); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
@@ -2396,7 +2695,7 @@ function packetStepsHuman(p){
   if (k === 'books') {
     return [
       '准备：把本月收入、费用、银行流水和票据整理好，缺的凭证先补齐。',
-      '去办：在账房「收件箱」确认待入账提案，记完本月账并做月结。',
+      '去办：在账房「资料收集」确认待入账提案，记完本月账并做月结。',
       '回来归档：完成记账后点「归档回执」，上传或备注归档记录。'
     ];
   }
@@ -2617,6 +2916,7 @@ window.payrollImportConfirm = async function(){
   try {
     const r = await api('/api/payroll/import', { method:'POST', body:{ period: p.period, filename: p.name, content_base64: p.b64 } });
     S.payrollPending = null; S.payrollImporting = false;
+    S.inboxTab = 'payroll';
     toast('已导入 ' + r.count + ' 条工资运行');
     closeModal();
     await renderRoute();

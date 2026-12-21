@@ -487,7 +487,7 @@ const DshChat = (function(){
   /* ── 上下文前缀（P0-8 / P2b）：把页面、账套期间、数据截至日、聚焦对象与回答规则写进 prompt ── */
   const CTX_MARK = '[账房上下文]';
   const Q_MARK = '【用户的问题】';
-  const VIEW_NAMES = { today: '今天', inbox: '收件箱', ledger: '账本', bank: '银行', reports: '报表', tax: '税务', assets: '资产', payroll: '工资', close: '月结', chat: '对话', settings: '设置' };
+  const VIEW_NAMES = { today: '今天', inbox: '资料收集', ledger: '账本', bank: '资料收集', reports: '报表', tax: '税务', assets: '资产', payroll: '资料收集', close: '月结', chat: '对话', settings: '设置' };
   function cnPeriod(p){ var m = /^(\d{4})-(\d{1,2})$/.exec(String(p || '')); return m ? (m[1] + ' 年 ' + Number(m[2]) + ' 月') : String(p || ''); }
   function viewName(v){ return VIEW_NAMES[v] || (v ? String(v) : '未知页面'); }
   function focusText(f){

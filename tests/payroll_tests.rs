@@ -75,3 +75,53 @@ fn json_and_gbk_payroll_import_supported() {
     let r2 = payroll::import_payroll(&mut conn, "2026-11", "payroll.csv", &gbk).unwrap();
     assert_eq!(r2["runs"][0]["employee_name"], "李四");
 }
+
+#[test]
+fn carry_forward_from_employees_when_no_previous_runs() {
+    let mut conn = seeded();
+    let r = payroll::generate_payroll_from_previous(&mut conn, "2026-12").unwrap();
+    assert_eq!(r["source"], "employees");
+    assert!(r["source_period"].is_null());
+    assert_eq!(r["count"], 1);
+    assert_eq!(r["skipped_count"], 0);
+    let run = &r["runs"][0];
+    assert_eq!(run["employee_name"], "潘祥智");
+    assert_eq!(run["gross_cents"], 500000);
+    assert_eq!(run["personal_social_cents"], 58622);
+    assert_eq!(run["unit_social_cents"], 142583);
+    assert_eq!(run["iit_cents"], 0);
+    assert_eq!(run["net_cents"], 441378);
+    assert_eq!(run["status"], "draft");
+}
+
+#[test]
+fn carry_forward_prefers_previous_period_and_skips_proposed_or_posted() {
+    let mut conn = seeded();
+    let csv_nov = "姓名,应发工资,社保缴费工资,专项附加扣除,深户\n潘祥智,8000,6000,1000,是\n";
+    payroll::import_payroll(&mut conn, "2026-11", "2026-11.csv", csv_nov.as_bytes()).unwrap();
+
+    // 首次沿用 2026-11 → 2026-12
+    let r1 = payroll::generate_payroll_from_previous(&mut conn, "2026-12").unwrap();
+    assert_eq!(r1["source"], "previous_period");
+    assert_eq!(r1["source_period"], "2026-11");
+    assert_eq!(r1["count"], 1);
+    assert_eq!(r1["runs"][0]["gross_cents"], 800000);
+    assert_eq!(r1["runs"][0]["declared_wage_cents"], 600000);
+    assert_eq!(r1["runs"][0]["special_deduction_cents"], 100000);
+
+    // 生成提案后变为 proposed，再次沿用应跳过不覆盖
+    let rid = r1["runs"][0]["id"].as_str().unwrap().to_string();
+    payroll::create_run_proposals(&mut conn, &rid, "user").unwrap();
+    let r2 = payroll::generate_payroll_from_previous(&mut conn, "2026-12").unwrap();
+    assert_eq!(r2["count"], 0);
+    assert_eq!(r2["skipped_count"], 1);
+    assert_eq!(r2["skipped"][0]["status"], "proposed");
+    assert_eq!(payroll::get_run(&conn, &rid).unwrap()["status"], "proposed");
+
+    // 整组确认入账后变为 posted，再次沿用依然跳过
+    payroll::confirm_run(&mut conn, &rid, "user").unwrap();
+    let r3 = payroll::generate_payroll_from_previous(&mut conn, "2026-12").unwrap();
+    assert_eq!(r3["count"], 0);
+    assert_eq!(r3["skipped_count"], 1);
+    assert_eq!(r3["skipped"][0]["status"], "posted");
+}
