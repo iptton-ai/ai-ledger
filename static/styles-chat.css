@@ -1,0 +1,49 @@
+/* static/styles-chat.css — 对话页新手化（P1-8 / P1-9 / P2b）新增样式；由 index.html 在 styles.css 之后引入 */
+
+/* 简洁档位：默认只显示「标准」之类的回答档位 */
+.tier-chip{display:inline-flex;align-items:center;color:var(--jade-deep);background:var(--jade-soft);border:1px solid #d3e4da;border-radius:99px;padding:1px 8px;font-size:11px;line-height:1.5;white-space:nowrap}
+
+/* 高级设置：默认收起；点开才露出 模式 / 权限 / 模型 / 推理强度 */
+.chat-adv{position:relative;display:inline-block;font-size:11.5px;color:var(--faint)}
+.chat-adv > summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border-radius:6px;color:var(--faint);user-select:none}
+.chat-adv > summary::-webkit-details-marker{display:none}
+.chat-adv > summary::before{content:'▸';font-size:10px;line-height:1;opacity:.7}
+.chat-adv[open] > summary::before{content:'▾'}
+.chat-adv > summary:hover,.chat-adv[open] > summary{color:var(--muted);background:var(--paper-2)}
+.chat-adv-panel{position:absolute;left:0;bottom:calc(100% + 8px);width:272px;max-width:calc(100vw - 24px);background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 34px rgba(30,35,25,.16),0 2px 6px rgba(30,35,25,.06);padding:8px;z-index:40;display:flex;flex-direction:column;gap:2px}
+.chat-adv-panel .adv-title{font-size:11px;color:var(--faint);padding:5px 8px 2px;letter-spacing:.02em}
+.chat-adv-panel .mode-btn,.chat-adv-panel .perm-btn,.chat-adv-panel .model-btn{display:flex;width:100%;justify-content:flex-start;align-items:center;gap:6px;padding:6px 8px;border-radius:8px;font-size:12.5px;color:var(--ink);text-align:left}
+.chat-adv-panel .mode-btn:hover,.chat-adv-panel .perm-btn:hover,.chat-adv-panel .model-btn:hover{background:var(--paper-2)}
+.chat-adv-panel .model-btn{color:var(--jade-deep)}
+.chat-adv-panel .model-btn svg{margin-left:auto}
+.chat-adv-panel .mode-btn .mode-chev{margin-left:auto}
+.adv-links{margin-top:4px;padding-top:5px;border-top:1px solid var(--line-soft)}
+.adv-link{display:block;width:100%;border:0;background:transparent;text-align:left;padding:6px 8px;border-radius:8px;font-size:12px;color:var(--jade);cursor:pointer}
+.adv-link:hover{background:var(--jade-soft);text-decoration:none}
+
+/* 通用「高级」折叠（设置页卡片 / 上下文条数 / 本轮用量） */
+.adv-details{margin-top:6px}
+.adv-details > summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--faint);user-select:none;border-radius:6px;padding:1px 5px}
+.adv-details > summary::-webkit-details-marker{display:none}
+.adv-details > summary::before{content:'▸';font-size:10px;line-height:1;opacity:.7}
+.adv-details[open] > summary::before{content:'▾'}
+.adv-details > summary:hover{color:var(--muted);background:var(--paper-2)}
+.adv-details .ctx-note{margin-top:4px}
+.adv-details .adv-usage{display:inline-block;margin-top:3px;font-size:11.5px;color:var(--muted)}
+.adv-details .kv{margin-top:4px}
+.turn-tail .turn-adv{display:inline-flex;align-items:center;gap:4px;margin-top:0}
+.turn-tail .turn-adv > summary{display:inline-flex}
+.turn-tail .turn-adv[open]{flex-direction:column;align-items:flex-start}
+.turn-tail .turn-adv .adv-usage{margin-top:0}
+.ctx-adv{display:block;margin:4px 0 2px}
+.ctx-adv > summary{display:inline-flex}
+.ctx-adv .ctx-note{margin-top:2px}
+
+/* 「高级 → 查看全部 DSH 会话」浮层 */
+.all-sessions-pop{width:min(360px,calc(100vw - 24px))}
+.adv-tag{font-size:10.5px;border:1px solid var(--line);border-radius:99px;padding:0 6px;color:var(--muted);flex:0 0 auto;line-height:1.6}
+.adv-tag.ledger{color:var(--jade-deep);background:var(--jade-soft);border-color:#d3e4da}
+
+@media (max-width:760px){
+  .chat-adv-panel{left:auto;right:0}
+}

@@ -22,6 +22,32 @@ const Dsh = (function(){
   function uuid(){ return (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c){ var r = Math.random()*16|0; return (c === 'x' ? r : (r&3|8)).toString(16); })); }
   function err(msg, code, details){ var e = new Error(msg); if (code) e.code = code; if (details) e.details = details; return e; }
 
+  /* ── 账房会话标签（P1-9）：只让本应用创建的会话出现在对话侧栏 ──
+     新会话在 createSession 时记入 localStorage 集合；旧会话用 session/search 搜首条 prompt 的固定标记
+     「[账房上下文]」回填。无法可靠判定的旧会话只在「高级 → 查看全部 DSH 会话」里出现。
+     HAS_LS 只用于 Node 单测（vm 沙箱没有 localStorage）：没有存储能力时沿用旧的 cwd 过滤，
+     不破坏 scripts/test_dsh_client.test.mjs 的既有用例；浏览器里一律严格按账房标签过滤。 ── */
+  const LEDGER_KEY = 'ai-ledger-dsh-session-ids';
+  const LEDGER_MARK = '[账房上下文]';
+  const HAS_LS = (function(){ try { return typeof localStorage !== 'undefined' && !!localStorage; } catch (e) { return false; } })();
+  const ledgerIds = new Set();
+  (function(){ if (!HAS_LS) return; try { var a = JSON.parse(localStorage.getItem(LEDGER_KEY) || '[]'); (Array.isArray(a) ? a : []).forEach(function(x){ if (typeof x === 'string' && x) ledgerIds.add(x); }); } catch (e) {} })();
+  function saveLedgerIds(){ if (!HAS_LS) return; try { localStorage.setItem(LEDGER_KEY, JSON.stringify(Array.from(ledgerIds))); } catch (e) {} }
+  function markLedger(id){ if (!id) return; if (!ledgerIds.has(id)) { ledgerIds.add(id); saveLedgerIds(); } }
+  function isLedger(id){ return ledgerIds.has(id); }
+  var ledgerSearch = null;
+  function backfillLedgerIds(){
+    if (ledgerSearch) return ledgerSearch;
+    ledgerSearch = rpc('session/search', { query: LEDGER_MARK }).then(function(v){
+      var items = (v && v.items) || [];
+      var changed = false;
+      items.forEach(function(it){ if (it && it.sessionId && !ledgerIds.has(it.sessionId)) { ledgerIds.add(it.sessionId); changed = true; } });
+      if (changed) { saveLedgerIds(); notifyList(); }
+      return items;
+    }, function(){ return []; });
+    return ledgerSearch;
+  }
+
   /* ── 一元 RPC ── */
   async function rpc(method, args){
     var res;
@@ -150,7 +176,12 @@ const Dsh = (function(){
     var out = [];
     var cwd = S.status && S.status.cwd;
     // 只列网关记录的工作目录下的会话：cwd 已知时要求逐字相等；连 cwd 都没有的会话（其他目录 / 拿不到摘要）一律不列；不显示子代理会话
-    S.sessions.forEach(function(r){ if (S.archivedIds.has(r.sessionId)) return; if (!r.origin && !r.parentSessionId && r.cwd && (!cwd || r.cwd === cwd)) out.push(r); });
+    S.sessions.forEach(function(r){
+      if (S.archivedIds.has(r.sessionId)) return;
+      if (r.origin || r.parentSessionId || !r.cwd || (cwd && r.cwd !== cwd)) return;
+      if (HAS_LS && !ledgerIds.has(r.sessionId)) return;   // P1-9：账房侧栏只显示账房会话
+      out.push(r);
+    });
     out.sort(function(a, b){ return (b.updatedAt || 0) - (a.updatedAt || 0); });
     return out;
   }
@@ -247,6 +278,7 @@ const Dsh = (function(){
     }
     S.mux.connect();
     try { await refreshList(); } catch (e) {}
+    try { await backfillLedgerIds(); } catch (e) {}   // 旧账房会话回填（只做一次）
     return true;
   }
   async function init(){
@@ -263,6 +295,7 @@ const Dsh = (function(){
     var v = await rpc('session/create', { request: req });
     var id = v && v.sessionId; if (!id) throw err('新建会话没有返回 sessionId', 'protocol');
     patchSession(id, function(r){ r.cwd = (S.status && S.status.cwd) || r.cwd; r.blank = true; r.agentPresetSelectable = true; if (v.agentPreset || agentPreset) r.agentPreset = v.agentPreset || agentPreset; });
+    markLedger(id);   // P1-9：本应用创建的会话打账房标签
     await refreshList(); return id;
   }
   async function renameSession(id, title){ await rpc('session/rename', { request: { sessionId: id, title: title } }); patchSession(id, function(r){ r.title = title; }); }
@@ -305,6 +338,7 @@ const Dsh = (function(){
 
   return {
     S: S, rpc: rpc, uuid: uuid,
+    ledger: { ids: ledgerIds, has: isLedger, mark: markLedger, key: LEDGER_KEY, markText: LEDGER_MARK, backfill: backfillLedgerIds },
     get connected(){ return !!S.status.connected; },
     get muxState(){ return S.mux ? S.mux.state : 'idle'; },
     // 转录里的 session/title 事件：别的 DSH 进程（如 Desktop）改的标题不会推到本进程的投影，靠转录重放补上。
@@ -446,9 +480,95 @@ DshTranscript.prototype.toolCallBlocks = function(blocks){ var out = []; (blocks
 
 /* ───────────────────────── 对话页（DSH 会话） ───────────────────────── */
 const DshChat = (function(){
-  const V = { root: null, sessionId: null, tr: null, stream: null, stick: true, timer: null, rendering: false, offs: [], mounted: false, attachments: [], lastHtml: new Map(), pendingPreset: null };
+  const V = { root: null, sessionId: null, tr: null, stream: null, stick: true, timer: null, rendering: false, offs: [], mounted: false, attachments: [], lastHtml: new Map(), pendingPreset: null, ctxSent: false, pendingCtx: null };
   const PRESET_NAMES = { standard: '标准模式', chat: '聊天模式', ptc: 'PTC 模式', minimal: '极简模式', cordis: '创造模式' };
   const PR = { list: null };
+
+  /* ── 上下文前缀（P0-8 / P2b）：把页面、账套期间、数据截至日、聚焦对象与回答规则写进 prompt ── */
+  const CTX_MARK = '[账房上下文]';
+  const Q_MARK = '【用户的问题】';
+  const VIEW_NAMES = { today: '今天', inbox: '收件箱', ledger: '账本', bank: '银行', reports: '报表', tax: '税务', assets: '资产', payroll: '工资', close: '月结', chat: '对话', settings: '设置' };
+  function cnPeriod(p){ var m = /^(\d{4})-(\d{1,2})$/.exec(String(p || '')); return m ? (m[1] + ' 年 ' + Number(m[2]) + ' 月') : String(p || ''); }
+  function viewName(v){ return VIEW_NAMES[v] || (v ? String(v) : '未知页面'); }
+  function focusText(f){
+    if (f == null || f === '') return '';
+    if (typeof f === 'string' || typeof f === 'number') return String(f);
+    if (Array.isArray(f)) return f.map(focusText).filter(Boolean).join('；');
+    if (typeof f === 'object') {
+      var bits = [];
+      var label = f.label || f.title || f.name || f.text || f.question || '';
+      if (label) bits.push(String(label));
+      else if (f.kind) bits.push(String(f.kind));
+      if (f.value !== undefined && f.value !== null && f.value !== '' && String(f.value) !== String(label)) bits.push(String(f.value));
+      if (bits.length) return bits.join(' · ');
+      try { return JSON.stringify(f); } catch (e) { return String(f); }
+    }
+    return String(f);
+  }
+  function normalizeCtx(ctx){
+    var c = (ctx && typeof ctx === 'object') ? ctx : {};
+    var s = (typeof S !== 'undefined' && S) ? S : {};
+    var dt = (c.data_through !== undefined) ? c.data_through : (s.dashboard ? s.dashboard.data_through : null);
+    if (dt === undefined) dt = null;
+    return { view: c.view || s.view || 'chat', period: c.period || s.period || '', focus: (c.focus === undefined ? null : c.focus), data_through: dt };
+  }
+  function currentCtx(){
+    var s = (typeof S !== 'undefined' && S) ? S : {};
+    return normalizeCtx({ view: s.view, period: s.period, data_through: (s.dashboard ? s.dashboard.data_through : undefined) });
+  }
+  function buildContextPrefix(ctx){
+    var c = normalizeCtx(ctx);
+    var pl = cnPeriod(c.period);
+    var dt = c.data_through ? String(c.data_through) : '未提供（以账房工具返回的 data_through 为准）';
+    var focus = focusText(c.focus);
+    var lines = [
+      CTX_MARK,
+      '以下是账房对话的上下文与回答规则，请严格遵守：',
+      '当前页面：' + viewName(c.view),
+      '当前账套：' + (pl ? pl + '（' + c.period + '）' : '未指定'),
+      '数据截至：' + dt + (c.data_through ? '（最新已过账凭证日）' : '')
+    ];
+    if (focus) lines.push('聚焦对象 / 数字：' + focus);
+    lines.push('');
+    lines.push('回答规则（必须遵守）：');
+    lines.push('1. 数字只能来自账房工具 API 的返回，不得自行估算、加总或编造。税额合计以 tax_due_cents 为准，并与 components 各分项之和核对；两者对不上就回答「数据不一致」并停止下结论。');
+    lines.push('2. 有销售额（普票 / 未开票）时，即使增值税免征，也必须如实申报销售额，不得说「零申报」；零申报只适用于没有应税销售额。');
+    lines.push('3. 回答结构固定：一句话结论 → 依据（API 数字 + 凭证号 / 政策文号）→ 下一步（可点）→ 免责声明（估算 ≠ 申报表）。');
+    lines.push('4. 回答开头先回显「按 ' + (pl ? pl + '账套' : '当前账套') + '」。');
+    lines.push('5. 只读问答不写账；要办理就生成任务 / 申报包，由用户在页面上确认。');
+    lines.push('6. 查逾期义务时必须调用账房义务 API 的逾期数据（不随账期过滤），不要只看当前账期视图。');
+    lines.push('');
+    lines.push(Q_MARK);
+    return lines.join('\n') + '\n';
+  }
+  function buildPeriodReminder(ctx){
+    var c = normalizeCtx(ctx);
+    var pl = cnPeriod(c.period);
+    var bits = ['当前账套：' + (pl || '未指定') + (c.period ? '（' + c.period + '）' : ''), '当前页面：' + viewName(c.view)];
+    if (c.data_through) bits.push('数据截至：' + c.data_through);
+    return '[' + bits.join(' · ') + ']\n' +
+      '回答仍须遵守账房规则：数字只来自账房工具 API，不得自行加总；合计以 tax_due_cents 与 components 为准，对不上就说「数据不一致」并停止下结论；有销售额（普票 / 未开票）时即使免征增值税也不得说「零申报」。\n' +
+      Q_MARK + '\n';
+  }
+  function stripPromptContext(text){
+    var s = String(text == null ? '' : text);
+    var i = s.lastIndexOf(Q_MARK);
+    if (i < 0) return s;
+    var head = s.slice(0, i);
+    if (head.indexOf(CTX_MARK) === 0 || head.indexOf('[当前账套：') === 0) return s.slice(i + Q_MARK.length).replace(/^\n+/, '');
+    return s;
+  }
+  function sessionHasUser(){
+    if (V.ctxSent) return true;
+    if (!V.tr) return false;
+    var found = false;
+    V.tr.events.forEach(function(ev){
+      if (found || !ev || ev.type !== 'user/message') return;
+      var src = (ev.data && ev.data.source && ev.data.source.kind) || '';
+      if (src === 'user' || src === 'user-rpc' || src === 'retry') found = true;
+    });
+    return found;
+  }
 
   function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
   function md(s){ try { return renderMarkdown(s); } catch (e) { return esc(s); } }
@@ -577,8 +697,8 @@ const DshChat = (function(){
   }
   function blockHtml(b){
     switch (b.kind) {
-      case 'user': return '<div class="msg user"><div class="msg-col">' + attsHtml(b.atts) + ((b.text || !(b.atts && b.atts.length)) ? '<div class="bubble">' + esc(b.text || '（继续）') + '</div>' : '') + (b.retry ? '<div class="msg-foot"><span class="msg-tag">继续上一轮</span></div>' : '') + '</div></div>';
-      case 'context': return b.text ? '<div class="ctx-note" title="' + esc(b.text.slice(0, 400)) + '">已注入 ' + (b.count || 1) + ' 条上下文（规则 / 技能目录 / 环境信息）</div>' : '';
+      case 'user': return '<div class="msg user"><div class="msg-col">' + attsHtml(b.atts) + ((b.text || !(b.atts && b.atts.length)) ? '<div class="bubble">' + esc(stripPromptContext(b.text) || '（继续）') + '</div>' : '') + (b.retry ? '<div class="msg-foot"><span class="msg-tag">继续上一轮</span></div>' : '') + '</div></div>';
+      case 'context': return b.text ? '<details class="adv-details ctx-adv"><summary>高级 · 上下文详情</summary><div class="ctx-note" title="' + esc(b.text.slice(0, 400)) + '">上下文条数：' + (b.count || 1) + '（规则 / 技能目录 / 环境信息）</div></details>' : '';
       case 'assistant':
         if (b.hidden) return '';
         var h = '<div class="msg assistant' + (b.interrupted ? ' interrupted' : '') + '"><div class="avatar-s">账</div><div class="msg-col">';
@@ -613,8 +733,8 @@ const DshChat = (function(){
         else if (k === 'max-tokens') meta.push('<span class="msg-tag">达到最大长度</span>');
         else if (k === 'interrupted') meta.push('<span class="msg-tag stop">已中断</span>');
         else if (k === 'blocked') meta.push('<span class="msg-tag">已阻断</span>');
-        var tk = fmtTokens(b.usage); if (tk) meta.push('<span>' + esc(tk) + '</span>');
-        h = '<div class="turn-tail">' + meta.join('') + '</div>';
+        var tk = fmtTokens(b.usage);
+        h = '<div class="turn-tail">' + meta.join('') + (tk ? '<details class="adv-details turn-adv"><summary>高级 · 用量</summary><span class="adv-usage">' + esc(tk) + '</span></details>' : '') + '</div>';
         if (k === 'error' && r.error && r.error.message) h += '<div class="msg assistant error"><div class="avatar-s">账</div><div class="msg-col"><div class="bubble"><div class="msg-warn">' + ICONS.warn + '<span>这一轮出错了：' + esc(r.error.message) + (r.error.code ? '（' + esc(r.error.code) + '）' : '') + '</span></div><div class="msg-actions"><button type="button" class="msg-act" data-act="dsh-continue">重试</button></div></div></div></div>';
         return h;
       }
@@ -820,6 +940,10 @@ const DshChat = (function(){
     catch (e) { toast(e.message, 'err'); }
     popOpen(document.getElementById('dsh-perm-btn'), permPopHtml(), 'perm-pop');
   }
+  function modeBtnHtml(){
+    var lk = presetLocked();
+    return '<button type="button" class="mode-btn' + (lk ? ' locked' : '') + '" id="dsh-mode-btn" data-act="dsh-mode" title="' + (lk ? '模式在对话开始后不可修改' : '模式：仅可在对话开始前选择') + '" aria-haspopup="menu" aria-expanded="false" aria-disabled="' + (lk ? 'true' : 'false') + '">' + ICONS.plan + esc(presetLabel(currentPreset())) + '<span class="mode-chev">' + ICONS.chevron + '</span></button>';
+  }
   function refreshModeBtn(){
     var b = document.getElementById('dsh-mode-btn'); if (!b) return;
     var lk = presetLocked();
@@ -827,8 +951,12 @@ const DshChat = (function(){
     b.setAttribute('aria-disabled', lk ? 'true' : 'false');
     b.title = lk ? '模式在对话开始后不可修改' : '模式：仅可在对话开始前选择';
     b.innerHTML = ICONS.plan + esc(presetLabel(currentPreset())) + '<span class="mode-chev">' + ICONS.chevron + '</span>';
+    refreshTierChip();
   }
-  function refreshComposerControls(){ refreshModeBtn(); refreshPermBtn(); }
+  /* P1-8：输入区默认只留人话档位（标准），模式 / 权限 / 模型 / 推理强度都在「高级设置」里 */
+  function tierName(){ return presetLabel(currentPreset()).replace(/模式$/, ''); }
+  function refreshTierChip(){ var el = document.getElementById('dsh-tier-chip'); if (el) el.textContent = tierName(); }
+  function refreshComposerControls(){ refreshModeBtn(); refreshPermBtn(); refreshTierChip(); }
 
   /* ── 语音输入：页面录音 → DSH speech Remote 转写。识别服务与选择完全复用 DSH 配置
      （auto=[deepseek-asr 云端, sensevoice-local 本地]，speech/configure 持久化，DSH 插件页可改）。
@@ -1086,7 +1214,7 @@ const DshChat = (function(){
       if (on && !open) { hide.forEach(function(k){ k.classList.add('compact-hide'); }); procEls.forEach(function(x){ x.classList.add('compact-hide'); }); }
     });
     thread.classList.toggle('compact', on);
-    var tg = document.getElementById('dsh-compact-btn'); if (tg) { tg.textContent = on ? '极简模式：开' : '极简模式：关'; tg.classList.toggle('on', on); }
+    var tg = document.getElementById('dsh-compact-btn'); if (tg) { tg.textContent = on ? '收起过程：开' : '收起过程：关'; tg.title = '完成后只显示结论，过程可展开'; tg.classList.toggle('on', on); }
   }
   function toggleCompact(){ try { localStorage.setItem(COMPACT_KEY, compactOn() ? '0' : '1'); } catch (e) {} V.expanded.clear(); render(true); }
   var raf = 0;
@@ -1097,15 +1225,13 @@ const DshChat = (function(){
     var b = document.getElementById('dsh-bottom'); if (b) b.classList.toggle('hidden', th.scrollHeight - th.scrollTop - th.clientHeight <= 260);
   }
   function updateHead(){
-    var id = V.sessionId; var r = id ? sessionRow(id) : null;
+    var id = V.sessionId;
     var t = document.querySelector('#chat-col .chat-title'); if (t && t.textContent !== title(id)) t.textContent = title(id);
     var sub = document.querySelector('#chat-col .chat-sub'); if (sub) {
-      var bits = [periodLabel(S.period) + ' 账套'];
-      if (r && r.agentPreset) bits.push('DSH · ' + esc(presetLabel(r.agentPreset)));
-      var cm = currentModel(); if (cm) bits.push(esc(modelLabel(cm)) + (cm.provider ? '（' + esc(cm.provider) + '）' : ''));
-      var html = bits.join(' · ');
+      // P1-8：模式 / 模型 / provider / 推理强度只在「高级设置」里展示，标题栏只留账套期间
+      var html = periodLabel(S.period) + ' 账套';
       if (Dsh.muxState === 'superseded') html += ' · <a href="javascript:void 0" class="gen-flag error" id="dsh-takeover" title="实时同步已被另一个窗口接管，点击在本窗口恢复">已被其他窗口接管，点击恢复同步</a>';
-      else if (Dsh.muxState !== 'open') html += ' · <span class="gen-flag error" title="DSH 事件流未连接">DSH 未连接</span>';
+      else if (Dsh.muxState !== 'open') html += ' · <span class="gen-flag error" title="与操作员的同步暂时中断">同步中断</span>';
       if (sub._html !== html) { sub.innerHTML = html; sub._html = html; }
     }
   }
@@ -1122,12 +1248,12 @@ const DshChat = (function(){
       if (!by[g].length) return;
       out += '<div class="conv-group">' + g + '</div>';
       by[g].forEach(function(s){
-        var sub = s.running ? '<span class="conv-flag"><span class="dot"></span>运行中</span>' : (s.blank ? '还没有消息' : (s.agentPreset ? 'DSH · ' + esc(presetLabel(s.agentPreset)) : ''));
+        var sub = s.running ? '<span class="conv-flag"><span class="dot"></span>运行中</span>' : (s.blank ? '还没有消息' : '');
         out += '<a class="conv-item' + (s.sessionId === V.sessionId ? ' active' : '') + '" href="#/chat/' + esc(s.sessionId) + '"><div class="conv-row"><span class="ct">' + esc(s.title || '新对话') + '</span><span class="conv-time">' + esc(convTimeLabel(localIso(s.updatedAt))) + '</span></div>' +
           (sub ? '<div class="cs">' + sub + '</div>' : '') + '<button type="button" class="conv-more" data-act="conv-menu" data-id="' + esc(s.sessionId) + '" aria-label="对话操作" title="对话操作">⋯</button></a>';
       });
     });
-    return out || '<div class="conv-empty">还没有对话。<br>点右上角「新对话」开始。</div>';
+    return out || '<div class="conv-empty">还没有账房对话。<br>点右上角「新对话」开始。</div>';
   }
   function refreshListDom(){
     var l = document.getElementById('conv-list'); if (l) l.innerHTML = listHtml();
@@ -1146,13 +1272,17 @@ const DshChat = (function(){
     return '<div class="chat-composer"><div class="composer-inner"><div id="dsh-queue" class="dsh-queue"></div><div id="dsh-attach" class="attach-row"></div><div class="composer-box">' +
       '<button type="button" class="attach-btn" id="dsh-attach-btn" title="添加文件或图片" aria-label="添加文件或图片">' + ICONS.plus + '</button><input type="file" id="dsh-attach-file" multiple style="display:none">' +
       voiceBtnHtml() +
-      '<textarea id="chat-input" rows="1" placeholder="对操作员说：把 12 月个税申报办了 / 这个税怎么算？　（输入 / 选技能）" autocomplete="off" aria-label="输入消息"></textarea>' +
+      '<textarea id="chat-input" rows="1" placeholder="对操作员说：把 ' + Number((S.period || '').split('-')[1] || 12) + ' 月个税申报办了 / 这个税怎么算？　（输入 / 选技能）" autocomplete="off" aria-label="输入消息"></textarea>' +
       (V.sessionId && running(V.sessionId) ? '<button type="button" class="send-btn stop" id="dsh-stop-btn" title="停止当前轮次" aria-label="停止">' + ICONS.stop + '</button>' : '') +
       '<button type="button" class="send-btn" id="chat-send" title="发送（Enter）" aria-label="发送">' + ICONS.arrowUp + '</button>' +
       '</div><div class="composer-hint"><span class="composer-hint-left">' +
-      '<button type="button" class="mode-btn" id="dsh-mode-btn" data-act="dsh-mode" title="模式：仅可在对话开始前选择" aria-haspopup="menu" aria-expanded="false">' + ICONS.plan + esc(presetLabel(currentPreset())) + '<span class="mode-chev">' + ICONS.chevron + '</span></button>' +
-      permBtnHtml() + modelBtnHtml() +
-      '<span class="ctx-chip">当前账套 · ' + periodLabel(S.period) + '</span></span>' +
+      '<span class="ctx-chip">当前账套 · ' + periodLabel(S.period) + '</span>' +
+      '<span class="tier-chip" id="dsh-tier-chip" title="当前回答档位">' + esc(tierName()) + '</span>' +
+      '<details class="chat-adv" id="dsh-adv"><summary class="chat-adv-summary">高级设置</summary><div class="chat-adv-panel">' +
+        '<div class="adv-title">回答模式</div>' + modeBtnHtml() +
+        '<div class="adv-title">权限与模型</div>' + permBtnHtml() + modelBtnHtml() +
+        '<div class="adv-links"><button type="button" class="adv-link" data-act="dsh-all-sessions">查看全部 DSH 会话</button></div>' +
+      '</div></details></span>' +
       '<span class="composer-hint-right">Enter 发送 · Shift+Enter 换行 · 输入 / 选技能 · 可粘贴图片</span></div></div></div>';
   }
   function emptyHtml(){
@@ -1177,13 +1307,13 @@ const DshChat = (function(){
     if (V.stream) { Dsh.closeStream(V.stream); V.stream = null; }
     if (V.timer) { clearInterval(V.timer); V.timer = null; }
     if (V.qtimer) { clearInterval(V.qtimer); V.qtimer = null; }
-    V.lastHtml.clear(); V.attachments = []; V.sessionId = null; V.tr = null; V.mounted = false;
+    V.lastHtml.clear(); V.attachments = []; V.sessionId = null; V.tr = null; V.mounted = false; V.ctxSent = false;
   }
   async function view(root, sessionId){
     if (V.root === root && V.mounted && V.sessionId === sessionId) return;
     if (V.mounted && V.sessionId !== sessionId && document.getElementById('dsh-thread-inner')) { // 同页切换：保留外框，只换转录
       if (V.stream) { Dsh.closeStream(V.stream); V.stream = null; }
-      V.sessionId = sessionId || null; V.tr = null; V.lastHtml.clear();
+      V.sessionId = sessionId || null; V.tr = null; V.lastHtml.clear(); V.ctxSent = false;
       if (sessionId) V.pendingPreset = null;
       // 旧转录先留在屏上，等新会话的 follow 快照到达再整体替换（快照处理器自带 innerHTML=''+
       // lastHtml.clear()）：立刻清空会让切换瞬间整块空白，长会话快照慢时白得更久。
@@ -1379,7 +1509,7 @@ const DshChat = (function(){
     if (V.sessionId) return V.sessionId;
     var id = V.probeId || await Dsh.createSession(V.pendingPreset); V.probeId = null; V.pendingPreset = null;
     history.replaceState(null, '', '#/chat/' + id);
-    V.sessionId = id; V.tr = new DshTranscript(id);
+    V.sessionId = id; V.tr = new DshTranscript(id); V.ctxSent = false;
     try {
       if (V.pendingSel) { await Dsh.selectModel(id, V.pendingSel.provider, V.pendingSel.model, V.pendingSel.reasoningEffort); applySelection(V.pendingSel); V.pendingSel = null; }
       if (V.pendingPerm) { var pp = V.pendingPerm; await Dsh.rpc('permissionPresets/set', { request: { sessionId: id, preset: pp } }); patchLocal(id, function(r){ var p = r.projections = r.projections || { values: {} }; p.values = p.values || {}; p.values.permissions = { currentValue: pp }; }); V.pendingPerm = null; refreshPermBtn(); }
@@ -1395,7 +1525,7 @@ const DshChat = (function(){
   }
   async function queueNow(i){
     var q = V.queue[i]; if (!q) return; V.queue.splice(i, 1); renderQueue();
-    try { await Dsh.prompt(V.sessionId, [{ type: 'text', text: q.text }], 'steer'); echoUser(q.text, []); } catch (e) { toast(e.message, 'err'); V.queue.splice(i, 0, q); renderQueue(); }
+    try { await Dsh.prompt(V.sessionId, [{ type: 'text', text: buildPeriodReminder(currentCtx()) + q.text }], 'steer'); echoUser(q.text, []); } catch (e) { toast(e.message, 'err'); V.queue.splice(i, 0, q); renderQueue(); }
   }
   function queueDel(i){ var q = V.queue[i]; if (!q) return; V.queue.splice(i, 1); renderQueue(); var inp = document.getElementById('chat-input'); if (inp && !inp.value) { inp.value = q.text; chatAutoGrow(); } }
   function flushQueue(){
@@ -1408,7 +1538,14 @@ const DshChat = (function(){
     try {
       var id = await ensureSession();
       var content = [];
-      if (text) content.push({ type: 'text', text: text });
+      var withCtx = false;
+      if (text) {
+        // P0-8 / P2b：首条消息带完整上下文 + 回答规则；后续追问也带当前账套，避免切账期后 AI 仍按旧月答
+        var ctx = V.pendingCtx || currentCtx();
+        var outText = sessionHasUser() ? (buildPeriodReminder(ctx) + text) : (buildContextPrefix(ctx) + text);
+        content.push({ type: 'text', text: outText });
+        withCtx = true;
+      }
       var atts = V.attachments; V.attachments = []; renderAttachments();
       for (var ai = 0; ai < atts.length; ai++) {
         var a = atts[ai];
@@ -1420,6 +1557,7 @@ const DshChat = (function(){
       // 本地回显：接收后由持久的 user/message 取代（source.rpcId 相同的那条）
       echoUser(text, atts);
       await Dsh.prompt(id, content);
+      if (withCtx) { V.ctxSent = true; V.pendingCtx = null; if (Dsh.ledger && Dsh.ledger.mark) Dsh.ledger.mark(id); }
       patchRunning(id, true);
     } catch (e) {
       toast(e.message, 'err');
@@ -1440,12 +1578,35 @@ const DshChat = (function(){
   }
   async function newSession(){
     try {
+      // 从「今天」等页面一句话提问时先记下来源页面上下文（renderRoute 之后 S.view 会变成 chat）
+      var c = currentCtx();
+      if (c.view !== 'chat') V.pendingCtx = c;
       var id = await Dsh.createSession(V.pendingPreset); V.pendingPreset = null;
       history.pushState(null, '', '#/chat/' + id);
       await renderRoute();
       var i = document.getElementById('chat-input'); if (i) i.focus();
       return id;
-    } catch (e) { toast(e.message, 'err'); return null; }
+    } catch (e) { V.pendingCtx = null; toast(e.message, 'err'); return null; }
+  }
+  /* P2b：悬浮助手「继续问 AI」→ 新建账房会话（不复用已有对话），带上下文前缀发送，并切到该会话 */
+  async function askWithContext(question, ctx){
+    if (!Dsh.connected) { try { toast('AI 暂不可用：操作员还没连接，请稍后再试', 'err'); } catch (e) {} return null; }
+    var q = String(question == null ? '' : question).trim();
+    if (!q) return null;
+    var c = normalizeCtx(ctx);
+    try {
+      var id = await Dsh.createSession(V.pendingPreset); V.pendingPreset = null;
+      V.pendingCtx = c;
+      history.pushState(null, '', '#/chat/' + id);
+      if (typeof renderRoute === 'function') await renderRoute();
+      else { V.sessionId = id; V.tr = new DshTranscript(id); }
+      await sendPrompt(q);
+      return id;
+    } catch (e) {
+      V.pendingCtx = null;
+      try { toast(e.message || String(e), 'err'); } catch (e2) {}
+      return null;
+    }
   }
   async function stop(){
     if (!V.sessionId) return;
@@ -1462,12 +1623,20 @@ const DshChat = (function(){
   /* ── 设置页卡片 ── */
   function settingsCard(){
     var st = Dsh.S.status;
-    var body;
-    if (st.connected) body = '<div class="kv"><span>状态</span><span class="v"><span class="badge jade">已连接</span> 事件流：' + esc(({ open: '已连接', connecting: '连接中', reconnecting: '重连中', closed: '已断开', superseded: '被其他窗口接管', idle: '未开始', failed: '失败' })[Dsh.muxState] || Dsh.muxState) + '</span></div><div class="kv"><span>DSH 地址</span><span class="v mono">' + esc(st.origin || '') + '</span></div>';
-    else body = '<div class="tiny">粘贴 DSH 启动时打印的入口地址（形如 http://127.0.0.1:41790/?token=…）。在「AI 账房」App 里会自动完成，无需手填。</div><div class="form-row" style="display:flex;gap:8px"><input id="dsh-url" class="form-input" placeholder="http://127.0.0.1:41790/?token=…"><button class="btn primary" data-act="dsh-connect" id="dsh-connect-btn">连接</button></div>';
-    return '<div class="card" id="dsh-card"><h3 class="h3">DSH 操作员 <span class="badge ' + (st.connected ? 'jade' : '') + '">' + (st.connected ? '已接入' : '未接入') + '</span></h3>' + body +
-      '<div class="tiny mt8">对话页由 DSH 操作员接管：它可以去外部网站办事、把证据写回回执库；入账仍只能在本站确认。网关与线协议见 docs/11。</div>' +
-      (st.connected ? '<div class="row mt12"><button class="btn sm" data-act="dsh-reconnect" id="dsh-reconnect-btn">重新连接事件流</button></div>' : '') + '</div>';
+    var muxLabel = ({ open: '已连接', connecting: '连接中', reconnecting: '重连中', closed: '已断开', superseded: '被其他窗口接管', idle: '未开始', failed: '失败' })[Dsh.muxState] || Dsh.muxState;
+    // P1-8：默认只显示「已连接 / 未连接」；地址、事件流、重连、全部会话都收进「高级」
+    var adv = '';
+    if (st.connected) {
+      adv += '<div class="kv"><span>事件流</span><span class="v">' + esc(muxLabel) + '</span></div>';
+      adv += '<div class="kv"><span>DSH 地址</span><span class="v mono">' + esc(st.origin || '') + '</span></div>';
+      adv += '<div class="row mt12"><button class="btn sm" data-act="dsh-reconnect" id="dsh-reconnect-btn">重新连接事件流</button></div>';
+    } else {
+      adv += '<div class="tiny">粘贴 DSH 启动时打印的入口地址（形如 http://127.0.0.1:41790/?token=…）。在「AI 账房」App 里会自动完成，无需手填。</div><div class="form-row" style="display:flex;gap:8px"><input id="dsh-url" class="form-input" placeholder="http://127.0.0.1:41790/?token=…"><button class="btn primary" data-act="dsh-connect" id="dsh-connect-btn">连接</button></div>';
+    }
+    adv += '<div class="adv-links"><button type="button" class="adv-link" data-act="dsh-all-sessions">查看全部 DSH 会话</button></div>';
+    return '<div class="card" id="dsh-card"><h3 class="h3">AI 操作员 <span class="badge ' + (st.connected ? 'jade' : '') + '">' + (st.connected ? '已连接' : '未连接') + '</span></h3>' +
+      '<div class="tiny">对话、办税、开票等由操作员完成；入账仍需要你在页面上确认。</div>' +
+      '<details class="adv-details"><summary>高级</summary>' + adv + '</details></div>';
   }
   async function connectFromSettings(){
     var i = document.getElementById('dsh-url'), b = document.getElementById('dsh-connect-btn');
@@ -1477,8 +1646,32 @@ const DshChat = (function(){
     catch (e) { toast(e.message, 'err'); if (b) { b.disabled = false; b.textContent = '连接'; } }
   }
 
+
+  /* 「高级 → 查看全部 DSH 会话」：非账房会话只在这里出现，不混进主列表 */
+  function allSessionsHtml(){
+    var rows = [];
+    Dsh.S.sessions.forEach(function(r){
+      if (Dsh.S.archivedIds.has(r.sessionId)) return;
+      if (r.origin || r.parentSessionId) return;
+      rows.push(r);
+    });
+    rows.sort(function(a, b){ return (b.updatedAt || 0) - (a.updatedAt || 0); });
+    if (!rows.length) return '<div class="pop-title">全部 DSH 会话</div><div class="pop-empty">还没有 DSH 会话</div>';
+    return '<div class="pop-title">全部 DSH 会话（含非账房）</div>' + rows.map(function(r){
+      var led = Dsh.ledger && Dsh.ledger.has(r.sessionId);
+      return '<a class="pop-item conv-pop-item' + (r.sessionId === V.sessionId ? ' selected' : '') + '" href="#/chat/' + esc(r.sessionId) + '"><span class="grow">' + esc(r.title || '新对话') + '</span><span class="adv-tag' + (led ? ' ledger' : '') + '">' + (led ? '账房' : '其他') + '</span></a>';
+    }).join('');
+  }
+  document.addEventListener('click', function(e){
+    var b = e.target && e.target.closest && e.target.closest('[data-act="dsh-all-sessions"]');
+    if (!b) return;
+    e.preventDefault();
+    try { if (typeof popOpen === 'function') popOpen(b, allSessionsHtml(), 'all-sessions-pop'); } catch (err) {}
+  });
+
   return {
     view: view, newSession: newSession, sendPrompt: sendPrompt, stop: stop, settingsCard: settingsCard, connectFromSettings: connectFromSettings,
+    askWithContext: askWithContext, buildContextPrefix: buildContextPrefix, buildPeriodReminder: buildPeriodReminder, stripPromptContext: stripPromptContext,
     answer: function(eventId, outcome){ return Dsh.answer(eventId, outcome); },
     listPopHtml: function(){
       var s = Dsh.visibleSessions(); if (!s.length) return '<div class="pop-empty">还没有对话</div>';

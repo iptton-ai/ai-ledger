@@ -64,6 +64,7 @@ async def main():
         open(pay_path, 'w').write('姓名,应发工资,社保缴费工资,专项附加扣除,深户\n潘祥智,5000,5000,0,是\n')
         await page.goto(BASE + '/#/payroll', wait_until='networkidle'); await page.wait_for_timeout(500)
         await page.set_input_files('#payroll-file', pay_path); await page.wait_for_timeout(1200)
+        await page.click('#payroll-import-confirm'); await page.wait_for_timeout(1200)   # 新手体验整改：导入前先预览确认
         await page.click('[data-act="payroll-propose"]'); await page.wait_for_timeout(1200)
         await page.click('[data-act="payroll-confirm"]'); await page.wait_for_timeout(1500)
         print('6 payroll posted badge:', await page.locator('text=已入账').count())
@@ -81,6 +82,7 @@ async def main():
 
         # ── 6) 设置：备份 + 100 条评测 ──
         await page.goto(BASE + '/#/settings', wait_until='networkidle'); await page.wait_for_timeout(600)
+        await page.click('details.settings-advanced > summary'); await page.wait_for_timeout(300)   # 新手体验整改：评测/科目表收进高级
         await page.click('[data-act="backup-create"]'); await page.wait_for_timeout(1200)
         await page.click('[data-act="eval-run"]'); await page.wait_for_timeout(1500)
         print('8 eval result:', (await page.locator('#eval-result').inner_text())[:60])

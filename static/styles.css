@@ -650,3 +650,49 @@ button.md-local{border:0;background:none;padding:0;font:inherit;color:#2a6df4;te
 .mode-item{align-items:flex-start}
 .mode-item .grow{display:flex;flex-direction:column;min-width:0}
 .dsh-queue{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}.dsh-queue:empty{display:none}.q-item{display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px dashed var(--line-soft);border-radius:10px;background:var(--paper);font-size:12.5px}.q-item .q-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.q-item .q-tag{color:var(--faint);font-size:11px}.q-item button{border:1px solid var(--line-soft);background:#fff;border-radius:6px;padding:2px 8px;font-size:12px;cursor:pointer}
+
+/* ───────── 新手体验整改（ui-core）：逾期 / 税额分项 / 首次引导 / 拖拽 / 手机导航 / 月结 ───────── */
+.mobile-nav-btn{display:none;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:9px;padding:6px 11px;font-size:13px;color:var(--ink);margin-right:auto;line-height:1.5}
+.mobile-nav-btn svg{width:16px;height:16px}
+.mobile-nav-btn:hover{border-color:var(--jade);color:var(--jade-deep)}
+.mobile-nav-pop{min-width:220px}
+.link-btn{border:0;background:none;padding:0;font:inherit;font-size:12px;color:var(--muted);border-bottom:1px dotted var(--line);cursor:pointer;line-height:1.5}
+.link-btn:hover{color:var(--jade);text-decoration:none}
+.stat .num.no-data{font-size:24px;color:var(--muted);letter-spacing:0}
+.stat .tax-mini{margin:4px 0 6px;border-top:1px dashed var(--line-soft);padding-top:6px}
+.tax-mini-row{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted);padding:2px 0}
+.tax-mini-amt{font-variant-numeric:tabular-nums;font-weight:600;color:var(--ink)}
+.overdue-card{border-color:#ecc8c3;background:#fdf6f4;padding:14px 18px}
+.overdue-card .od-title{color:var(--red);font-weight:700}
+.od-item{display:flex;gap:8px;align-items:baseline;font-size:12.5px;padding:3px 0;flex-wrap:wrap}
+.od-days{color:var(--red);white-space:nowrap;font-weight:600}
+.alert-red{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#f9e8e5;border:1px solid #ecc8c3;color:var(--red);border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:13px}
+.compliance-card{background:var(--paper-2);border-color:var(--line-soft);padding:12px 18px}
+.onboard-card{background:linear-gradient(180deg,#fffdf7,#fff);border-color:#e8dfc9}
+.onboard-steps{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:10px}
+.onboard-step{display:flex;gap:8px;align-items:flex-start;font-size:12.5px}
+.onboard-num{width:20px;height:20px;border-radius:50%;background:var(--jade);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:11px;flex:0 0 20px;margin-top:1px}
+.drop-zone{border:1px dashed var(--line);text-align:center;padding:26px 20px;transition:border-color .15s,background .15s,box-shadow .15s}
+.drop-zone.drag-over{border-color:var(--jade);background:var(--jade-soft);box-shadow:0 0 0 3px rgba(37,107,81,.12)}
+.drop-notice{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;font-size:12.5px;color:var(--amber)}
+.tax-comps{margin-top:6px}
+.tax-comp{padding:10px 0;border-bottom:1px solid var(--line-soft)}
+.tax-comp:last-child{border-bottom:0}
+.tax-comp-head{display:flex;justify-content:space-between;gap:10px;align-items:baseline;font-size:13.5px}
+.tax-comp-amt{font-variant-numeric:tabular-nums;font-weight:600}
+.tax-comp-notes{font-size:12px;color:var(--muted);margin-top:3px;line-height:1.6}
+.ob-row.overdue{background:#fdf6f4;box-shadow:inset 3px 0 0 var(--red)}
+.ob-row.overdue .ob-detail{color:#9a5a54}
+.check-ico.na{background:var(--paper-2);color:var(--muted)}
+.check-main{flex:1;min-width:0}
+.check-action{margin-left:auto;white-space:nowrap;font-size:12.5px;align-self:center}
+.check-row.na .check-title{color:var(--muted)}
+.close-blockers{background:#fdf4f2;border:1px solid #ecc8c3;border-radius:10px;padding:10px 12px;margin:10px 0 4px}
+.close-blockers .blocker-title{color:var(--red);font-weight:600;margin-bottom:4px}
+.blocker-row{display:flex;gap:10px;justify-content:space-between;align-items:baseline;font-size:12.5px;padding:3px 0}
+.blocker-row a{white-space:nowrap}
+@media (max-width:760px){
+  .mobile-nav-btn{display:inline-flex}
+  .onboard-steps{grid-template-columns:1fr}
+  .stat .num.no-data{font-size:22px}
+}

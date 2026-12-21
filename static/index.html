@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>账房 · AI 记账</title>
 <link rel="stylesheet" href="/styles.css?v=1797778384800">
+<link rel="stylesheet" href="/styles-chat.css">
+<link rel="stylesheet" href="/styles-assistant.css">
 </head>
 <body>
 <div class="app">
@@ -27,6 +29,8 @@
 <div id="dsh-gate" class="hidden"><div class="gate-card"><div class="brand-mark gate-mark">账</div><h2>需要连接 DSH 操作员</h2><p class="muted small">账房已与 DSH 深度绑定：对话、办税、开票等一切 AI 能力都由 DSH 操作员完成，当前处于<b>未连接的兜底状态</b>，无法使用。正常情况下「AI 账房」App 会用服务端的 AI_LEDGER_DSH_URL 自动连接；自动连接失败时，请粘贴 DSH 启动时打印的入口地址（形如 http://127.0.0.1:41790/?token=…）。</p><div class="form-row gate-row"><input id="dsh-gate-url" class="form-input" placeholder="http://127.0.0.1:41790/?token=…"><button class="btn primary" data-act="dsh-gate-connect" id="dsh-gate-btn">连接</button></div><div class="row mt8"><button class="btn sm" data-act="dsh-gate-retry" id="dsh-gate-retry-btn">重试自动连接</button></div><div id="dsh-gate-err" class="tiny"></div></div></div>
 <div id="modal-root"></div>
 <div id="toast-root"></div>
+<script src="/glossary.js"></script>
+<script src="/assistant.js"></script>
 <script src="/dsh.js?v=1797778384800"></script>
 <script src="/app.js"></script>
 </body>

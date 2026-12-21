@@ -157,6 +157,22 @@ function closeModal(){ $('#modal-root').innerHTML = ''; }
 function buildNav(){
   $('#nav').innerHTML = NAV.map(n => '<a class="nav-item" data-view="' + n.key + '" href="' + n.href + '">' + ICONS[n.icon] + '<span>' + n.label + '</span><span class="nav-badge hidden" data-badge="' + n.key + '"></span></a>').join('');
 }
+function mobileNavHtml(){
+  return '<div class="pop-title">页面</div>' + NAV.map(n => '<a class="pop-item mobile-nav-item' + (n.key === S.view ? ' selected' : '') + '" href="' + n.href + '" role="menuitem" data-nav="' + n.key + '">' + ICONS[n.icon] + '<span class="grow">' + n.label + '</span>' + (n.key === S.view ? '<span class="check">' + ICONS.check + '</span>' : '') + '</a>').join('');
+}
+function ensureMobileNavBtn(){
+  if ($('#mobile-nav-btn')) return;
+  const tb = $('.topbar'); if (!tb) return;
+  const b = document.createElement('button');
+  b.type = 'button'; b.id = 'mobile-nav-btn'; b.className = 'mobile-nav-btn';
+  b.dataset.act = 'mobile-nav';
+  b.setAttribute('aria-haspopup', 'menu');
+  b.setAttribute('aria-expanded', 'false');
+  b.setAttribute('aria-label', '打开页面导航');
+  b.innerHTML = ICONS.list + '<span>页面</span>';
+  tb.insertBefore(b, tb.firstChild);
+}
+
 function updateNavBadge(){
   const b = $('[data-badge="chat"]');
   if (!b) return;
@@ -196,7 +212,7 @@ async function boot(){
     S.period = localStorage.getItem('ai-ledger-period') || S.boot.period;
     if (!(S.boot.periods || []).some(p => p.period === S.period)) S.period = S.boot.period;
     (S.boot.accounts || []).forEach(a => S.accounts.set(a.code, a));
-    buildNav(); buildPeriodSelect(); buildSideFoot();
+    buildNav(); buildPeriodSelect(); buildSideFoot(); ensureMobileNavBtn();
     applyBootAiChip();
     try { await Dsh.init(); } catch(e) { console.warn('DSH 初始化失败', e); }
     applyBootAiChip();
@@ -220,6 +236,7 @@ async function renderRoute(){
   const param = segs.slice(1).join('/');
   const prevView = S.view;
   S.view = view; S.param = param;
+  try { if (typeof popClose === 'function') popClose(); } catch(e) {}
   document.body.classList.toggle('chat-mode', view === 'chat');
   if (view !== 'chat') {
     if (S.chatTimer) { clearInterval(S.chatTimer); S.chatTimer = null; }
@@ -248,6 +265,10 @@ async function renderRoute(){
     else { location.hash = '#/today'; return; }
   } catch(e) {
     root.innerHTML = '<div class="card"><b>出错了：</b>' + esc(e.message) + '<div class="mt12"><button class="btn" onclick="location.reload()">刷新重试</button></div></div>';
+    return;
+  }
+  if (window.Assistant && typeof window.Assistant.onRoute === 'function') {
+    try { window.Assistant.onRoute(view); } catch(e) {}
   }
 }
 
@@ -277,28 +298,141 @@ function pickLine(pool){
   const all = pool.flatMap(g => g.lines);
   return all[Math.floor(Math.random() * all.length)];
 }
+/* ── 新手体验整改（ui-core）：日期 / 逾期 / 税额分项 / 为什么 / 首次引导 helpers ── */
+function periodMonthLabel(p){
+  const m = Number(String(p || S.period || '').slice(5, 7));
+  return (m || '') + ' 月';
+}
+function quarterOf(p){
+  const s = String(p || S.period || '');
+  const m = Number(s.slice(5, 7)) || 1;
+  return s.slice(0, 4) + 'Q' + Math.ceil(m / 3);
+}
+function mmdd(dateStr){ return String(dateStr || '').slice(5, 10); }
+function obOverdue(o){
+  if (!o) return false;
+  if (o.status === 'done' || o.status === 'skipped') return false;
+  if (o.is_overdue === true) return true;
+  if (o.is_overdue === false) return false;
+  const today = (S.boot && S.boot.today) || '';
+  return !!(today && o.due_at && o.due_at < today);
+}
+function obOverdueDays(o){
+  if (!obOverdue(o)) return 0;
+  if (typeof o.overdue_days === 'number' && o.overdue_days > 0) return o.overdue_days;
+  const today = (S.boot && S.boot.today) || '';
+  if (!today || !o.due_at) return 0;
+  const a = Date.parse(today + 'T00:00:00Z'), b = Date.parse(o.due_at + 'T00:00:00Z');
+  if (isNaN(a) || isNaN(b)) return 0;
+  return Math.max(0, Math.round((a - b) / 86400000));
+}
+function taxComponentsOf(obj){
+  if (obj && Array.isArray(obj.tax_components) && obj.tax_components.length) return obj.tax_components;
+  if (!obj || !obj.vat) return [];
+  const vat = obj.vat || {}, cit = obj.cit || {}, stamp = obj.stamp || {};
+  const city = Number(vat.city_tax_cents || 0);
+  return [
+    { key: 'vat', label: '增值税', cents: Number(vat.vat_cents || 0) },
+    { key: 'city_tax', label: '城市维护建设税', cents: city },
+    { key: 'surtax', label: '教育费附加及地方教育附加', cents: Number(vat.surtax_cents || 0) - city },
+    { key: 'cit', label: '企业所得税', cents: Number(cit.tax_cents || 0) },
+    { key: 'stamp', label: '印花税', cents: Number(stamp.total_cents || 0) }
+  ];
+}
+function taxComponentsSum(comps){ return (comps || []).reduce((s, c) => s + Number(c.cents || 0), 0); }
+function taxGroupRows(comps){
+  const sum = keys => (comps || []).filter(c => keys.includes(c.key)).reduce((s, c) => s + Number(c.cents || 0), 0);
+  const rows = [
+    { label: '增值税及附加', cents: sum(['vat', 'city_tax', 'surtax']) },
+    { label: '企业所得税', cents: sum(['cit']) },
+    { label: '印花税', cents: sum(['stamp']) }
+  ];
+  const known = ['vat', 'city_tax', 'surtax', 'cit', 'stamp'];
+  const other = (comps || []).filter(c => !known.includes(c.key)).reduce((s, c) => s + Number(c.cents || 0), 0);
+  if (other) rows.push({ label: '其他', cents: other });
+  return rows;
+}
+function whyLink(topic, fallbackHref){
+  if (window.Assistant && typeof window.Assistant.why === 'function') {
+    return '<button type="button" class="link link-btn" data-act="why-topic" data-topic="' + esc(topic) + '">为什么</button>';
+  }
+  return '<a class="link" href="' + fallbackHref + '">为什么</a>';
+}
+function onboardingHtml(){
+  try { if (localStorage.getItem('ai-ledger-onboarding-v1') === '1') return ''; } catch(e) {}
+  return '<div class="card onboard-card mt12" id="onboarding-card">' +
+    '<div class="row between"><b>第一次用账房？3 步上手</b><button type="button" class="btn sm ghost" data-act="onboarding-close">知道了</button></div>' +
+    '<div class="onboard-steps">' +
+      '<div class="onboard-step"><span class="onboard-num">1</span><div><b>看今天的数字</b><div class="tiny">三张卡：账上还有多少、本月赚了多少、本季估算应缴。</div></div></div>' +
+      '<div class="onboard-step"><span class="onboard-num">2</span><div><b>把发票拖进收件箱</b><div class="tiny">数电票 XML / OFD / PDF / JSON 拖到收件箱，确认提案后才入账。</div></div></div>' +
+      '<div class="onboard-step"><span class="onboard-num">3</span><div><b>月底来月结</b><div class="tiny">按清单逐项核对，确认后锁定当月账期。</div></div></div>' +
+    '</div></div>';
+}
+
+
 
 async function viewToday(root){
   const d = await api('/api/dashboard?period=' + S.period);
   S.dashboard = d; updateNavBadge();
-  const delta = d.month_profit_cents - d.prev_month_profit_cents;
-  let deltaTxt = '本月暂无新凭证';
-  if (d.month_profit_cents !== 0 || d.prev_month_profit_cents !== 0) deltaTxt = '比上月' + (delta >= 0 ? '多赚 ' : '少赚 ') + fmt(Math.abs(delta));
-  const next = d.next_obligation;
-  const nextTxt = next ? ('下一笔 ' + esc(next.due_at) + ' · ' + esc(next.title)) : '暂无待办';
+  const hasAct = d.has_activity === true;
+  const dataThrough = d.data_through || '';
+  // P0-1 空账期：0 不是「本月利润 0」，不显示「比上月多赚/少赚」
+  let profitNum, profitSub;
+  if (!hasAct) {
+    profitNum = '暂无数据';
+    profitSub = '本月还没有记账';
+  } else {
+    profitNum = fmt(d.month_profit_cents);
+    if (d.prev_has_activity === true) {
+      const delta = d.month_profit_cents - d.prev_month_profit_cents;
+      profitSub = '比上月' + (delta >= 0 ? '多赚 ' : '少赚 ') + fmt(Math.abs(delta));
+    } else {
+      profitSub = '上月没有记账，暂不比较';
+    }
+  }
+  const headline = !hasAct
+    ? greeting() + '，' + periodMonthLabel(S.period) + '还没有记账' + (dataThrough ? '（最新凭证 ' + mmdd(dataThrough) + '）' : '')
+    : (d.pending_count > 0
+      ? greeting() + '，今天有 ' + d.pending_count + ' 件事要你决定'
+      : greeting() + '，' + pickLine(zeroPendingLines));
   const pending = d.pending_proposals || [];
-  const pendingHtml = pending.length ? pending.map(p => '<div class="card decide-row"><div class="decide-main"><div class="decide-title">' + esc(p.title) + '</div><div class="decide-sub">' + esc(p.summary || '') + ' · 置信度 ' + confLabel(p.confidence) + ' · ' + statusLabel(p.status) + '</div></div><button class="btn primary" data-act="open-proposal" data-id="' + esc(p.id) + '">看提案</button></div>').join('') : '<div class="card empty">今天没有待你确认的事。说一句话，或把发票拖进来。</div>';
-  const headline = d.pending_count > 0
-    ? greeting() + '，今天有 ' + d.pending_count + ' 件事要你决定'
-    : greeting() + '，' + pickLine(zeroPendingLines);
-  root.innerHTML = '<h1 class="h1">' + headline + '</h1>' +
-    '<div class="quick-wrap"><input id="quick-input" placeholder="说一句话，或把发票拖进来…" autocomplete="off"><button class="send-btn" id="quick-send" title="发送">↑</button></div>' +
+  const pendingHtml = pending.length ? pending.map(p => '<div class="card decide-row"><div class="decide-main"><div class="decide-title">' + esc(p.title) + '</div><div class="decide-sub">' + esc(p.summary || '') + ' · 置信度 ' + confLabel(p.confidence) + ' · ' + statusLabel(p.status) + '</div></div><button class="btn primary" data-act="open-proposal" data-id="' + esc(p.id) + '">看提案</button></div>').join('') : '<div class="card empty">今天没有待你确认的事。说一句话，或去收件箱上传发票。</div>';
+  // P0-4 逾期不随账期消失：Today 首屏列前 3 条
+  const overdueList = Array.isArray(d.overdue) ? d.overdue : (d.next_obligation && obOverdue(d.next_obligation) ? [d.next_obligation] : []);
+  const overdueCount = typeof d.overdue_count === 'number' ? d.overdue_count : overdueList.length;
+  const overdueHtml = overdueCount > 0 ? '<div class="card overdue-card mt12" id="today-overdue">' +
+    '<div class="row between"><div class="od-title">' + overdueCount + ' 项已逾期</div><a class="small" href="#/tax">去税务页处理 →</a></div>' +
+    overdueList.slice(0, 3).map(o => '<div class="od-item"><span class="od-days">已逾期 ' + obOverdueDays(o) + ' 天</span><span>' + esc(o.title) + ' · 截止 ' + esc(o.due_at) + '</span></div>').join('') +
+    (overdueCount > overdueList.slice(0, 3).length ? '<div class="tiny">还有 ' + (overdueCount - overdueList.slice(0, 3).length) + ' 项，去税务页查看全部</div>' : '') +
+    '</div>' : '';
+  // P0-3 税额分项：本季估算应缴 = 各分项之和（含印花税）；字段未到位时回退 tax/summary 的分项
+  let taxComps = Array.isArray(d.tax_components) ? d.tax_components : [];
+  let taxQuarter = d.tax_quarter || '';
+  let taxDue = typeof d.tax_due_cents === 'number' ? d.tax_due_cents : 0;
+  if (!taxComps.length) {
+    try {
+      const ts = await api('/api/tax/summary?period=' + S.period);
+      const fb = taxComponentsOf(ts);
+      if (fb.length) { taxComps = fb; taxDue = taxComponentsSum(fb); }
+      if (!taxQuarter) taxQuarter = ts.quarter || '';
+    } catch(e) {}
+  }
+  if (!taxQuarter) taxQuarter = quarterOf(S.period);
+  const taxMiniHtml = taxGroupRows(taxComps).map(g => '<div class="tax-mini-row"><span>' + esc(g.label) + '</span><span class="tax-mini-amt">' + fmt(g.cents) + '</span></div>').join('');
+  // P1-10 合规事项单独一块（不塞进税卡）；逾期项叫「最早逾期」
+  const next = d.next_obligation;
+  const nextTxt = next ? ((obOverdue(next) ? '最早逾期 ' : '下一笔 ') + esc(next.due_at) + ' · ' + esc(next.title)) : '暂无待办';
+  root.innerHTML = '<h1 class="h1">' + headline + '</h1>' + overdueHtml + onboardingHtml() +
+    '<div class="quick-wrap mt12"><input id="quick-input" placeholder="说一句话，问账房…" autocomplete="off"><button class="send-btn" id="quick-send" title="发送">↑</button></div>' +
     '<div class="chips">' + ['华为云 12 月发票，帮我记一下','这个月要交什么税？','帮我月结','12 月工资还是 5000'].map(t => '<button class="chip" data-act="quick" data-text="' + esc(t) + '">' + esc(t) + '</button>').join('') + '</div>' +
     '<div class="stat-grid">' +
-      '<div class="card stat"><div class="stat-top"><span>账上还有</span><a class="link" href="#/reports">为什么</a></div><div class="num">' + fmt(d.cash_cents) + '</div><div class="stat-sub">银行存款 + 现金 · 截至 ' + esc(d.as_of) + '</div></div>' +
-      '<div class="card stat"><div class="stat-top"><span>这个月赚了多少</span><a class="link" href="#/reports">为什么</a></div><div class="num">' + fmt(d.month_profit_cents) + '</div><div class="stat-sub">' + deltaTxt + '</div></div>' +
-      '<div class="card stat"><div class="stat-top"><span>这个月要交多少税</span><a class="link" href="#/tax">为什么</a></div><div class="num">' + fmt(d.tax_due_cents) + '</div><div class="stat-sub">' + nextTxt + '</div></div>' +
+      '<div class="card stat"><div class="stat-top"><span>账上还有</span>' + whyLink('cash', '#/reports') + '</div><div class="num">' + fmt(d.cash_cents) + '</div><div class="stat-sub">库存现金 + 银行存款 + 其他货币资金 · ' + (dataThrough ? '截至 ' + esc(dataThrough) + '（最新凭证日）' : '暂无已过账凭证') + '</div></div>' +
+      '<div class="card stat"><div class="stat-top"><span>这个月赚了多少</span>' + whyLink('profit', '#/reports') + '</div><div class="num' + (hasAct ? '' : ' no-data') + '">' + profitNum + '</div><div class="stat-sub">' + profitSub + '</div></div>' +
+      '<div class="card stat"><div class="stat-top"><span>本季估算应缴（' + esc(taxQuarter) + '）</span>' + whyLink('tax', '#/tax') + '</div><div class="num">' + fmt(taxDue) + '</div>' +
+        (taxMiniHtml ? '<div class="tax-mini">' + taxMiniHtml + '</div>' : '') +
+        '<div class="stat-sub">估算，不等于申报表</div></div>' +
     '</div>' +
+    '<div class="card compliance-card mt12"><div class="row between"><div><div class="tiny">合规事项 · 不是税</div><div class="small">' + nextTxt + '</div></div><a class="small" href="#/tax">去税务页看全部 →</a></div></div>' +
     '<h2 class="h2">今天要你决定</h2>' + pendingHtml +
     '<div class="card briefing mt24"><div class="brief-label">每日简报</div><p>' + esc(d.briefing) + '</p></div>' +
     '<div class="section-row"><h2>最近入账</h2><a class="small" href="#/ledger/all">查看全部 ' + d.posted_count + ' 张凭证 →</a></div>' + voucherTable(d.recent_vouchers);
@@ -349,6 +483,50 @@ function voucherTable(vs){
 }
 
 /* ───────────────────────── 收件箱 ───────────────────────── */
+/* ── 收件箱拖拽 / 发票上传（P0-6）：发票文件走同一 uploadInvoiceFile，CSV/XLSX 不假装上传 ── */
+const INVOICE_EXTS = ['xml', 'ofd', 'pdf', 'json'];
+const SHEET_EXTS = ['csv', 'xlsx', 'xls'];
+function fileExt(name){
+  const s = String(name || '').toLowerCase();
+  const i = s.lastIndexOf('.');
+  return i >= 0 ? s.slice(i + 1) : '';
+}
+async function uploadInvoiceFile(file){
+  if (!file) return;
+  const st = $('#upload-status'); if (st) st.textContent = '正在解析 ' + file.name + ' …';
+  try {
+    const b64 = await readFileBase64(file);
+    const r = await api('/api/invoices/upload', { method:'POST', body:{ filename:file.name, mime:file.type || '', content_base64:b64 } });
+    if (r.duplicate) { toast('已存在（' + (r.duplicate_reason === 'same_file' ? '同一文件' : '同一发票号') + '），未重复入账', 'err'); }
+    else { toast('已解析并入档：' + (r.invoice ? r.invoice.invoice_no : '')); }
+    await renderRoute();
+  } catch(e) {
+    toast(e.message, 'err');
+    const st2 = $('#upload-status'); if (st2) st2.textContent = '解析失败：' + e.message;
+  }
+}
+function sheetDropNoticeHtml(files){
+  const names = files.map(f => esc(f.name)).join('、');
+  return '<div class="drop-notice">' + names + ' 是银行流水 / 工资表，不能当发票上传：' +
+    '<a class="btn sm" href="#/bank">去银行页导入流水</a><a class="btn sm" href="#/payroll">去工资页导入工资表</a></div>';
+}
+async function handleInboxDropFiles(files){
+  const invs = [], sheets = [], other = [];
+  files.forEach(f => {
+    const ext = fileExt(f.name);
+    if (INVOICE_EXTS.includes(ext)) invs.push(f);
+    else if (SHEET_EXTS.includes(ext)) sheets.push(f);
+    else other.push(f);
+  });
+  if (sheets.length) {
+    toast('CSV / XLSX 是流水或工资表：请到「银行」页导入流水，或「工资」页导入工资表', 'err');
+    const st = $('#upload-status'); if (st) st.innerHTML = sheetDropNoticeHtml(sheets);
+  }
+  if (other.length) toast('只支持发票文件 XML / OFD / PDF / JSON：' + other.map(f => f.name).join('、'), 'err');
+  for (const f of invs) await uploadInvoiceFile(f);
+  if (!invs.length && !sheets.length && !other.length) toast('没有可上传的文件', 'err');
+}
+
 async function viewInbox(root){
   const inv = await api('/api/invoices');
   const props = await api('/api/proposals');
@@ -356,9 +534,10 @@ async function viewInbox(root){
   const proposals = props.proposals || [];
   const open = proposals.filter(p => ['ready','needs_info','risky','blocked'].includes(p.status));
   const done = proposals.filter(p => ['posted','rejected'].includes(p.status)).slice(0,10);
-  const invHtml = invoices.length ? invoices.map(invoiceCard).join('') : '<div class="card empty">还没有发票。把数电票拖进来，或直接说一句话。</div>';
+  const invHtml = invoices.length ? invoices.map(invoiceCard).join('') : '<div class="card empty">还没有发票。把数电票拖到上面的虚线框，或直接说一句话。</div>';
   root.innerHTML = '<h1 class="h1">收件箱</h1>' +
-    '<div class="card" style="border-style:dashed;text-align:center;padding:26px 20px"><div class="strong">把数电票 / 银行流水 / 工资表拖到这里</div><div class="tiny mt8">支持 数电票 XML / OFD / PDF / JSON · 自动解析、查重、归档（SHA-256）· 生成提案需你确认后才入账</div>' +
+    '<div class="card drop-zone" id="invoice-drop"><div class="strong">把数电票拖到这里（XML / OFD / PDF / JSON）</div><div class="tiny mt8">自动解析、查重、归档（SHA-256）· 生成提案需你确认后才入账</div>' +
+    '<div class="tiny mt8">银行流水 CSV / 工资表 XLSX 不在这里上传，请用下面的按钮到对应页面导入</div>' +
     '<div class="row" style="justify-content:center;margin-top:12px"><label class="btn primary" style="display:inline-block;cursor:pointer">上传发票（XML / OFD / PDF / JSON）<input id="invoice-file" type="file" accept=".xml,.ofd,.pdf,.json" style="display:none"></label><a class="btn" href="#/bank">去银行页导入流水</a><a class="btn" href="#/payroll">去工资页导入工资表</a><button class="btn" data-act="reimburse-open">填报销单</button></div>' +
     '<div id="upload-status" class="tiny mt8"></div>' +
     '<div class="chips" style="justify-content:center;margin-bottom:0"><button class="chip" data-act="quick" data-text="华为云 12 月发票，帮我记一下">华为云 12 月发票，帮我记一下</button><button class="chip" data-act="quick" data-text="12 月工资还是 5000">12 月工资还是 5000</button></div></div>' +
@@ -369,15 +548,22 @@ async function viewInbox(root){
   if (fileEl) fileEl.addEventListener('change', async () => {
     const f = fileEl.files && fileEl.files[0];
     if (!f) return;
-    const st = $('#upload-status'); if (st) st.textContent = '正在解析 ' + f.name + ' …';
-    try {
-      const b64 = await readFileBase64(f);
-      const r = await api('/api/invoices/upload', { method:'POST', body:{ filename:f.name, mime:f.type || '', content_base64:b64 } });
-      if (r.duplicate) { toast('已存在（' + (r.duplicate_reason === 'same_file' ? '同一文件' : '同一发票号') + '），未重复入账', 'err'); }
-      else { toast('已解析并入档：' + (r.invoice ? r.invoice.invoice_no : '')); }
-      await renderRoute();
-    } catch(e) { toast(e.message, 'err'); if (st) st.textContent = '解析失败：' + e.message; }
+    fileEl.value = '';
+    await uploadInvoiceFile(f);
   });
+  const dz = $('#invoice-drop');
+  if (dz) {
+    dz.addEventListener('dragover', e => { e.preventDefault(); e.stopPropagation(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; dz.classList.add('drag-over'); });
+    dz.addEventListener('dragenter', e => { e.preventDefault(); e.stopPropagation(); dz.classList.add('drag-over'); });
+    dz.addEventListener('dragleave', e => { e.stopPropagation(); if (!dz.contains(e.relatedTarget)) dz.classList.remove('drag-over'); });
+    dz.addEventListener('drop', async e => {
+      e.preventDefault(); e.stopPropagation();
+      dz.classList.remove('drag-over');
+      const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+      if (!files.length) return;
+      await handleInboxDropFiles(files);
+    });
+  }
 }
 function readFileBase64(file){
   return new Promise((resolve, reject) => {
@@ -410,15 +596,48 @@ async function viewLedger(root){
   const all = data.vouchers || [];
   S.vouchers = all;
   const filter = S.ledgerFilter || 'all';
-  const list = filter === 'all' ? all : all.filter(v => v.status === filter);
   const posted = all.filter(v => v.status === 'posted').length, reversed = all.filter(v => v.status === 'reversed').length;
+  const q0 = S.ledgerQuery || '';
+  const statusRows = () => filter === 'all' ? all : all.filter(v => v.status === filter);
+  const haystack = v => {
+    const lines = v.lines || [];
+    const amounts = [];
+    const addAmt = c => { const n = Math.abs(Number(c || 0)); if (!n) return; amounts.push(fmt(n), (n / 100).toFixed(2), String(n / 100).replace(/\B(?=(\d{3})+(?!\d))/g, ',')); };
+    addAmt(lines.reduce((s, l) => s + (l.debit_cents || 0), 0));
+    lines.forEach(l => { addAmt(l.debit_cents); addAmt(l.credit_cents); });
+    return [v.no, v.summary, v.date, v.status, v.source, lines.map(l => [l.account, l.account_name, l.memo, l.aux].filter(Boolean).join(' ')).join(' '), amounts.join(' ')].join(' ').toLowerCase();
+  };
+  const matches = (v, q) => {
+    const tokens = String(q || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!tokens.length) return true;
+    const raw = haystack(v);
+    const compact = raw.replace(/[,\s¥￥]/g, '');
+    return tokens.every(t => raw.indexOf(t) >= 0 || compact.indexOf(t.replace(/[,\s¥￥]/g, '')) >= 0);
+  };
   root.innerHTML = '<h1 class="h1">账本</h1>' +
     '<div class="row between" style="margin-bottom:12px"><div class="row">' +
       (allPeriods ? '<a class="chip" href="#/ledger">只看本期</a>' : '<a class="chip" href="#/ledger/all">全部期间</a>') +
       '<button class="chip ' + (filter === 'all' ? 'active' : '') + '" data-act="ledger-filter" data-filter="all">全部 ' + all.length + '</button>' +
       '<button class="chip ' + (filter === 'posted' ? 'active' : '') + '" data-act="ledger-filter" data-filter="posted">已过账 ' + posted + '</button>' +
       '<button class="chip ' + (filter === 'reversed' ? 'active' : '') + '" data-act="ledger-filter" data-filter="reversed">已冲销 ' + reversed + '</button>' +
-    '</div><div class="tiny">已过账不可改；只能冲销 + 更正 · 审计链可验证</div></div>' + voucherTable(list);
+    '</div><div class="tiny">已过账不可改；只能冲销 + 更正 · 审计链可验证</div></div>' +
+    '<div class="ledger-tools"><div class="ledger-search">' + ICONS.search + '<input id="ledger-search" class="form-input" type="search" autocomplete="off" aria-label="搜索凭证" placeholder="搜索摘要 / 金额 / 科目 / 凭证号" value="' + esc(q0) + '"></div><button type="button" class="btn sm" id="ledger-clear">清空</button><span id="ledger-count" class="tiny"></span></div>' +
+    '<div id="ledger-table"></div>';
+  const input = $('#ledger-search');
+  const renderList = q => {
+    const base = statusRows();
+    const list = base.filter(v => matches(v, q));
+    const box = $('#ledger-table');
+    if (box) box.innerHTML = list.length ? voucherTable(list) : (String(q || '').trim() ? '<div class="card empty">没有找到匹配「' + esc(String(q).trim()) + '」的凭证。<div class="tiny mt8">可以换一个关键词，或点搜索框旁的「清空」。</div></div>' : voucherTable(list));
+    const cnt = $('#ledger-count');
+    if (cnt) cnt.textContent = String(q || '').trim() ? ('找到 ' + list.length + ' / ' + base.length + ' 张') : ('共 ' + base.length + ' 张');
+    const clear = $('#ledger-clear');
+    if (clear) clear.disabled = !String(q || '').trim();
+  };
+  if (input) input.addEventListener('input', function(){ S.ledgerQuery = input.value; renderList(input.value); });
+  const clear = $('#ledger-clear');
+  if (clear) clear.addEventListener('click', function(){ if (!input) return; input.value = ''; S.ledgerQuery = ''; renderList(''); input.focus(); });
+  renderList(q0);
 }
 
 async function openVoucherModal(id){
@@ -445,11 +664,27 @@ async function viewReports(root){
   const budget = await api('/api/budget?period=' + S.period);
   S.statements = st;
   const is = st.income_statement, bs = st.balance_sheet, tb = st.trial_balance, cf = st.cash_flow, prev = st.prev_income_statement;
-  let explain = '上月无数据，无法比较。';
-  if (prev) {
-    const fields = [['营业收入','revenue_cents'],['营业成本','operating_cost_cents'],['管理费用','admin_expense_cents'],['财务费用','finance_expense_cents'],['销售费用','selling_expense_cents'],['税金及附加','taxes_and_surcharges_cents']];
-    const diffs = fields.map(f => ({n:f[0], d: is[f[1]] - prev[f[1]]})).filter(x => x.d !== 0).sort((a,b) => Math.abs(b.d) - Math.abs(a.d)).slice(0,3);
-    explain = diffs.length ? '较上月：' + diffs.map(x => x.n + ' ' + fmtSigned(x.d)).join('、') + '。' : '本月与上月各科目无变化。';
+  let dash = (S.dashboard && S.dashboard.period === S.period) ? S.dashboard : null;
+  if (!dash || typeof dash.has_activity !== 'boolean') {
+    try { dash = await api('/api/dashboard?period=' + S.period); } catch(e) {}
+  }
+  let hasActivity;
+  if (dash && typeof dash.has_activity === 'boolean') hasActivity = dash.has_activity;
+  else if (dash && typeof dash.voucher_count === 'number') hasActivity = dash.voucher_count > 0;
+  else {
+    try { const vd = await api('/api/vouchers?period=' + S.period + '&limit=500'); hasActivity = (vd.vouchers || []).some(v => v.status === 'posted'); }
+    catch(e) { hasActivity = !!((is.revenue_lines || []).length || (is.expense_lines || []).length || (cf.rows || []).length); }
+  }
+  let explain = '', explainExtra = '';
+  if (hasActivity) {
+    explain = '上月无数据，无法比较。';
+    if (prev) {
+      const fields = [['营业收入','revenue_cents'],['营业成本','operating_cost_cents'],['管理费用','admin_expense_cents'],['财务费用','finance_expense_cents'],['销售费用','selling_expense_cents'],['税金及附加','taxes_and_surcharges_cents']];
+      const diffs = fields.map(f => ({n:f[0], d: is[f[1]] - prev[f[1]]})).filter(x => x.d !== 0).sort((a,b) => Math.abs(b.d) - Math.abs(a.d)).slice(0,3);
+      explain = diffs.length ? '较上月：' + diffs.map(x => x.n + ' ' + fmtSigned(x.d)).join('、') + '。' : '本月与上月各科目无变化。';
+      const zeroed = fields.map(f => ({n:f[0], v:prev[f[1]]})).filter(x => x.v > 0 && is[fields.find(f => f[0] === x.n)[1]] === 0);
+      if (zeroed.length) explainExtra = zeroed.map(x => '上月' + x.n + ' ' + fmt(x.v) + '，本月为 0，并非本月发生额').join('；') + '。';
+    }
   }
   const tab = S.reportTab || 'pl';
   let panel = '';
@@ -472,8 +707,12 @@ async function viewReports(root){
       (cf.rows.length ? '<div class="table-wrap mt12"><table class="table"><thead><tr><th>类别（对方科目）</th><th>方向</th><th class="right">金额</th></tr></thead><tbody>' + cf.rows.map(r => '<tr><td>' + esc(r.category) + '</td><td>' + (r.direction === 'in' ? '<span class="badge jade">流入</span>' : '<span class="badge">流出</span>') + '</td><td class="right num">' + fmt(r.amount_cents) + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="card empty mt12">本期没有现金类科目变动。</div>');
   }
   const tabs = [['pl','利润表'],['bs','资产负债表'],['tb','试算平衡'],['cf','现金流量表']].map(t => '<button class="tab ' + (tab === t[0] ? 'active' : '') + '" data-act="report-tab" data-tab="' + t[0] + '">' + t[1] + '</button>').join('');
+  const monthTxt = Number(S.period.slice(5, 7)) + ' 月';
+  const explainHtml = hasActivity
+    ? '<div class="small"><span class="badge jade">AI 解释</span> <span class="muted">' + esc(explain) + '</span>' + (explainExtra ? ' <span class="muted">' + esc(explainExtra) + '</span>' : '') + '</div>'
+    : '<div class="small report-empty"><span class="badge amber">本月提示</span> <span>' + esc(monthTxt) + '还没有凭证，本月报表暂无数据。</span><div class="tiny mt8">本月净利润和各项费用暂为 ¥0.00；记一笔凭证或导入流水后，这里会自动更新。' + (prev ? '上月报表仅作历史对比，不代表本月发生额。' : '') + '</div></div>';
   root.innerHTML = '<h1 class="h1">报表</h1>' +
-    '<div class="card"><div class="row between"><div><div class="tiny">' + periodLabel(S.period) + ' · 小企业会计准则</div><div style="font-size:21px;font-weight:700;margin-top:4px">本月净利润 ' + fmt(is.net_profit_cents) + '</div></div><div class="right"><div class="tiny">本年累计净利润</div><div class="strong num" style="font-size:18px">' + fmt(st.ytd_net_profit_cents) + '</div></div></div><div class="divider"></div><div class="small"><span class="badge jade">AI 解释</span> <span class="muted">' + esc(explain) + '</span></div></div>' +
+    '<div class="card"><div class="row between"><div><div class="tiny">' + periodLabel(S.period) + ' · 小企业会计准则</div><div style="font-size:21px;font-weight:700;margin-top:4px">本月净利润 ' + fmt(is.net_profit_cents) + '</div></div><div class="right"><div class="tiny">本年累计净利润</div><div class="strong num" style="font-size:18px">' + fmt(st.ytd_net_profit_cents) + '</div></div></div><div class="divider"></div>' + explainHtml + '</div>' +
     '<div class="tabbar">' + tabs + '</div><div class="panel">' + panel + '</div>' + budgetHtml(budget);
 }
 function budgetHtml(b){
@@ -483,11 +722,35 @@ function budgetHtml(b){
 }
 
 /* ───────────────────────── 税务 ───────────────────────── */
+function obligationPendingVerify(o){ return !!(o && o.status === 'done' && /未见回执|待核验/.test(o.note || '')); }
+function obligationIsFiling(o){
+  const code = String((o && (o.code || o.id)) || '').split(':')[0];
+  return ['vat', 'cit', 'iit', 'social', 'fs', 'stamp'].includes(code);
+}
+function obligationBadge(o){
+  if (o.status === 'done') return obligationPendingVerify(o)
+    ? '<span class="badge amber">已标记完成 · 待核验</span>'
+    : '<span class="badge jade">已完成</span>';
+  if (o.status === 'skipped') return '<span class="badge">已跳过</span>';
+  if (obOverdue(o)) return '<span class="badge red">已逾期 ' + obOverdueDays(o) + ' 天</span>';
+  if (o.status === 'doing') return '<span class="badge blue">进行中</span>';
+  return '<span class="badge amber">待办</span>';
+}
+function sortObligations(list){
+  return (list || []).slice().sort((a, b) => {
+    const ao = obOverdue(a) ? 0 : 1, bo = obOverdue(b) ? 0 : 1;
+    if (ao !== bo) return ao - bo;
+    return String(a.due_at || '').localeCompare(String(b.due_at || ''));
+  });
+}
+
 function obligationRow(o){
-  const stLabel = {pending:'待办', doing:'进行中', done:'已完成', skipped:'已跳过'}[o.status] || o.status;
-  const cls = o.status === 'done' ? 'jade' : (o.status === 'skipped' ? '' : 'amber');
-  const btn = o.status === 'done' ? '<button class="btn sm" data-act="obligation" data-id="' + esc(o.id) + '" data-status="pending">重新打开</button>' : '<button class="btn sm" data-act="obligation" data-id="' + esc(o.id) + '" data-status="done">标记完成</button>';
-  return '<div class="ob-row"><div class="decide-main"><div class="ob-title">' + esc(o.title) + ' <span class="badge ' + cls + '">' + stLabel + '</span></div><div class="ob-detail">截止 ' + esc(o.due_at) + ' · ' + esc(o.system || '') + ' · ' + esc(o.detail || '') + (o.note ? ' · ' + esc(o.note.slice(0,80)) : '') + '</div></div><div class="row"><button class="btn sm" data-act="packet" data-obligation="' + esc(o.id) + '">申报包</button>' + btn + '</div></div>';
+  const od = obOverdue(o);
+  const btn = o.status === 'done'
+    ? '<button class="btn sm" data-act="obligation" data-id="' + esc(o.id) + '" data-status="pending">重新打开</button>'
+    : '<button class="btn sm" data-act="obligation" data-id="' + esc(o.id) + '" data-status="done">标记完成</button>';
+  const packetLabel = obligationIsFiling(o) ? '申报包' : '办理清单';
+  return '<div class="ob-row' + (od ? ' overdue' : '') + '"' + (od ? ' data-overdue="1"' : '') + '><div class="decide-main"><div class="ob-title">' + esc(o.title) + ' ' + obligationBadge(o) + '</div><div class="ob-detail">截止 ' + esc(o.due_at) + ' · ' + esc(o.system || '') + ' · ' + esc(o.detail || '') + (o.note ? ' · ' + esc(o.note.slice(0, 80)) : '') + '</div></div><div class="row"><button class="btn sm" data-act="packet" data-obligation="' + esc(o.id) + '">' + packetLabel + '</button>' + btn + '</div></div>';
 }
 async function viewTax(root){
   let q = '/api/tax/summary?period=' + S.period;
@@ -495,30 +758,54 @@ async function viewTax(root){
   if (S.taxOverride.unissued) q += '&unissued_cents=' + S.taxOverride.unissued;
   const t = await api(q);
   S.tax = t;
-  const vat = t.vat;
+  const vat = t.vat || {};
+  const hasContractComps = Array.isArray(t.tax_components) && t.tax_components.length > 0;
+  const comps = taxComponentsOf(t);
+  const taxDue = (hasContractComps && typeof t.tax_due_cents === 'number') ? t.tax_due_cents : (comps.length ? taxComponentsSum(comps) : Number(t.tax_due_cents || 0));
+  const compByKey = {};
+  comps.forEach(c => { compByKey[c.key] = c; });
+  const amt = key => compByKey[key] ? fmt(compByKey[key].cents) : '—';
+  const compHtml = comps.map(c => {
+    const cnotes = Array.isArray(c.notes) ? c.notes : [];
+    const pids = Array.isArray(c.policy_ids) ? c.policy_ids : [];
+    const chips = pids.map(id => { const p = policyById(id); return p ? '<span class="ev-chip" title="' + esc(p.article || '') + '">' + esc(p.doc_no) + '</span>' : ''; }).join(' ');
+    return '<div class="tax-comp"><div class="tax-comp-head"><b>' + esc(c.label || c.key) + '</b><span class="tax-comp-amt">' + fmt(c.cents) + '</span></div>' +
+      (cnotes.length ? '<div class="tax-comp-notes">' + cnotes.map(esc).join('<br>') + '</div>' : '') +
+      (chips ? '<div class="tax-comp-notes">' + chips + '</div>' : '') + '</div>';
+  }).join('');
   const ob = t.obligations || [];
-  const current = ob.filter(o => !['done','skipped'].includes(o.status));
+  const current = sortObligations(ob.filter(o => !['done','skipped'].includes(o.status)));
   const past = ob.filter(o => ['done','skipped'].includes(o.status));
+  const overdueList = Array.isArray(t.overdue) ? t.overdue : ob.filter(obOverdue);
+  const overdueCount = typeof t.overdue_count === 'number' ? t.overdue_count : overdueList.length;
   const next = current[0];
-  const nextTxt = next ? ('下一笔：' + esc(next.title) + ' · 截止 ' + esc(next.due_at)) : '暂无待办';
+  const nextTxt = next ? ((obOverdue(next) ? '最早逾期：' : '下一笔：') + esc(next.title) + ' · 截止 ' + esc(next.due_at)) : '暂无待办';
   const pols = t.policies || [];
+  const allNotes = Array.isArray(t.notes) ? t.notes : [];
+  const vatNotes = (vat.notes || []).filter(n => !allNotes.includes(n));
   root.innerHTML = '<h1 class="h1">税务</h1><div class="sub" style="margin:-8px 0 14px">' + esc(S.boot.company.region) + ' · 小规模纳税人 · ' + periodLabel(S.period) + ' · 按季申报</div>' +
+    (overdueCount > 0 ? '<div class="alert-red" id="tax-overdue-banner"><b>' + overdueCount + ' 项已逾期</b><span>已置顶在「本月要做的事」，请尽快处理。</span></div>' : '') +
     '<div class="grid-2"><div>' +
-      '<div class="card tax-big"><div class="tiny">这个月要交多少税（' + esc(t.quarter) + ' 估算）</div><div class="num">' + fmt(t.tax_due_cents) + '</div><div class="small muted">按已录入数据估算 · ' + nextTxt + '</div></div>' +
-      '<h2 class="h2">本月要做的事</h2><div class="ob-list">' + (current.length ? current.map(obligationRow).join('') : '<div class="empty">本月没有待办义务。</div>') + '</div>' +
+      '<div class="card tax-big"><div class="tiny">本季估算应缴（' + esc(t.quarter || quarterOf(S.period)) + '）</div><div class="num">' + fmt(taxDue) + '</div><div class="small muted">按已录入数据估算 · 估算，不等于申报表</div>' +
+        '<div class="tax-comps mt12">' + compHtml + '</div>' +
+        '<div class="tiny mt8">合计 ' + fmt(taxDue) + ' = 以上 ' + comps.length + ' 项之和' + (t.tax_due_consistent === false ? ' · <span style="color:var(--red)">分项合计与应缴不一致，请核对</span>' : '') + '</div>' +
+      '</div>' +
+      '<div class="section-row"><h2>本月要做的事</h2><span class="tiny">' + nextTxt + '</span></div><div class="ob-list">' + (current.length ? current.map(obligationRow).join('') : '<div class="empty">本月没有待办义务。</div>') + '</div>' +
       '<h2 class="h2">上期回执</h2><div class="ob-list">' + (past.length ? past.map(obligationRow).join('') : '<div class="empty">暂无已完成记录。</div>') + '</div>' +
     '</div><div>' +
       '<div class="card"><h3 class="h3">已核定税种</h3>' +
-        '<div class="kv"><span>增值税 · 小规模 · 按季</span><span class="v tiny">1%</span></div>' +
-        '<div class="kv"><span>城市维护建设税 · 减半</span><span class="v tiny">7% × 50%</span></div>' +
-        '<div class="kv"><span>教育费附加 · 季度≤30万免征</span><span class="v tiny">3% + 2%</span></div>' +
-        '<div class="kv"><span>企业所得税 · 小型微利</span><span class="v tiny">实际 5%</span></div>' +
-        '<div class="kv"><span>个人所得税 · 工资薪金</span><span class="v tiny">累计预扣</span></div>' +
-        '<div class="kv"><span>印花税</span><span class="v tiny">0.03% / 0.025%</span></div>' +
+        '<div class="kv"><span>增值税 · 小规模 · 按季</span><span class="v"><span class="num">' + amt('vat') + '</span> <span class="tiny">1%</span></span></div>' +
+        '<div class="kv"><span>城市维护建设税 · 减半</span><span class="v"><span class="num">' + amt('city_tax') + '</span> <span class="tiny">7% × 50%</span></span></div>' +
+        '<div class="kv"><span>教育费附加 · 季度≤30万免征</span><span class="v"><span class="num">' + amt('surtax') + '</span> <span class="tiny">3% + 2%</span></span></div>' +
+        '<div class="kv"><span>企业所得税 · 小型微利</span><span class="v"><span class="num">' + amt('cit') + '</span> <span class="tiny">实际 5%</span></span></div>' +
+        '<div class="kv"><span>个人所得税 · 工资薪金</span><span class="v"><span class="tiny">随工资预扣</span></span></div>' +
+        '<div class="kv"><span>印花税</span><span class="v"><span class="num">' + amt('stamp') + '</span> <span class="tiny">0.03% / 0.025%</span></span></div>' +
       '</div>' +
-      '<div class="card"><h3 class="h3">AI 解释 · 为什么是 ' + fmt(vat.total_tax_cents) + '？</h3><div class="small">' + vat.notes.map(esc).join('<br>') + '</div>' +
-        '<div class="divider"></div><div class="tiny">本季销售额 ' + fmt(t.sales_cents) + '（普票 ' + fmt(t.general_cents) + ' · 专票 ' + fmt(t.special_cents) + ' · 未开票 ' + fmt(t.unissued_cents) + '）</div>' +
-        '<div class="tiny mt8">企业所得税（累计利润口径）' + fmt(t.cit.tax_cents) + ' · ' + esc((t.cit.notes || [])[0] || '') + '</div>' +
+      '<div class="card"><h3 class="h3">税额分项 · 为什么是 ' + fmt(taxDue) + '？</h3>' +
+        (vatNotes.length ? '<div class="small">' + vatNotes.map(esc).join('<br>') + '</div><div class="divider"></div>' : '') +
+        '<div class="tiny">本季销售额 ' + fmt(t.sales_cents) + '（普票 ' + fmt(t.general_cents) + ' · 专票 ' + fmt(t.special_cents) + ' · 未开票 ' + fmt(t.unissued_cents) + '）</div>' +
+        '<div class="tiny mt8">企业所得税（累计利润口径）' + fmt((t.cit || {}).tax_cents) + ' · ' + esc(((t.cit || {}).notes || [])[0] || '') + '</div>' +
+        (allNotes.length ? '<div class="tiny mt8">' + allNotes.map(esc).join('<br>') + '</div>' : '') +
         '<div class="mt8">' + (vat.policy_ids || []).map(id => { const p = policyById(id); return p ? '<span class="ev-chip" title="' + esc(p.article) + '">' + esc(p.doc_no) + '</span>' : ''; }).join(' ') + '</div>' +
       '</div>' +
       '<div class="card"><h3 class="h3">重算：专票 / 未开票销售额（元）</h3><div class="form-row"><input id="tax-special" class="form-input" type="number" step="0.01" min="0" value="' + (t.special_cents / 100).toFixed(2) + '" placeholder="专票销售额"><input id="tax-unissued" class="form-input" type="number" step="0.01" min="0" value="' + (t.unissued_cents / 100).toFixed(2) + '" placeholder="未开票销售额"></div><div class="form-row"><button class="btn" data-act="tax-recalc">重新估算</button><span class="tiny" style="align-self:center">不修改账本，仅重算估算</span></div></div>' +
@@ -528,18 +815,38 @@ async function viewTax(root){
 }
 
 /* ───────────────────────── 月结 ───────────────────────── */
+function checkState(it){
+  if (it.state === 'ok' || it.state === 'fail' || it.state === 'na') return it.state;
+  if (it.ok === true) return 'ok';
+  if (it.ok === false) return 'fail';
+  return 'na';
+}
+const CHECK_ACTION_HREF = { ledger: '#/ledger', proposals: '#/inbox', inbox: '#/inbox', tax: '#/tax', bank: '#/bank' };
+function checkActionHref(it){ return (it && it.action && CHECK_ACTION_HREF[it.action]) || ''; }
 function checkRow(it){
-  const ico = it.ok === true ? '<span class="check-ico ok">✓</span>' : (it.ok === false ? '<span class="check-ico bad">!</span>' : '<span class="check-ico">—</span>');
-  return '<div class="check-row">' + ico + '<div><div class="check-title">' + esc(it.title) + '</div><div class="check-detail">' + esc(it.detail) + '</div></div></div>';
+  const st = checkState(it);
+  const ico = st === 'ok' ? '<span class="check-ico ok">✓</span>' : (st === 'fail' ? '<span class="check-ico bad">!</span>' : '<span class="check-ico na">—</span>');
+  const href = checkActionHref(it);
+  const act = href ? '<a class="check-action" href="' + href + '">去处理 →</a>' : '';
+  return '<div class="check-row ' + st + '">' + ico + '<div class="check-main"><div class="check-title">' + esc(it.title) + '</div><div class="check-detail">' + esc(it.detail) + '</div></div>' + act + '</div>';
 }
 async function viewClose(root){
   const c = await api('/api/close/checklist?period=' + S.period);
+  S.closeChecklist = c;
   const st = await api('/api/statements?period=' + S.period);
   const is = st.income_statement, bs = st.balance_sheet;
   const closed = c.status === 'closed';
+  const items = c.items || [];
+  const blockers = Array.isArray(c.blockers) ? c.blockers : items.filter(it => checkState(it) === 'fail');
+  const canClose = c.can_close === true;
+  const blockersHtml = (!closed && blockers.length) ? '<div class="close-blockers" id="close-blockers"><div class="blocker-title">还有 ' + blockers.length + ' 项未完成，不能结账</div>' +
+    blockers.map(it => {
+      const href = checkActionHref(it);
+      return '<div class="blocker-row"><span>· ' + esc(it.title) + (it.detail ? '：' + esc(it.detail) : '') + '</span>' + (href ? '<a href="' + href + '">去处理 →</a>' : '') + '</div>';
+    }).join('') + '</div>' : '';
   root.innerHTML = '<h1 class="h1">月结</h1><div class="sub" style="margin:-8px 0 14px">' + periodLabel(S.period) + ' · ' + (closed ? '已结账' : '待结账') + '</div>' +
-    '<div class="grid-2"><div class="card"><h3 class="h3">结账检查清单</h3>' + c.items.map(checkRow).join('') + '<div class="divider"></div>' +
-      '<div class="row between"><div class="tiny">结账后期间锁定，不能过账；重开需填写原因并留痕。</div>' + (closed ? '<button class="btn" data-act="reopen-period">重开期间</button>' : '<button class="btn primary" data-act="close-period" ' + (c.can_close ? '' : 'disabled') + '>一键结账</button>') + '</div></div>' +
+    '<div class="grid-2"><div class="card"><h3 class="h3">结账检查清单</h3>' + blockersHtml + items.map(checkRow).join('') + '<div class="divider"></div>' +
+      '<div class="row between"><div class="tiny">结账后期间锁定，不能过账；重开需填写原因并留痕。' + (!closed && !canClose ? '<br>先处理上面未完成项，按钮才能点。' : '') + '</div>' + (closed ? '<button class="btn" data-act="reopen-period">重开期间</button>' : '<button class="btn primary" data-act="close-period" ' + (canClose ? '' : 'disabled') + '>一键结账</button>') + '</div></div>' +
     '<div class="card"><h3 class="h3">月结后数字</h3>' +
       '<div class="kv"><span>本月净利润</span><span class="v">' + fmt(is.net_profit_cents) + '</span></div>' +
       '<div class="kv"><span>本年累计净利润</span><span class="v">' + fmt(st.ytd_net_profit_cents) + '</span></div>' +
@@ -616,7 +923,19 @@ document.addEventListener('click', function(e){
 
 function periodMenuHtml(){
   const list = (S.boot.periods || []).slice().sort(function(a, b){ return a.period < b.period ? 1 : -1; });
-  return '<div class="pop-title">账套期间</div>' + list.map(function(p){
+  const today = String((S.boot && S.boot.today) || '');
+  const thisMonth = /^\d{4}-\d{2}/.test(today) ? today.slice(0, 7) : (S.period || '');
+  let lastMonth = '';
+  if (/^\d{4}-\d{2}$/.test(thisMonth)) {
+    const d = new Date(Number(thisMonth.slice(0, 4)), Number(thisMonth.slice(5, 7)) - 1, 1);
+    d.setMonth(d.getMonth() - 1);
+    lastMonth = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  }
+  const quick = (thisMonth || lastMonth) ? '<div class="period-quick">' +
+    (thisMonth ? '<button type="button" class="pop-item period-quick-btn' + (thisMonth === S.period ? ' selected' : '') + '" data-act="period-pick" data-period="' + esc(thisMonth) + '" role="menuitemradio" aria-checked="' + (thisMonth === S.period ? 'true' : 'false') + '"><span class="grow">本月<span class="pop-sub">' + esc(periodLabel(thisMonth)) + '</span></span>' + (thisMonth === S.period ? '<span class="check">' + ICONS.check + '</span>' : '') + '</button>' : '') +
+    (lastMonth ? '<button type="button" class="pop-item period-quick-btn' + (lastMonth === S.period ? ' selected' : '') + '" data-act="period-pick" data-period="' + esc(lastMonth) + '" role="menuitemradio" aria-checked="' + (lastMonth === S.period ? 'true' : 'false') + '"><span class="grow">上月<span class="pop-sub">' + esc(periodLabel(lastMonth)) + '</span></span>' + (lastMonth === S.period ? '<span class="check">' + ICONS.check + '</span>' : '') + '</button>' : '') +
+  '</div><div class="period-quick-divider"></div>' : '';
+  return '<div class="pop-title">账套期间</div>' + quick + list.map(function(p){
     const sel = p.period === S.period;
     return '<button type="button" class="pop-item' + (sel ? ' selected' : '') + '" data-act="period-pick" data-period="' + esc(p.period) + '" role="menuitemradio" aria-checked="' + (sel ? 'true' : 'false') + '">' +
       '<span class="grow">' + periodLabel(p.period) + (p.status === 'closed' ? '<span class="pop-sub">已结账</span>' : '') + '</span>' +
@@ -1156,11 +1475,20 @@ async function viewSettings(root){
   const aiCard = '';
   const c = S.boot.company;
   const bkList = (bks.backups || []).slice(0,10).map(b => '<div class="kv"><span class="tiny">' + esc(b.file) + ' · ' + (b.size_bytes/1024).toFixed(1) + ' KB' + (b.manifest && b.manifest.counts ? ' · 凭证 ' + b.manifest.counts.vouchers : '') + '</span><button class="btn sm" data-act="backup-restore" data-file="' + esc(b.file) + '">恢复</button></div>').join('') || '<div class="tiny">还没有备份。</div>';
-  const backupCard = '<div class="card"><h3 class="h3">备份 / 恢复 / 导出</h3><div class="row"><button class="btn primary" data-act="backup-create">立即备份</button><a class="btn" href="/api/export?format=json" target="_blank">导出 JSON</a><a class="btn" href="/api/export?format=beancount" target="_blank">导出 Beancount</a><a class="btn" href="/api/export?format=csv" target="_blank">导出 CSV(zip)</a></div><div class="mt12">' + bkList + '</div><div class="row mt12"><button class="btn" data-act="eval-run">运行 100 条 AI 评测（离线规则）</button><button class="btn" data-act="eval-llm-run">用模型跑 21 条分类评测</button><span id="eval-result" class="tiny"></span><span id="eval-llm-result" class="tiny"></span></div><div class="tiny mt8">备份 = 一致性 DB 快照 + manifest（sha256/计数/审计链）+ data/*.json；恢复前自动再做一份 pre-restore 备份。</div></div>';
+  const backupCard = '<div class="card"><h3 class="h3">备份 / 恢复 / 导出</h3><div class="row"><button class="btn primary" data-act="backup-create">立即备份</button><a class="btn" href="/api/export?format=json" target="_blank">导出 JSON</a><a class="btn" href="/api/export?format=beancount" target="_blank">导出 Beancount</a><a class="btn" href="/api/export?format=csv" target="_blank">导出 CSV(zip)</a></div><div class="mt12">' + bkList + '</div><div class="tiny mt8">备份 = 一致性 DB 快照 + manifest（sha256/计数/审计链）+ data/*.json；恢复前自动再做一份 pre-restore 备份。</div></div>';
   const cats = [['asset','资产类'],['liability','负债类'],['equity','所有者权益类'],['cost','成本类'],['profit_loss','损益类']];
   const acctGroups = cats.map(([k,label]) => { const list = (S.boot.accounts || []).filter(a => a.category === k); return '<details class="fold mt8"><summary>' + label + ' · ' + list.length + ' 个</summary><div class="table-wrap mt8"><table class="table"><thead><tr><th>代码</th><th>名称</th><th>方向</th><th>启用</th></tr></thead><tbody>' + list.map(a => '<tr><td class="mono">' + esc(a.code) + '</td><td>' + esc(a.name) + '</td><td>' + (a.normal_balance === 'debit' ? '借' : '贷') + '</td><td>' + (a.is_active ? '✓' : '—') + '</td></tr>').join('') + '</tbody></table></div></details>'; }).join('');
   const evHtml = (ev.events || []).map(e => '<div class="kv"><span class="tiny">' + esc(e.at) + ' · ' + esc(e.actor) + ' · ' + esc(e.action) + ' · ' + esc(e.entity) + ' ' + esc(e.entity_id) + '</span><span class="mono tiny">' + esc((e.hash || '').slice(0,10)) + '</span></div>').join('');
-  root.innerHTML = '<h1 class="h1">设置</h1><div class="grid-2"><div>' +
+  const evalCard = '<div class="card"><h3 class="h3">评测</h3><div class="tiny">检查账房回答与分类是否准确；模型评测最长约 1 分钟。</div><div class="row mt12"><button class="btn" data-act="eval-run">运行 100 条 AI 评测（离线规则）</button><button class="btn" data-act="eval-llm-run">用模型跑 21 条分类评测</button><span id="eval-result" class="tiny"></span><span id="eval-llm-result" class="tiny"></span></div></div>';
+  const advanced = '<details class="fold card settings-advanced mt16"><summary>高级设置（连接 / 评测 / 科目表 / 审计日志）</summary><div class="settings-advanced-body mt12">' +
+      DshChat.settingsCard() +
+      '<div class="card"><h3 class="h3">科目表（66 个标准科目 + 二级明细）</h3>' + acctGroups + '</div>' +
+      evalCard +
+      '<div class="card"><h3 class="h3">审计日志 <span class="badge ' + (ev.chain_ok ? 'jade' : 'red') + '">' + (ev.chain_ok ? '哈希链完整' : '哈希链断裂') + '</span></h3>' + evHtml + '</div>' +
+    '</div></details>';
+  root.innerHTML = '<h1 class="h1">设置</h1>' +
+    '<div class="tiny settings-basic-hint">基础设置 · 公司档案、政策库、备份 / 恢复 / 导出</div>' +
+    '<div class="grid-2"><div>' +
     '<div class="card"><h3 class="h3">公司档案</h3>' +
       '<div class="kv"><span>名称</span><span class="v">' + esc(c.name) + '</span></div>' +
       '<div class="kv"><span>统一社会信用代码</span><span class="v mono">' + esc(c.tax_no) + '</span></div>' +
@@ -1171,13 +1499,10 @@ async function viewSettings(root){
       '<div class="kv"><span>从业人数 / 会计年度</span><span class="v">' + (c.employee_count || 1) + ' 人 · ' + c.fiscal_year + '</span></div>' +
     '</div>' +
     aiCard +
-    DshChat.settingsCard() +
-    '<div class="card"><h3 class="h3">科目表（66 个标准科目 + 二级明细）</h3>' + acctGroups + '</div>' +
   '</div><div>' +
     '<div class="card"><h3 class="h3">政策库（' + (pol.policies || []).length + ' 条）</h3>' + (pol.policies || []).map(p => '<div class="policy-item"><div class="p-title">' + esc(p.doc_no) + '</div><div class="p-body">' + esc(p.title) + '<br>' + esc(p.summary) + '<br><span class="tiny">生效 ' + esc(p.effective_from) + ' → ' + esc(p.effective_to || '长期') + ' · 最后核对 ' + esc(p.last_checked_at) + ' · <a href="' + esc(p.url) + '" target="_blank" rel="noreferrer">官方原文 ↗</a></span></div></div>').join('') + '</div>' +
     backupCard +
-    '<div class="card"><h3 class="h3">审计日志 <span class="badge ' + (ev.chain_ok ? 'jade' : 'red') + '">' + (ev.chain_ok ? '哈希链完整' : '哈希链断裂') + '</span></h3>' + evHtml + '</div>' +
-  '</div></div>';
+  '</div></div>' + advanced;
 }
 
 /* ───────────────────────── 提案卡 ───────────────────────── */
@@ -1255,14 +1580,78 @@ async function submitReverse(id){
   if (!reason.trim()) { toast('冲销必须填写原因', 'err'); return; }
   try { const r = await api('/api/vouchers/' + id + '/reverse', { method:'POST', body:{ reason: reason } }); toast('已冲销 · 冲销凭证 ' + r.voucher.no); closeModal(); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
 }
-async function setObligation(id, status){
-  try { await api('/api/obligations/' + id, { method:'POST', body:{ status: status, note: '' } }); toast(status === 'done' ? '已标记完成' : '已重新打开'); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+function findObligationById(id){
+  const pools = [];
+  if (S.tax && Array.isArray(S.tax.obligations)) pools.push(S.tax.obligations);
+  if (S.tax && Array.isArray(S.tax.overdue)) pools.push(S.tax.overdue);
+  if (S.dashboard) {
+    if (Array.isArray(S.dashboard.overdue)) pools.push(S.dashboard.overdue);
+    if (S.dashboard.next_obligation) pools.push([S.dashboard.next_obligation]);
+  }
+  for (const list of pools) { const hit = (list || []).find(o => o && o.id === id); if (hit) return hit; }
+  return null;
 }
-function openCloseModal(){
-  openModal('<h3>确认结账 ' + periodLabel(S.period) + '？</h3><p class="muted small">结账后该期间锁定，不能再过账、冲销或修改；如确需调整，必须填写原因重开期间并留痕。</p><div class="form-row"><button class="btn primary" data-act="close-confirm">确认结账</button><button class="btn" data-act="close-modal">取消</button></div>');
+function openObligationDoneModal(id){
+  const o = findObligationById(id);
+  const title = o ? o.title : '这件事';
+  openModal('<h3>标记完成</h3><p class="muted small">「' + esc(title) + '」标记为完成前，请填写回执编号或办理说明（必填）。还没拿到回执，可以写「未见回执，待核验」。</p>' +
+    '<div class="form-row"><input id="ob-note" class="form-input" maxlength="200" placeholder="回执编号 / 办理说明（必填）"></div>' +
+    '<div class="tiny mt8">留空不能提交。备注会记入这条义务，之后可点「重新打开」撤销。</div>' +
+    '<div class="form-row"><button class="btn primary" data-act="obligation-confirm" data-id="' + esc(id) + '">确认完成</button><button class="btn" data-act="close-modal">取消</button></div>');
+  const el = $('#ob-note');
+  if (el) { el.focus(); el.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); confirmObligationDone(id); } }); }
+}
+async function confirmObligationDone(id){
+  const el = $('#ob-note');
+  const note = ((el && el.value) || '').trim();
+  if (!note) { toast('请填写回执编号或办理说明（必填）', 'err'); if (el) el.focus(); return; }
+  await setObligation(id, 'done', note);
+}
+async function setObligation(id, status, note){
+  try {
+    await api('/api/obligations/' + id, { method:'POST', body:{ status: status, note: note == null ? '' : note } });
+    const pendingVerify = status === 'done' && /未见回执|待核验/.test(note || '');
+    toast(status === 'done' ? (pendingVerify ? '已标记完成 · 待核验' : '已标记完成') : '已重新打开');
+    closeModal();
+    await renderRoute();
+  } catch(e) { toast(e.message, 'err'); }
+}
+async function openCloseModal(){
+  let c = S.closeChecklist;
+  if (!c || c.period !== S.period) {
+    try { c = await api('/api/close/checklist?period=' + S.period); S.closeChecklist = c; } catch(e) { c = null; }
+  }
+  const s = (c && c.summary) || {};
+  const monthTxt = periodLabel(S.period);
+  let vc = null;
+  if (typeof s.voucher_count === 'number') vc = s.voucher_count;
+  else if (S.dashboard && typeof S.dashboard.voucher_count === 'number') vc = S.dashboard.voucher_count;
+  const bankTxt = s.bank_imported === true
+    ? ('已导入 ' + (s.bank_transaction_count || 0) + ' 笔流水' + ((s.bank_unmatched_count || 0) > 0 ? '，未匹配 ' + s.bank_unmatched_count + ' 笔' : '，全部匹配'))
+    : (s.bank_imported === false ? '未导入（不影响结账）' : '—');
+  const rows = [
+    ['将锁定', monthTxt],
+    ['已过账凭证', vc == null ? '—' : vc + ' 张'],
+    ['银行流水', bankTxt]
+  ];
+  if (s.pending_count) rows.push(['待确认提案', s.pending_count + ' 个']);
+  if (s.invoices_pending_count) rows.push(['未入账发票', s.invoices_pending_count + ' 张']);
+  openModal('<h3>确认结账 ' + monthTxt + '？</h3><p class="muted small">结账后该期间锁定，不能再过账、冲销或修改；如确需调整，必须填写原因重开期间并留痕。</p>' +
+    '<div class="card mt12"><div class="tiny">结账前请确认</div>' + rows.map(r => '<div class="kv"><span>' + esc(r[0]) + '</span><span class="v">' + esc(r[1]) + '</span></div>').join('') + '</div>' +
+    '<div class="form-row"><button class="btn primary" data-act="close-confirm">确认结账</button><button class="btn" data-act="close-modal">取消</button></div>');
 }
 async function doClose(){
-  try { await api('/api/close', { method:'POST', body:{ period: S.period } }); toast(periodLabel(S.period) + ' 已结账'); closeModal(); await renderRoute(); } catch(e) { toast(e.message, 'err'); }
+  try {
+    await api('/api/close', { method:'POST', body:{ period: S.period } });
+    toast(periodLabel(S.period) + ' 已结账');
+    closeModal(); await renderRoute();
+  } catch(e) {
+    if (e && e.code === 'close_blocked') {
+      const msg = e.message || '还有未完成项，不能结账';
+      toast(msg, 'err');
+      openModal('<h3>还不能结账</h3><div class="close-blockers mt12"><div class="blocker-title">' + esc(msg) + '</div><div class="tiny">请先处理月结清单里的未完成项（点「去处理 →」），再回来结账。</div></div><div class="form-row"><button class="btn primary" data-act="close-modal">知道了</button></div>');
+    } else { toast(e.message, 'err'); }
+  }
 }
 function openReopenModal(){
   openModal('<h3>重开期间 ' + periodLabel(S.period) + '</h3><p class="muted small">重开会留痕（谁、何时、为什么）。请填写原因。</p><input id="reopen-reason" class="form-input" placeholder="例如：补记 12 月费用 / 代账更正"><div class="form-row"><button class="btn primary" data-act="reopen-confirm">确认重开</button><button class="btn" data-act="close-modal">取消</button></div>');
@@ -1341,9 +1730,13 @@ document.addEventListener('click', async (e) => {
     else if (act === 'reverse-voucher') { openReverseModal(el.dataset.id); }
     else if (act === 'reverse-confirm') { await submitReverse(el.dataset.id); }
     else if (act === 'close-modal') { closeModal(); }
-    else if (act === 'obligation') { await setObligation(el.dataset.id, el.dataset.status); }
+    else if (act === 'obligation') { if (el.dataset.status === 'done') openObligationDoneModal(el.dataset.id); else await setObligation(el.dataset.id, el.dataset.status); }
+    else if (act === 'obligation-confirm') { await confirmObligationDone(el.dataset.id); }
+    else if (act === 'why-topic') { if (window.Assistant && typeof window.Assistant.why === 'function') window.Assistant.why(el.dataset.topic, { period: S.period }); }
+    else if (act === 'onboarding-close') { try { localStorage.setItem('ai-ledger-onboarding-v1', '1'); } catch(err) {} const card = document.getElementById('onboarding-card'); if (card) card.remove(); }
+    else if (act === 'mobile-nav') { popOpen(el, mobileNavHtml(), 'mobile-nav-pop'); }
     else if (act === 'tax-recalc') { doTaxRecalc(); }
-    else if (act === 'close-period') { openCloseModal(); }
+    else if (act === 'close-period') { await openCloseModal(); }
     else if (act === 'close-confirm') { await doClose(); }
     else if (act === 'reopen-period') { openReopenModal(); }
     else if (act === 'reopen-confirm') { await doReopen(); }
@@ -1589,7 +1982,7 @@ async function viewPayroll(root){
   }).join('') : '<tr><td colspan="7" class="empty">本期还没有工资表。导入 CSV 后自动计算社保与累计预扣个税。</td></tr>';
   const empRows = emps.map(e => '<tr><td>' + esc(e.name) + '</td><td>' + esc(e.position || '') + '</td><td class="num">' + fmt(e.gross_cents) + '</td><td class="num">' + fmt(e.declared_wage_cents) + '</td><td class="num">' + fmt(e.special_deduction_cents) + '</td><td>' + (e.deep_hukou ? '深户' : '非深户') + '</td></tr>').join('');
   root.innerHTML = '<h1 class="h1">工资</h1>' +
-    '<div class="card"><div class="row between"><div><h3 class="h3">导入工资表</h3><div class="tiny">CSV / JSON：姓名, 应发工资, 社保缴费工资, 专项附加扣除, 深户（金额单位元）</div></div><label class="btn primary" style="display:inline-block;cursor:pointer">选择工资表文件<input id="payroll-file" type="file" accept=".csv,.json" style="display:none"></label></div></div>' +
+    '<div class="card"><div class="row between"><div><h3 class="h3">导入工资表</h3><div class="tiny">CSV / JSON：姓名, 应发工资, 社保缴费工资, 专项附加扣除, 深户（金额单位元）。选好文件先预览，确认后才导入。</div></div><div class="row payroll-upload-actions"><button type="button" class="btn" onclick="window.payrollDownloadTemplate(false)">下载模板</button><button type="button" class="btn" onclick="window.payrollDownloadTemplate(true)">下载示例</button><label class="btn primary" style="display:inline-block;cursor:pointer">选择工资表文件<input id="payroll-file" type="file" accept=".csv,.json" style="display:none"></label></div></div></div>' +
     '<div class="section-row"><h2>' + esc(S.period) + ' 工资运行</h2><span class="tiny">每个员工 3 张凭证：计提工资 / 发放工资 / 单位社保 · 可整组确认</span></div>' +
     '<div class="table-wrap"><table class="table"><thead><tr><th>员工</th><th class="right">应发</th><th class="right">个人社保</th><th class="right">单位社保</th><th class="right">个税</th><th class="right">实发</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
     '<div class="section-row"><h2>员工</h2><span class="tiny">' + emps.length + ' 人</span></div>' +
@@ -1598,12 +1991,12 @@ async function viewPayroll(root){
   if (f) f.addEventListener('change', async () => {
     const file = f.files && f.files[0]; if (!file) return;
     try {
-      toast('正在导入 ' + file.name + ' …');
       const b64 = await readFileBase64(file);
-      const r = await api('/api/payroll/import', { method:'POST', body:{ period:S.period, filename:file.name, content_base64:b64 } });
-      toast('已导入 ' + r.count + ' 条工资运行');
-      await renderRoute();
+      const parsed = payrollParsePreview(file.name, b64);
+      S.payrollPending = { name: file.name, b64: b64, period: S.period, parsed: parsed };
+      openModal(payrollPreviewModalHtml(parsed, file.name, S.period), true);
     } catch(e) { toast(e.message, 'err'); }
+    f.value = '';
   });
 }
 
@@ -1621,30 +2014,55 @@ async function openInvoiceVerify(id){
       '<div class="form-row"><button class="btn primary" data-act="invoice-verify-confirm" data-id="' + esc(id) + '">记录查验结果</button><button class="btn" data-act="close-modal">取消</button></div>');
   } catch(e) { toast(e.message, 'err'); }
 }
-function packetFieldsHtml(fields){
-  const f = fields || {};
-  const keys = Object.keys(f).filter(k => !['notes','policy_ids'].includes(k));
-  return keys.map(k => {
-    let v = f[k];
-    if (v && typeof v === 'object') v = JSON.stringify(v);
-    if (typeof v === 'number' && k.endsWith('_cents')) v = fmt(v);
-    return '<div class="kv"><span>' + esc(k) + '</span><span class="v" style="font-weight:500;text-align:right;max-width:70%">' + esc(String(v)) + '</span></div>';
-  }).join('');
+function packetFieldsHtml(fields, packet){
+  const f = fields && typeof fields === 'object' && !Array.isArray(fields) ? fields : {};
+  const out = [];
+  const add = (label, val) => {
+    if (val === undefined || val === null || val === '') return;
+    out.push('<div class="kv"><span>' + esc(label) + '</span><span class="v" style="font-weight:500;text-align:right;max-width:70%">' + esc(String(val)) + '</span></div>');
+  };
+  Object.keys(f).forEach(function(k){
+    if (k === 'notes' || k === 'policy_ids') return;
+    const v = f[k];
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const base = packetFieldLabel(k);
+      Object.keys(v).forEach(function(sk){
+        add(base.replace(/明细$/, '') + ' · ' + packetFieldLabel(sk), packetFieldValueText(sk, v[sk]));
+      });
+      return;
+    }
+    if (Array.isArray(v)) {
+      add(packetFieldLabel(k), v.map(function(x){ return (x && typeof x === 'object') ? JSON.stringify(x) : String(x); }).join('、'));
+      return;
+    }
+    let val = packetFieldValueText(k, v);
+    if (k === 'obligation_id') val = packetObligationTitle(v, packet);
+    add(packetFieldLabel(k), val);
+  });
+  return out.join('') || '<div class="tiny">暂无办理要点。</div>';
 }
 function packetModalHtml(p){
-  const st = { ready:'待提交', submitted:'已提交待回执', archived:'已归档' }[p.status] || p.status;
-  const steps = (p.steps || []).map(s => '<li>' + esc(s) + '</li>').join('');
+  p = p || {};
+  const filing = packetIsFiling(p);
+  const baseTitle = packetBaseTitle(p) || '办理事项';
+  const suffix = filing ? '申报包' : '办理清单';
+  const st = ({ ready: filing ? '待提交' : '待办理', submitted:'已提交待回执', archived:'已归档' })[p.status] || p.status || '';
   const checks = (p.checklist || []).map(c => '<div class="tiny">☐ ' + esc(typeof c === 'string' ? c : (c.item || JSON.stringify(c))) + '</div>').join('');
-  const btns = (p.status === 'ready' ? '<button class="btn primary" data-act="packet-submit" data-id="' + esc(p.id) + '">我已申报 · 标记已提交</button>' : '') +
+  const steps = packetStepsHuman(p).map((s, i) => '<li><span class="packet-step-n">' + '①②③④⑤'[i] + '</span><span>' + esc(s) + '</span></li>').join('');
+  const btns = (p.status === 'ready' ? '<button class="btn primary" data-act="packet-submit" data-id="' + esc(p.id) + '">' + (filing ? '我已申报 · 标记已提交' : '我已办理 · 标记已提交') + '</button>' : '') +
     (p.status !== 'archived' ? '<button class="btn" data-act="packet-receipt-form" data-id="' + esc(p.id) + '">归档回执</button>' : '<span class="badge jade">回执已归档 · 义务已完成</span>') +
     '<button class="btn ghost" data-act="close-modal">关闭</button>';
-  return '<h3>' + esc(p.title) + ' <span class="badge ' + (p.status === 'archived' ? 'jade' : 'amber') + '">' + st + '</span></h3>' +
-    '<div class="tiny">' + esc(p.kind) + ' · ' + esc(p.period) + ' · 截止 ' + esc(p.due_at || '') + (p.flow_system ? ' · 流程 ' + esc(p.flow_system) : '') + '</div>' +
-    '<div class="card mt12"><div class="tiny">申报数据（分 / 估算）</div>' + packetFieldsHtml(p.fields) + '</div>' +
-    '<div class="small mt12"><b>办理步骤</b><ol>' + steps + '</ol></div>' +
-    '<div class="small mt12"><b>核对清单</b>' + checks + '</div>' +
-    '<div class="tiny mt8">' + esc(p.notes || '') + '</div>' +
-    '<div class="pc-actions">' + btns + '</div>';
+  const periodTxt = packetPeriodText(p.period || (p.fields && (p.fields.quarter || p.fields.month)) || '');
+  const due = packetDueAt(p);
+  return '<div class="packet-modal">' +
+    '<div class="row between packet-head"><div><h3>' + esc(baseTitle + ' · ' + suffix) + ' <span class="badge ' + (p.status === 'archived' ? 'jade' : 'amber') + '">' + esc(st) + '</span></h3>' +
+      '<div class="tiny">' + (periodTxt ? '所属期间 ' + esc(periodTxt) + ' · ' : '') + (due ? '截止 ' + esc(due) + ' · ' : '') + '办理渠道 ' + esc(packetChannel(p)) + '</div></div>' +
+      '<button class="btn packet-go" type="button" onclick="window.packetGo()">去办理 ↗</button></div>' +
+    '<div class="card mt12"><div class="packet-section-title">办理要点</div><div class="tiny" style="margin-bottom:4px">按账上已录入数据整理，金额单位为元；正式办理时请与账目、发票和银行流水核对。</div>' + packetFieldsHtml(p.fields, p) + '</div>' +
+    '<div class="small mt12" id="packet-steps"><b>办理步骤</b><ol class="packet-steps">' + steps + '</ol></div>' +
+    '<div class="small mt12"><b>核对清单</b>' + (checks || '<div class="tiny">无</div>') + '</div>' +
+    (p.notes ? '<div class="tiny mt8">备注：' + esc(p.notes) + '</div>' : '') +
+    '<div class="pc-actions">' + btns + '</div></div>';
 }
 async function openPacketForObligation(oid){
   try {
@@ -1656,7 +2074,7 @@ async function openPacketForObligation(oid){
 function openPacketReceiptForm(id){
   const p = S.currentPacket || {};
   openModal('<h3>归档回执</h3><p class="muted small">填写回执信息并（可选）上传回执文件（PDF/JPG/PNG）。归档后对应义务自动标记为「已完成」。</p>' +
-    '<div class="form-row"><input id="rc-name" class="form-input" placeholder="回执名称" value="' + esc((p.title || '') + ' 回执') + '"><input id="rc-no" class="form-input" placeholder="回执编号"></div>' +
+    '<div class="form-row"><input id="rc-name" class="form-input" placeholder="回执名称" value="' + esc((packetBaseTitle(p) || '办理事项') + ' 回执') + '"><input id="rc-no" class="form-input" placeholder="回执编号"></div>' +
     '<div class="form-row"><input id="rc-amt" class="form-input" type="number" step="0.01" placeholder="金额（元）"><input id="rc-date" class="form-input" type="date" value="' + esc(S.boot.today) + '"></div>' +
     '<div class="form-row"><input id="rc-note" class="form-input" placeholder="备注（可选）"></div>' +
     '<div class="form-row"><label class="btn" style="display:inline-block;cursor:pointer">选择回执文件<input id="rc-file" type="file" accept=".pdf,.jpg,.jpeg,.png" style="display:none"></label><span id="rc-file-name" class="tiny" style="align-self:center">未选择文件</span></div>' +
@@ -1784,3 +2202,428 @@ async function submitReimburse(){
     toast('已生成报销提案，待你确认'); openModal(proposalCard(r.proposal, {modal:true}), true); await renderRoute();
   } catch(e) { toast(e.message, 'err'); }
 }
+/* ───────────────────────── P1 新手体验 helpers（ui-p1 追加） ───────────────────────── */
+const PACKET_FIELD_LABELS = {
+  code: '事项编码', detail: '事项说明', evidence: '需要准备的材料', obligation_id: '关联义务',
+  period: '所属期间', system: '办理渠道', quarter: '所属季度', month: '所属月份', year: '所属年度',
+  sales_cents: '销售额合计', general_cents: '普通发票销售额', special_cents: '专用发票销售额',
+  unissued_cents: '未开票销售额', threshold_cents: '季度免税额度', over_threshold: '是否超过免税额度',
+  exempt_cents: '免征增值税销售额', vat_cents: '增值税额', city_tax_cents: '城市维护建设税',
+  surtax_cents: '教育费附加及地方教育附加', total_tax_cents: '税额合计',
+  ytd_profit_cents: '本年累计利润总额', taxable_cents: '应纳税所得额', rate_bps: '实际税负率',
+  tax_cents: '企业所得税额', small_low_profit: '是否符合小型微利条件',
+  employee: '员工', gross_cents: '应发工资', personal_social_cents: '个人社保', iit_cents: '本期个人所得税',
+  net_cents: '实发工资', note: '计算口径', declared_wage_cents: '社保缴费工资',
+  unit_total_cents: '单位社保合计', personal_total_cents: '个人社保合计',
+  unit: '单位社保明细', personal: '个人社保明细', bases: '缴费基数',
+  pension: '养老保险', local_subsidy: '地方补充养老保险', medical: '医疗保险', maternity: '生育保险',
+  unemployment: '失业保险', injury: '工伤保险', total: '合计', deep_hukou: '是否深户'
+};
+function packetFieldLabel(k){ return PACKET_FIELD_LABELS[k] || '其他信息'; }
+function packetFieldValueText(k, v){
+  if (v === null || v === undefined || v === '') return '—';
+  if (typeof v === 'boolean') return v ? '是' : '否';
+  if (typeof v === 'number') {
+    if (k === 'rate_bps') { const pct = v / 100; return (Number.isInteger(pct) ? String(pct) : pct.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')) + '%'; }
+    if (/_cents$/.test(k)) return fmt(v);
+  }
+  if (k === 'period' || k === 'quarter' || k === 'month') return packetPeriodText(v);
+  return String(v);
+}
+function packetPeriodText(v){
+  const s = String(v || '');
+  let m = s.match(/^(\d{4})-(\d{2})$/); if (m) return m[1] + ' 年 ' + Number(m[2]) + ' 月';
+  m = s.match(/^(\d{4})Q([1-4])$/i); if (m) return m[1] + ' 年第 ' + m[2] + ' 季度';
+  m = s.match(/^(\d{4})$/); if (m) return m[1] + ' 年';
+  return s || '—';
+}
+function packetKindOf(p){
+  const raw = (p && (p.kind || (p.fields && p.fields.code) || p.code)) || '';
+  return String(raw).split(':')[0].toLowerCase();
+}
+function packetBaseTitle(p){
+  return String((p && p.title) || '').replace(/\s*·\s*(申报包|申报清单|办理清单)\s*$/, '').trim();
+}
+function packetIsFiling(p){
+  const k = packetKindOf(p);
+  const filing = ['vat','cit','iit','social','fs','stamp','cit-annual','iit-annual','social-declare','stamp-book'];
+  if (filing.indexOf(k) >= 0) return true;
+  if (['shareholder-loan','special-deduction','books','bookkeeping'].indexOf(k) >= 0) return false;
+  return /(申报|预缴|汇算|报送|缴纳|缴费)/.test(packetBaseTitle(p));
+}
+function packetObligation(p){
+  const id = (p && (p.obligation_id || (p.fields && p.fields.obligation_id))) || '';
+  if (!id) return null;
+  const lists = [];
+  if (S.tax && Array.isArray(S.tax.obligations)) lists.push.apply(lists, S.tax.obligations);
+  if (S.dashboard && S.dashboard.next_obligation) lists.push(S.dashboard.next_obligation);
+  if (Array.isArray(S.obligations)) lists.push.apply(lists, S.obligations);
+  for (let i = 0; i < lists.length; i++) if (lists[i] && lists[i].id === id) return lists[i];
+  return null;
+}
+function packetObligationTitle(id, packet){
+  const o = packetObligation(packet || { obligation_id: id });
+  return (o && o.title) || String(id || '—');
+}
+function packetDueAt(p){
+  const o = packetObligation(p);
+  return (o && o.due_at) || p.due_at || '';
+}
+function packetChannel(p){
+  const k = packetKindOf(p);
+  const map = { vat: '电子税务局（深圳）', cit: '电子税务局（深圳）', fs: '电子税务局（深圳）', social: '电子税务局（社保费）', iit: '自然人电子税务局（扣缴端）', stamp: '电子税务局（深圳）' };
+  if (map[k]) return map[k];
+  if (k === 'special-deduction') return '个人所得税 APP';
+  if (p.fields && p.fields.system) return String(p.fields.system);
+  return p.flow_system ? String(p.flow_system) : '本地';
+}
+function packetGoTarget(p){
+  const k = packetKindOf(p);
+  const sz = 'https://etax.shenzhen.chinatax.gov.cn/';
+  const nat = 'https://etax.chinatax.gov.cn/';
+  const map = { vat: sz, cit: sz, fs: sz, social: sz, stamp: sz, 'stamp-book': sz, 'social-declare': sz, iit: nat, 'iit-annual': nat, 'special-deduction': nat, 'cit-annual': sz };
+  return map[k] || '';
+}
+window.packetGo = async function(){
+  const p = S.currentPacket || {};
+  if (p.flow_system) {
+    try {
+      const f = await api('/api/flows/' + encodeURIComponent(p.flow_system));
+      const url = f && (f.url || (f.flow && f.flow.url));
+      if (url) { window.open(url, '_blank', 'noopener'); return; }
+    } catch(e) {}
+  }
+  const target = packetGoTarget(p);
+  if (target) { window.open(target, '_blank', 'noopener'); return; }
+  const box = document.getElementById('packet-steps');
+  if (box && box.scrollIntoView) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  toast('这项在' + packetChannel(p) + '办理，请按下面步骤准备和办理。');
+};
+function packetStepsHuman(p){
+  const f = p.fields || {};
+  const k = packetKindOf(p);
+  const ch = packetChannel(p);
+  const per = packetPeriodText(p.period || f.quarter || f.month || '');
+  const archive = '下载申报表或缴款凭证，点「归档回执」上传，填写回执编号、金额和日期。';
+  if (k === 'vat') {
+    return [
+      '准备：核对本季度销售额' + (typeof f.sales_cents === 'number' ? ' ' + fmt(f.sales_cents) : '') + '（普票' + (typeof f.general_cents === 'number' ? ' ' + fmt(f.general_cents) : '') + '、专票' + (typeof f.special_cents === 'number' ? ' ' + fmt(f.special_cents) : '') + '、未开票' + (typeof f.unissued_cents === 'number' ? ' ' + fmt(f.unissued_cents) : '') + '），和账上收入、发票对一遍。',
+      '去办：打开' + ch + ' → 我要办税 → 税费申报及缴纳 → 增值税及附加税费申报（小规模纳税人），属期选 ' + (per || '本季度') + '，核对后提交申报并缴款。',
+      '回来归档：' + archive
+    ];
+  }
+  if (k === 'cit') {
+    return [
+      '准备：核对本年累计利润总额' + (typeof f.ytd_profit_cents === 'number' ? ' ' + fmt(f.ytd_profit_cents) : '') + '、应纳税所得额' + (typeof f.taxable_cents === 'number' ? ' ' + fmt(f.taxable_cents) : '') + '，确认与利润表一致。',
+      '去办：打开' + ch + ' → 企业所得税月（季）度预缴纳税申报（A 类），属期选 ' + (per || '本季度') + (typeof f.tax_cents === 'number' ? '，核对应缴 ' + fmt(f.tax_cents) + ' 后提交申报。' : '，核对后提交申报。'),
+      '回来归档：' + archive
+    ];
+  }
+  if (k === 'iit') {
+    const month = packetPeriodText(f.month || p.period || '');
+    return [
+      '准备：核对' + (month || '本月') + '工资' + (f.employee ? '（' + f.employee + '）' : '') + '：应发' + (typeof f.gross_cents === 'number' ? ' ' + fmt(f.gross_cents) : '') + '、个人社保' + (typeof f.personal_social_cents === 'number' ? ' ' + fmt(f.personal_social_cents) : '') + '、本期个税' + (typeof f.iit_cents === 'number' ? ' ' + fmt(f.iit_cents) : '') + '。',
+      '去办：打开' + ch + ' → 综合所得申报 → 正常工资薪金所得，核对人员信息后提交申报。',
+      '回来归档：' + archive
+    ];
+  }
+  if (k === 'social') {
+    const month = packetPeriodText(f.month || p.period || '');
+    return [
+      '准备：核对' + (month || '本月') + '社保缴费工资' + (typeof f.declared_wage_cents === 'number' ? ' ' + fmt(f.declared_wage_cents) : '') + '，单位合计' + (typeof f.unit_total_cents === 'number' ? ' ' + fmt(f.unit_total_cents) : '') + '、个人合计' + (typeof f.personal_total_cents === 'number' ? ' ' + fmt(f.personal_total_cents) : '') + '。',
+      '去办：打开' + ch + ' → 社保费管理 → 社保费申报，核对后提交并缴款。',
+      '回来归档：下载缴费凭证，点「归档回执」上传，填写回执编号、金额和日期。'
+    ];
+  }
+  if (k === 'fs') {
+    return [
+      '准备：核对资产负债表和利润表（' + (per || '本季度') + '），确认报表已生成、数据一致。',
+      '去办：打开' + ch + ' → 财务报表报送，选择 ' + (per || '本季度') + '，按小企业会计准则报送资产负债表、利润表。',
+      '回来归档：下载报表回执，点「归档回执」上传并填写回执编号、日期。'
+    ];
+  }
+  if (k === 'special-deduction') {
+    return [
+      '准备：核对员工信息和下一年度专项附加扣除信息（子女教育、住房租金等）。',
+      '去办：打开个人所得税 APP → 专项附加扣除填报 → 确认下一年度专项附加扣除，可选择「带入上年度信息」后确认。',
+      '回来归档：确认完成后截图或记下确认编号，点「归档回执」上传（或填写备注）。'
+    ];
+  }
+  if (k === 'shareholder-loan') {
+    return [
+      '准备：查看「其他应收款—股东」年末余额，整理借款用途和已归还记录' + (f.evidence ? '（需要准备：' + f.evidence + '）' : '') + '。',
+      '去办：和股东确认能否在年末前归还；未用于经营的部分，按「事项说明」评估视同分红风险（办理渠道：' + ch + '）。',
+      '回来归档：清理完成后点「归档回执」，上传还款凭证或清理记录。'
+    ];
+  }
+  if (k === 'books') {
+    return [
+      '准备：把本月收入、费用、银行流水和票据整理好，缺的凭证先补齐。',
+      '去办：在账房「收件箱」确认待入账提案，记完本月账并做月结。',
+      '回来归档：完成记账后点「归档回执」，上传或备注归档记录。'
+    ];
+  }
+  if (packetIsFiling(p)) {
+    return [
+      '准备：核对「办理要点」里的金额和期间' + (f.detail ? '，并确认' + f.detail : '') + '。',
+      '去办：打开' + ch + '，按事项说明办理。',
+      '回来归档：下载回执或申报表，点「归档回执」上传并填写回执编号、日期。'
+    ];
+  }
+  return [
+    '准备：' + (f.evidence ? '备齐「' + f.evidence + '」' : '按事项说明准备材料') + (f.detail ? '；' + f.detail : '') + '。',
+    '去办：通过' + ch + '办理。',
+    '回来归档：办理完成后点「归档回执」，上传回执或填写回执编号。'
+  ];
+}
+
+/* P1-12 工资模板 / 导入前预览 */
+window.payrollDownloadTemplate = function(example){
+  const header = '姓名,应发工资,社保缴费工资,专项附加扣除,深户';
+  const rows = example ? ['张三,5000,5000,0,是', '李四,8000,8000,1000,否'] : ['张三,5000,5000,0,是'];
+  const csv = String.fromCharCode(0xFEFF) + header + '\r\n' + rows.join('\r\n') + '\r\n';
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = (example ? '工资表示例-' : '工资表模板-') + (S.period || '') + '.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
+  toast(example ? '示例已下载，可选择它试试导入预览' : '模板已下载，填好后选择文件会先预览');
+};
+function payrollDecodeText(b64){
+  let bytes;
+  try {
+    const bin = atob(String(b64 || ''));
+    bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  } catch(e) { throw new Error('文件读取失败：不是有效的 base64 内容'); }
+  let text = new TextDecoder('utf-8').decode(bytes);
+  if (text.indexOf(String.fromCharCode(0xFFFD)) >= 0) {
+    try { text = new TextDecoder('gbk').decode(bytes); } catch(e) {}
+  }
+  if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+  return text;
+}
+function p1CsvLine(line){
+  const out = []; let cur = ''; let q = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line.charAt(i);
+    if (q) {
+      if (ch === '"') { if (line.charAt(i + 1) === '"') { cur += '"'; i++; } else q = false; }
+      else cur += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',') { out.push(cur); cur = ''; }
+    else cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+function payrollParseYuan(s){
+  const clean = String(s == null ? '' : s).replace(/[,\s¥￥元]/g, '');
+  if (clean === '') return null;
+  if (!/^[-+]?\d+(\.\d+)?$/.test(clean)) return null;
+  const n = Number(clean);
+  if (!isFinite(n)) return null;
+  return Math.round(n * 100);
+}
+function payrollParseBool(s){
+  const v = String(s == null ? '' : s).trim().toLowerCase();
+  if (['是','1','true','yes','y','深户','√'].indexOf(v) >= 0) return true;
+  if (['否','0','false','no','n','非深户','×'].indexOf(v) >= 0) return false;
+  return null;
+}
+function payrollParsePreview(name, b64){
+  const text = payrollDecodeText(b64);
+  const lower = String(name || '').toLowerCase();
+  const trimmed = text.trim();
+  if (lower.slice(-5) === '.json' || trimmed.charAt(0) === '[' || trimmed.charAt(0) === '{') return payrollPreviewJson(text);
+  return payrollPreviewCsv(text);
+}
+function payrollPreviewCsv(text){
+  const lines = String(text || '').split(/\r?\n/);
+  const data = [];
+  for (let i = 0; i < lines.length; i++) if (lines[i].trim() !== '') data.push({ line: lines[i], no: i + 1 });
+  const errors = [];
+  if (data.length < 2) return { rows: [], errors: [{ row: 1, reason: '工资表至少需要表头和一行数据' }], total: 0, unit: '行', format: 'CSV' };
+  const headers = p1CsvLine(data[0].line).map(function(h){ return h.trim().toLowerCase(); });
+  if (headers.length && headers[0].charCodeAt(0) === 0xFEFF) headers[0] = headers[0].slice(1);
+  const idx = function(names){ for (let i = 0; i < headers.length; i++) { for (let j = 0; j < names.length; j++) { if (headers[i] === names[j] || headers[i].indexOf(names[j]) >= 0) return i; } } return -1; };
+  const iName = idx(['姓名','员工','name']);
+  const iGross = idx(['应发工资','应发','工资','gross']);
+  const iDeclared = idx(['社保缴费工资','缴费工资','declared']);
+  const iSpecial = idx(['专项附加扣除','专项扣除','special']);
+  const iDeep = idx(['深户','deep']);
+  const iPos = idx(['岗位','职位','position']);
+  if (iName < 0) errors.push({ row: data[0].no, reason: '缺少「姓名」列' });
+  if (iGross < 0) errors.push({ row: data[0].no, reason: '缺少「应发工资」列' });
+  if (errors.length) return { rows: [], errors: errors, total: 0, unit: '行', format: 'CSV' };
+  const rows = [];
+  for (let r = 1; r < data.length; r++) {
+    const cols = p1CsvLine(data[r].line).map(function(x){ return x.trim(); });
+    const no = data[r].no;
+    const nm = (cols[iName] || '').trim();
+    if (!nm) { errors.push({ row: no, reason: '姓名为空' }); continue; }
+    const rawGross = (cols[iGross] || '').trim();
+    if (!rawGross) { errors.push({ row: no, reason: '应发工资为空' }); continue; }
+    const gross = payrollParseYuan(rawGross);
+    if (gross === null) { errors.push({ row: no, reason: '应发工资「' + rawGross + '」不是有效金额' }); continue; }
+    if (gross < 0) { errors.push({ row: no, reason: '应发工资不能为负' }); continue; }
+    let declared = gross;
+    if (iDeclared >= 0 && (cols[iDeclared] || '').trim() !== '') {
+      const dv = payrollParseYuan(cols[iDeclared]);
+      if (dv === null) { errors.push({ row: no, reason: '社保缴费工资「' + cols[iDeclared] + '」不是有效金额' }); continue; }
+      if (dv < 0) { errors.push({ row: no, reason: '社保缴费工资不能为负' }); continue; }
+      if (dv > 0) declared = dv;
+    }
+    let special = 0;
+    if (iSpecial >= 0 && (cols[iSpecial] || '').trim() !== '') {
+      const sv = payrollParseYuan(cols[iSpecial]);
+      if (sv === null) { errors.push({ row: no, reason: '专项附加扣除「' + cols[iSpecial] + '」不是有效金额' }); continue; }
+      if (sv < 0) { errors.push({ row: no, reason: '专项附加扣除不能为负' }); continue; }
+      special = sv;
+    }
+    let deep = true;
+    if (iDeep >= 0 && (cols[iDeep] || '').trim() !== '') {
+      const bv = payrollParseBool(cols[iDeep]);
+      if (bv === null) { errors.push({ row: no, reason: '深户只能填「是」或「否」（收到「' + cols[iDeep] + '」）' }); continue; }
+      deep = bv;
+    }
+    rows.push({ name: nm, position: iPos >= 0 ? (cols[iPos] || '') : '', gross_cents: gross, declared_wage_cents: declared, special_deduction_cents: special, deep_hukou: deep });
+  }
+  return { rows: rows, errors: errors, total: rows.length + errors.length, unit: '行', format: 'CSV' };
+}
+function payrollPreviewJson(text){
+  const errors = [];
+  let v;
+  try { v = JSON.parse(text); } catch(e) { return { rows: [], errors: [{ row: 0, reason: 'JSON 解析失败：' + e.message }], total: 0, unit: '条', format: 'JSON' }; }
+  let arr = null;
+  if (Array.isArray(v)) arr = v;
+  else if (v && Array.isArray(v.rows)) arr = v.rows;
+  else if (v && Array.isArray(v.employees)) arr = v.employees;
+  if (!arr) return { rows: [], errors: [{ row: 0, reason: 'JSON 需要是数组，或包含 rows / employees 数组' }], total: 0, unit: '条', format: 'JSON' };
+  if (!arr.length) return { rows: [], errors: [{ row: 0, reason: '工资表没有有效行' }], total: 0, unit: '条', format: 'JSON' };
+  const rows = [];
+  arr.forEach(function(item, i){
+    const no = i + 1;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) { errors.push({ row: no, reason: '不是一条有效记录' }); return; }
+    const rawName = item.name !== undefined && item.name !== null ? item.name : item['姓名'];
+    if (rawName !== undefined && rawName !== null && typeof rawName !== 'string') { errors.push({ row: no, reason: '姓名应为文本' }); return; }
+    const nm = String(rawName === undefined || rawName === null ? '' : rawName).trim();
+    if (!nm) { errors.push({ row: no, reason: '缺少姓名' }); return; }
+    let gross = null;
+    if (item.gross_cents !== undefined && item.gross_cents !== null) {
+      if (typeof item.gross_cents !== 'number' || !isFinite(item.gross_cents) || Math.round(item.gross_cents) !== item.gross_cents) { errors.push({ row: no, reason: 'gross_cents 应为整数（分）' }); return; }
+      gross = item.gross_cents;
+    } else if (item.gross !== undefined && item.gross !== null) {
+      if (typeof item.gross !== 'number' || !isFinite(item.gross) || Math.round(item.gross) !== item.gross) { errors.push({ row: no, reason: 'gross 应为整数（元）' }); return; }
+      gross = Math.round(item.gross * 100);
+    } else if (item['应发工资'] !== undefined && item['应发工资'] !== null) {
+      if (typeof item['应发工资'] !== 'string') { errors.push({ row: no, reason: '应发工资 应为文本金额（元）' }); return; }
+      const g = payrollParseYuan(item['应发工资']);
+      if (g === null) { errors.push({ row: no, reason: '应发工资 应为金额（元）' }); return; }
+      gross = g;
+    } else { errors.push({ row: no, reason: '缺少应发工资（gross / gross_cents / 应发工资）' }); return; }
+    if (gross < 0) { errors.push({ row: no, reason: '应发工资不能为负' }); return; }
+    let declared = gross;
+    if (item.declared_wage_cents !== undefined && item.declared_wage_cents !== null) {
+      if (typeof item.declared_wage_cents !== 'number' || !isFinite(item.declared_wage_cents) || Math.round(item.declared_wage_cents) !== item.declared_wage_cents) { errors.push({ row: no, reason: 'declared_wage_cents 应为整数（分）' }); return; }
+      declared = item.declared_wage_cents;
+    } else if (item.declared_wage !== undefined && item.declared_wage !== null) {
+      if (typeof item.declared_wage !== 'number' || !isFinite(item.declared_wage) || Math.round(item.declared_wage) !== item.declared_wage) { errors.push({ row: no, reason: 'declared_wage 应为整数（元）' }); return; }
+      declared = Math.round(item.declared_wage * 100);
+    }
+    if (declared < 0) { errors.push({ row: no, reason: '社保缴费工资不能为负' }); return; }
+    let special = 0;
+    if (item.special_deduction_cents !== undefined && item.special_deduction_cents !== null) {
+      if (typeof item.special_deduction_cents !== 'number' || !isFinite(item.special_deduction_cents) || Math.round(item.special_deduction_cents) !== item.special_deduction_cents) { errors.push({ row: no, reason: 'special_deduction_cents 应为整数（分）' }); return; }
+      special = item.special_deduction_cents;
+    } else if (item.special_deduction !== undefined && item.special_deduction !== null) {
+      if (typeof item.special_deduction !== 'number' || !isFinite(item.special_deduction) || Math.round(item.special_deduction) !== item.special_deduction) { errors.push({ row: no, reason: 'special_deduction 应为整数（元）' }); return; }
+      special = Math.round(item.special_deduction * 100);
+    }
+    if (special < 0) { errors.push({ row: no, reason: '专项附加扣除不能为负' }); return; }
+    let deep = true;
+    const deepRaw = item.deep_hukou !== undefined ? item.deep_hukou : item['深户'];
+    if (deepRaw !== undefined && deepRaw !== null) {
+      if (typeof deepRaw !== 'boolean') { errors.push({ row: no, reason: 'deep_hukou / 深户 应为 true 或 false' }); return; }
+      deep = deepRaw;
+    }
+    rows.push({ name: nm, position: item.position ? String(item.position) : '', gross_cents: gross, declared_wage_cents: declared, special_deduction_cents: special, deep_hukou: deep });
+  });
+  return { rows: rows, errors: errors, total: rows.length + errors.length, unit: '条', format: 'JSON' };
+}
+function payrollPreviewModalHtml(parsed, filename, period){
+  const rows = parsed.rows || [], errors = parsed.errors || [];
+  const canImport = rows.length > 0 && errors.length === 0;
+  const shown = rows.slice(0, 5);
+  const body = shown.map(function(r){
+    return '<tr><td>' + esc(r.name) + '</td><td class="right num">' + fmt(r.gross_cents) + '</td><td class="right num">' + fmt(r.declared_wage_cents) + '</td><td class="right num">' + fmt(r.special_deduction_cents) + '</td><td>' + (r.deep_hukou ? '深户' : '非深户') + '</td></tr>';
+  }).join('');
+  const errHtml = errors.length ? '<div class="card p1-preview-errors mt12"><b>发现 ' + errors.length + ' 处问题，请修正文件后再导入：</b><ul class="p1-error-list">' + errors.slice(0, 20).map(function(e){ return '<li>' + (e.row > 0 ? '第 ' + e.row + ' ' + parsed.unit + '：' : '') + esc(e.reason) + '</li>'; }).join('') + (errors.length > 20 ? '<li>……还有 ' + (errors.length - 20) + ' 处</li>' : '') + '</ul></div>' : '';
+  return '<h3>导入前预览 <span class="badge ' + (canImport ? 'jade' : 'red') + '">' + (canImport ? '检查通过' : '需要修正') + '</span></h3>' +
+    '<div class="tiny">' + esc(filename) + ' · 期间 ' + esc(period) + ' · ' + esc(parsed.format) + ' · 有效 ' + rows.length + ' 条' + (errors.length ? ' · 有问题 ' + errors.length + ' 条' : '') + '</div>' +
+    '<div class="table-wrap mt12"><table class="table"><thead><tr><th>姓名</th><th class="right">应发工资</th><th class="right">社保缴费工资</th><th class="right">专项附加扣除</th><th>深户</th></tr></thead><tbody>' + (body || '<tr><td colspan="5" class="empty">没有可导入的有效行</td></tr>') + '</tbody></table></div>' +
+    (rows.length > shown.length ? '<div class="tiny mt8">仅预览前 ' + shown.length + ' 条，共 ' + rows.length + ' 条有效记录。</div>' : '') +
+    errHtml +
+    '<div class="tiny mt8">' + (canImport ? '确认后会导入并覆盖本期间同名员工的工资运行；已入账的工资需先冲销才能重新导入。' : '有错误的文件不会提交；请按上面的行号修正后重新选择文件。') + '</div>' +
+    '<div class="pc-actions"><button class="btn primary" id="payroll-import-confirm" ' + (canImport ? '' : 'disabled ') + 'onclick="window.payrollImportConfirm()">' + (canImport ? '确认导入 ' + rows.length + ' 条' : '修正后再导入') + '</button><button class="btn" data-act="close-modal">取消</button></div>';
+}
+window.payrollImportConfirm = async function(){
+  const p = S.payrollPending;
+  if (!p || !p.parsed) { toast('请先重新选择工资表文件', 'err'); return; }
+  if ((p.parsed.errors || []).length || !(p.parsed.rows || []).length) { toast('文件里还有错误，请修正后再导入', 'err'); return; }
+  if (S.payrollImporting) return;
+  S.payrollImporting = true;
+  const btn = document.getElementById('payroll-import-confirm');
+  if (btn) { btn.disabled = true; btn.textContent = '正在导入…'; }
+  try {
+    const r = await api('/api/payroll/import', { method:'POST', body:{ period: p.period, filename: p.name, content_base64: p.b64 } });
+    S.payrollPending = null; S.payrollImporting = false;
+    toast('已导入 ' + r.count + ' 条工资运行');
+    closeModal();
+    await renderRoute();
+  } catch(e) {
+    S.payrollImporting = false;
+    toast(e.message, 'err');
+    if (btn) { btn.disabled = false; btn.textContent = '确认导入 ' + p.parsed.rows.length + ' 条'; }
+  }
+};
+
+/* P1 样式：追加注入，避免与 styles.css 并行写冲突 */
+(function(){
+  if (document.getElementById('p1-style')) return;
+  const st = document.createElement('style');
+  st.id = 'p1-style';
+  st.textContent = [
+    '.period-quick{display:flex;gap:6px;padding:2px 4px 6px}',
+    '.period-quick .pop-item{flex:1;justify-content:center;border:1px solid var(--line-soft);background:var(--paper)}',
+    '.period-quick .pop-item .pop-sub{margin-left:6px}',
+    '.period-quick-divider{height:1px;background:var(--line-soft);margin:4px 6px 2px}',
+    '.ledger-tools{display:flex;align-items:center;gap:8px;margin:0 0 12px;flex-wrap:wrap}',
+    '.ledger-search{position:relative;flex:1;min-width:220px;max-width:520px}',
+    '.ledger-search svg{position:absolute;left:11px;top:50%;width:15px;height:15px;transform:translateY(-50%);color:var(--faint);pointer-events:none}',
+    '.ledger-search .form-input{padding-left:32px;height:36px;font-size:13px}',
+    '.ledger-tools .btn[disabled]{opacity:.45;cursor:not-allowed}',
+    '.report-empty .tiny{margin-top:6px}',
+    '.settings-basic-hint{margin:-6px 0 12px}',
+    'details.settings-advanced{padding:14px 18px}',
+    'details.settings-advanced>summary{font-size:13px;color:var(--ink);font-weight:600;cursor:pointer}',
+    'details.settings-advanced[open]>summary{margin-bottom:4px}',
+    '.settings-advanced-body .card:first-child{margin-top:0}',
+    '.packet-head{align-items:flex-start}',
+    '.packet-head h3{margin-bottom:4px}',
+    '.packet-go{flex:none}',
+    '.packet-section-title{font-size:13px;font-weight:700;margin-bottom:2px}',
+    '.packet-steps{list-style:none;padding:0;margin:8px 0 0}',
+    '.packet-steps li{display:flex;gap:8px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--line-soft);line-height:1.55}',
+    '.packet-steps li:last-child{border-bottom:0}',
+    '.packet-step-n{color:var(--jade-deep);font-weight:700;flex:none;font-size:14px;line-height:1.45}',
+    '.payroll-upload-actions{flex:none}',
+    '.p1-preview-errors{border-color:#ecc8c3;background:#fdf6f4}',
+    '.p1-error-list{margin:8px 0 0;padding-left:20px;font-size:12.5px;color:var(--red);line-height:1.7}',
+    '.btn[disabled]{opacity:.5;cursor:not-allowed}',
+    '@media (max-width:760px){.ledger-search{max-width:none}.payroll-upload-actions{width:100%}.packet-head{flex-direction:column;gap:8px}}'
+  ].join('\n');
+  document.head.appendChild(st);
+})();
