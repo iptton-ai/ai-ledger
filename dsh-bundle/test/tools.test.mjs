@@ -556,8 +556,17 @@ test('ai_ledger_obligation_mark posts status/note to the encoded id path', async
     assert.equal(bad.ok, false)
     assert.match(bad.message, /status 必须是 pending \/ doing \/ done \/ skipped 之一/)
 
+    const noNote = await tools.get('ai_ledger_obligation_mark').execute({ id: 'x:2026-01', status: 'done' })
+    assert.equal(noNote.ok, false)
+    assert.equal(noNote.error.code, 'note_required')
+    assert.match(noNote.message, /必须填写回执编号或办理说明/)
+    const blankNote = await tools.get('ai_ledger_obligation_mark').execute({ id: 'x:2026-01', status: 'done', note: '   ' })
+    assert.equal(blankNote.ok, false)
+    assert.equal(blankNote.error.code, 'note_required')
+    assert.equal(http.calls.length, before)
+
     http.on(jsonResponse(404, { error: '义务不存在', code: 'not_found' }))
-    const absent = await tools.get('ai_ledger_obligation_mark').execute({ id: 'nope:2026-01', status: 'done' })
+    const absent = await tools.get('ai_ledger_obligation_mark').execute({ id: 'nope:2026-01', status: 'done', note: '测试回执' })
     assert.equal(absent.ok, false)
     assert.equal(absent.error.code, 'not_found')
     assert.equal(absent.error.status, 404)

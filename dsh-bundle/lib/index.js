@@ -914,7 +914,7 @@ export function apply(ctx, config, deps = {}) {
       {
         id: str('义务 id，如 social:2026-12（见 ai_ledger_obligations）'),
         status: { type: 'string', enum: [...OBLIGATION_STATUSES], description: '新状态' },
-        note: str('备注（可选；会覆盖原备注）'),
+        note: str('备注（status 为 done 时必填，需填写回执编号或办理说明，如「未见回执，待核验」；会覆盖原备注）'),
       },
       ['id', 'status'],
     ),
@@ -925,6 +925,9 @@ export function apply(ctx, config, deps = {}) {
         throw new LedgerError('invalid_arguments', `status 必须是 ${OBLIGATION_STATUSES.join(' / ')} 之一`)
       }
       const note = optString(a.note)
+      if (status === 'done' && !(note && note.trim())) {
+        throw new LedgerError('note_required', '标记完成必须填写回执编号或办理说明（如：未见回执，待核验）')
+      }
       await request('POST', `/api/obligations/${encodePath(id)}`, { body: { status, note: note ?? '' }, signal })
       const label = { pending: '待办', doing: '进行中', done: '已完成', skipped: '已跳过' }[status]
       return success(`义务 ${id} 已标记为 ${status}（${label}）${note ? `，备注：${note}` : ''}`, { id, status })
