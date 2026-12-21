@@ -348,13 +348,14 @@ function httpReachable(url, timeoutMs) {
   });
 }
 
-/** 探测 /api/health；没通就拉起账房服务（detached、stdio ignore），然后每 500ms 重试，最多 15s。 */
+/** 探测 /api/health；没通就拉起账房服务（由桌面壳托管，退出时同步关闭），然后每 500ms 重试，最多 15s。 */
 async function ensureServer(config, log, deps = {}) {
   const spawnFn = deps.spawn || child_process.spawn;
   const sleepFn = deps.sleep || sleep;
   const probe = deps.httpReachable || httpReachable;
   const timing = Object.assign({}, TIMING, deps.timing || {});
   const healthUrl = `${config.serverUrl}/api/health`;
+  const group = process.platform !== 'win32';
 
   if (await probe(healthUrl, timing.serverProbeMs)) {
     log.log('server', `账房服务已在运行：${healthUrl}`);
@@ -369,7 +370,7 @@ async function ensureServer(config, log, deps = {}) {
   log.log('server', `账房服务未运行，拉起：${config.serverBin}（cwd=${config.serverDir}）`);
   let child;
   try {
-    child = spawnFn(config.serverBin, [], { cwd: config.serverDir, detached: true, stdio: 'ignore' });
+    child = spawnFn(config.serverBin, [], { cwd: config.serverDir, detached: group, stdio: 'ignore' });
   } catch (err) {
     const error = `拉起账房服务失败：${err.message}`;
     log.log('server', error);
@@ -377,20 +378,20 @@ async function ensureServer(config, log, deps = {}) {
   }
   // spawn 的异步错误（ENOENT 等）必须有人接，否则会以未处理的 error 事件崩掉主进程
   child.once('error', (err) => log.log('server', `账房服务进程错误：${err.message}`));
-  if (typeof child.unref === 'function') child.unref();
+  const stop = () => terminate(child, timing.termGraceMs, group);
 
   const deadline = Date.now() + timing.serverWaitMs;
   do {
     if (await probe(healthUrl, Math.min(1000, timing.serverProbeMs))) {
       log.log('server', '账房服务已就绪');
-      return { ok: true, started: true };
+      return { ok: true, started: true, child, stop };
     }
     await sleepFn(timing.serverRetryMs);
   } while (Date.now() < deadline);
 
   const error = `账房服务在 ${Math.round(timing.serverWaitMs / 1000)} 秒内未就绪（${healthUrl}）`;
   log.log('server', error);
-  return { ok: false, started: true, error };
+  return { ok: false, started: true, child, stop, error };
 }
 
 // ─── DSH 子进程 ──────────────────────────────────────────────────────────────
@@ -614,6 +615,7 @@ function boot() {
 
   let mainWindow = null;
   let dsh = null; // launchDsh 的返回值
+  let serverHandle = null; // ensureServer 拉起时保存 { child, stop }
   let entryUrl = null;
   let quitting = false;
   let starting = false;
@@ -733,11 +735,19 @@ function boot() {
     }
   }
 
-  // ── DSH 生命周期 ──
+  // ── DSH / 账房服务生命周期 ──
   function stopDsh() {
     const handle = dsh;
     dsh = null;
     return handle ? handle.stop() : Promise.resolve();
+  }
+
+  function stopServer() {
+    const handle = serverHandle;
+    serverHandle = null;
+    if (!handle) return Promise.resolve();
+    log.log('server', '结束账房服务子进程');
+    return handle.stop();
   }
 
   function onDshExit({ code, signal }) {
@@ -755,7 +765,19 @@ function boot() {
     starting = true;
     try {
       const server = await ensureServer(config, log);
-      if (quitting) return; // 等账房服务期间用户退出了应用
+      if (server.started && server.child) {
+        const handle = { child: server.child, stop: server.stop };
+        serverHandle = handle;
+        if (typeof server.child.once === 'function') {
+          server.child.once('exit', () => {
+            if (serverHandle === handle) serverHandle = null;
+          });
+        }
+      }
+      if (quitting) {
+        await stopServer();
+        return; // 等账房服务期间用户退出了应用
+      }
       if (!server.ok) {
         log.log('server', `账房服务未就绪：${server.error}`);
         dialog.showMessageBox({
@@ -798,7 +820,7 @@ function boot() {
   async function restart() {
     if (starting) throw new Error('正在启动中，请稍候再试');
     log.log('app', '用户点击「重新启动」');
-    await stopDsh();
+    await Promise.all([stopDsh(), stopServer()]);
     await start();
   }
 
@@ -812,18 +834,20 @@ function boot() {
     if (quitting) return;
     event.preventDefault();
     quitting = true;
-    log.log('app', '退出：先结束 DSH 子进程');
-    stopDsh().finally(() => {
+    log.log('app', '退出：先结束 DSH 与账房服务子进程');
+    Promise.all([stopDsh(), stopServer()]).finally(() => {
       log.flush().finally(() => app.quit());
     });
   });
 
   app.on('will-quit', () => {
     if (dsh) killTree(dsh.child, 'SIGKILL', true);
+    if (serverHandle) killTree(serverHandle.child, 'SIGKILL', true);
   });
 
   process.on('exit', () => {
     if (dsh) killTree(dsh.child, 'SIGTERM', true);
+    if (serverHandle) killTree(serverHandle.child, 'SIGTERM', true);
   });
 
   app.on('window-all-closed', () => app.quit());

@@ -319,20 +319,28 @@ test('httpReachable / ensureServer：服务在跑就不拉起；拉起后轮询�
   // 服务不在了：先探一次失败 → 拉起 → 轮询期间服务变成就绪
   await new Promise((resolve) => server.close(resolve));
   let spawned = 0;
+  let spawnedChild = null;
   const r2 = await main.ensureServer(config, log, {
     spawn: (cmd, args, options) => {
       spawned += 1;
       assert.equal(cmd, config.serverBin);
       assert.deepEqual(args, []);
-      assert.deepEqual(options, { cwd: config.serverDir, detached: true, stdio: 'ignore' });
+      assert.deepEqual(options, { cwd: config.serverDir, detached: process.platform !== 'win32', stdio: 'ignore' });
       setImmediate(() => server.listen(port, '127.0.0.1', () => {}));
-      return fakeChild(8);
+      spawnedChild = fakeChild(8);
+      return spawnedChild;
     },
     sleep: async () => new Promise((r) => setTimeout(r, 5)),
     timing: { serverWaitMs: 3000, serverRetryMs: 5, serverProbeMs: 500 },
   });
   assert.equal(spawned, 1);
-  assert.deepEqual(r2, { ok: true, started: true });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.started, true);
+  assert.equal(r2.child, spawnedChild);
+  assert.equal(typeof r2.stop, 'function');
+  assert.equal(r1.child, undefined, '服务已在跑时不应返回托管句柄');
+  await r2.stop();
+  assert.deepEqual(spawnedChild.kills, ['SIGTERM']);
 
   // 一直起不来：等满上限（测试里缩短）后放弃
   await new Promise((resolve) => server.close(resolve));
