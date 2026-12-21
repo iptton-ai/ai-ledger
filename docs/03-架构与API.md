@@ -27,7 +27,7 @@ ai-ledger/
 │   ├── seed_company.json / seed_payroll.json / seed_legacy_statuses.json
 │   ├── migration_report.json   迁移报告（旧→新编码映射、64 行受影响）
 │   └── ai-ledger.db            SQLite（首次启动生成；.gitignore）
-├── static/            index.html / styles.css / app.js（原生 SPA）
+├── static/            index.html / styles.css / app.js / dsh.js / assistant.js / glossary.js / styles-assistant.css / styles-chat.css（原生 SPA）
 ├── tests/             ledger_tests / tax_tests / ai_eval / llm_loop_test
 ├── scripts/           build_seed.mjs（数据迁移）、shot*.py / e2e*.py（Playwright）
 └── docs/              策划、Prompt 规范、架构、验收、部署、screenshots/
@@ -126,7 +126,7 @@ curl -s -X POST http://127.0.0.1:8790/api/proposals/<id>/confirm -d '{}' -H 'Con
 
 ## 6. 前端
 
-- 单页 `static/index.html` + `styles.css` + `app.js`（约 57 KB，无构建链、无外部依赖、无 CDN）；
+- 单页 `static/index.html` + `styles.css` + `app.js`（无构建链、无外部依赖、无 CDN）；对话页由 `dsh.js` + `styles-chat.css` 接管；悬浮助手「问账房」与术语词典见 `assistant.js` + `glossary.js` + `styles-assistant.css`（详见 §8）；
 - hash 路由：`#/today #/inbox #/ledger #/ledger/all #/reports #/tax #/close #/chat #/chat/{id} #/settings`；
 - 设计令牌：暖纸 `#faf8f3`、墨 `#1c1d1a`、玉绿 `#256b51`、线 `#e2ddd1`；
 - 所有金额展示 `fmt(cents)` → `¥1,234.56` / `-¥1,234.56`（tabular-nums）；
@@ -222,3 +222,53 @@ curl -s -X POST http://127.0.0.1:8790/api/proposals/<id>/confirm -d '{}' -H 'Con
 ### 7.5 前端路由新增
 
 `#/bank`、`#/assets`、`#/payroll`；收件箱新增上传/查验/忽略/报销单；税务页义务行「申报包」；报表页「本月预算 vs 实际」+「情景模拟」；月结页 12 月结账后「年末结转」；设置页「备份/恢复/导出 + 运行 100 条评测」。
+
+## 8. 悬浮助手「问账房」（`static/assistant.js` + `static/glossary.js` + `static/styles-assistant.css`）
+
+### 8.1 定位与 LLM 调用边界
+
+- 定位为**随页只读解释层**：所有数字来自现有确定性接口（`/api/dashboard`、`/api/tax/summary`、`/api/obligations`、`/api/close/checklist`、`/api/statements`、`/api/policies` 等），不写账、不新增 `/api/explain`。
+- **不会触发 LLM 请求的操作**：点击「问账房」按钮打开抽屉、点击抽屉里的建议问题、点击「这页怎么看」、点击页面卡片「为什么」、以及点击术语虚线弹出词典气泡，均在前端用确定性接口数据与内置模板拼装回答。
+- **唯一触发 LLM 请求的入口**：用户主动点击回答底部（或术语气泡内）的**「继续问 AI →」**，且 DSH 已连接时，才新建会话并发送带上下文前缀的问题。
+
+### 8.2 入口、抽屉显隐与关闭行为
+
+- 右下角常驻 `#assistant-fab`「问账房」按钮，点击切换抽屉开/关；移动端保留。
+- **对话页（`body.chat-mode`）**：直接隐藏 `#assistant-fab`（`display: none`）；切入对话页时若抽屉开着则自动关闭。
+- 右侧 400px 抽屉（移动端 `92vw`）带半透明遮罩与 Tab 焦点圈定；点 `×`、点遮罩或按 `Esc`（不抢已有 modal / popover 的 `Esc`）关闭并恢复原焦点。
+- 页面卡片上的「为什么」按钮通过 `Assistant.why(topic, opts)` 打开同一抽屉并直达对应主题解释。
+- 抽屉内点击站内链接（`#/...`）会自动关闭抽屉并跳转；点 `data-why` 按钮在抽屉内切换对应主题解释。
+
+### 8.3 顶部信息与按需取数
+
+- 顶部上下文 chip：`当前页 · 账套期间 · 本页关键数字`（如现金、本季估算应缴税额、能否结账、凭证数等）。
+- 元信息：`数据截至 YYYY-MM-DD（最新已过账凭证日） · 读取于 HH:MM`。
+- 顶部提供**「这页怎么看」**导览按钮，点击直接展示当前页的确定性说明。
+- 取数策略：优先复用全局缓存 `S.*`，缺失部分由 `urlsFor(view, period)` 按当前页面拉取对应确定性接口（覆盖 `today` / `tax` / `close` / `reports` / `inbox` / `bank` / `ledger` / `payroll` / `assets` / `settings` / `chat`）；点击特定主题问题时若缺少关联数据，由 `ensureTopicData` 按需补拉；拉取失败时显示错误并提供「重试」按钮。
+
+### 8.4 建议问题与确定性回答
+
+- 抽屉内的 3–4 个建议问题由 `buildQuestions(view, data, period)` **按当前路由分支 + 本页实时数据插值与条件判断**动态生成，不是 LLM 生成。
+- 每条问题绑定固定 `key`，点击后查前端内置解释表 `B[key]`，渲染固定结构：**一句话结论 → 依据（接口字段/科目/凭证/政策链接）→ 下一步操作按钮 → 「估算，不等于申报表」+ 来源与数据截至日**。
+
+### 8.5 「继续问 AI →」与离线兜底
+
+- 点击「继续问 AI →」前先检查 DSH 连接状态（内存状态或 `/api/dsh/status`）：
+  - **已连接**：关闭抽屉，调用 `DshChat.askWithContext(question, ctx)`（不存在时降级为 `DshChat.newSession` + `sendPrompt`），新建 DSH 会话并跳转 `#/chat/<id>`，自动附带 `[账房上下文]`（页面 / 账期 / 数据截至日 / 聚焦对象）与 5 条回答护栏。
+  - **未连接**：不弹 DSH token 门禁，直接 toast 提示「AI 暂不可用，可先看这里的确定性解释与政策原文」。
+
+### 8.6 术语词典与扫描
+
+- 词典统一维护在 `static/glossary.js`（`window.AILedgerGlossary`）。
+- 通过 `MutationObserver` + 防抖扫描正文术语并添加 `.term` 虚线下划线（**对话页免扫**），捕获阶段拦点击避免误触行事件；点击或按 Enter/Space 弹出词典气泡，气泡内提供「继续问 AI →」。
+
+### 8.7 对外 API
+
+`window.Assistant = { open, close, why, onRoute, scan, currentContext }`
+
+- `open(question?)`：打开抽屉（可带初始问题）。
+- `close(restoreFocus?)`：关闭抽屉（默认恢复焦点）。
+- `why(topic, opts?)`：打开抽屉并直达指定主题（支持 `cash` / `profit` / `tax` / `close` / `bank` / `receipt` 等；`opts` 可带 `{ focus, period }`）。
+- `onRoute(view)`：路由变化钩子（进入 `chat` 时自动关抽屉并按路由同步）。
+- `scan(root?)`：手动触发术语扫描（对话页免扫）。
+- `currentContext()`：返回 `{ view, period, focus, data_through }`。
