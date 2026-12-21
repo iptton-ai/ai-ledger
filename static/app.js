@@ -195,27 +195,26 @@ async function boot(){
   try {
     if (window.aiLedgerApp) {
       document.documentElement.classList.add('electron', 'platform-' + window.aiLedgerApp.platform); // Electron 薄壳：无标题栏，顶栏/侧栏 CSS drag，内容区空白处走 JS 拖动（drag 区会拦截滚轮），mac 红绿灯让位
-      // 内容区空白处拖动窗口：只在 mousedown 命中容器自身（padding / 卡片间隙 / 空白布局区）时启动，
-      // 点到卡片、文本、控件完全不介入，滚轮滚动不受影响。见 desktop/main.js window-drag-start。
-      const DRAG_BLANK_CLASSES = ['stat-grid','section-row','chat-wrap','chat-col','chat-head','chat-body','chat-thread','thread-inner','chat-empty','chat-empty-inner','chat-empty-foot','suggest-grid','chat-composer','composer-inner','composer-box','conv-col','conv-head','conv-list','conv-empty'];
+      // 内容区空白处拖动窗口：改用反选黑名单（排除交互控件/卡片/文字选中），
+      // 新增布局容器不再漏配拖动；滚轮滚动不受影响。见 desktop/main.js window-drag-start。
+      const NO_DRAG_SEL = 'button, a, input, textarea, select, label, [contenteditable], .card, .popover, .modal, .modal-box, pre, code, table, summary, .bubble, .step, .conv-item, .chip, .suggest-card, .btn, .form-input, [data-no-drag]';
       document.addEventListener('mousedown', (e) => {
         if (e.button !== 0) return;
         const t = e.target;
-        if (!t || !t.classList) return;
-        const content = document.querySelector('.content');
-        const main = document.querySelector('.main');
-        const isBlank = (content && t === content) || (main && t === main) || DRAG_BLANK_CLASSES.some(c => t.classList.contains(c));
-        if (isBlank) {
-          e.preventDefault();
-          window.aiLedgerApp.beginWindowDrag();
-          const endDrag = () => {
-            window.removeEventListener('mouseup', endDrag);
-            window.removeEventListener('blur', endDrag);
-            window.aiLedgerApp.endWindowDrag();
-          };
-          window.addEventListener('mouseup', endDrag);
-          window.addEventListener('blur', endDrag);
-        }
+        if (!t || !t.closest) return;
+        const sel = window.getSelection ? String(window.getSelection()) : '';
+        if (sel.length > 0) return;
+        if (!t.closest('.content, .main')) return;
+        if (t.closest(NO_DRAG_SEL)) return;
+        e.preventDefault();
+        window.aiLedgerApp.beginWindowDrag();
+        const endDrag = () => {
+          window.removeEventListener('mouseup', endDrag);
+          window.removeEventListener('blur', endDrag);
+          window.aiLedgerApp.endWindowDrag();
+        };
+        window.addEventListener('mouseup', endDrag);
+        window.addEventListener('blur', endDrag);
       });
     }
     S.boot = await api('/api/bootstrap');
@@ -228,8 +227,6 @@ async function boot(){
     applyBootAiChip();
     applyDshGate();
     Dsh.onState(function(){ applyBootAiChip(); applyDshGate(); });
-    applyBootAiChip();
-    Dsh.onState(function(){ applyBootAiChip(); });
     window.addEventListener('hashchange', renderRoute);
     await loadPolicies();
     await renderRoute();
@@ -239,7 +236,9 @@ async function boot(){
 }
 
 /* ───────────────────────── router ───────────────────────── */
+let _renderSeq = 0;
 async function renderRoute(){
+  const seq = ++_renderSeq;
   const h = (location.hash || '#/today').replace(/^#\/?/, '');
   const segs = h.split('/');
   const view = segs[0] || 'today';
@@ -248,6 +247,11 @@ async function renderRoute(){
   S.view = view; S.param = param;
   try { if (typeof popClose === 'function') popClose(); } catch(e) {}
   document.body.classList.toggle('chat-mode', view === 'chat');
+  if (prevView === 'chat' && view !== 'chat') {
+    if (window.DshChat && typeof DshChat.unmount === 'function') {
+      try { DshChat.unmount(); } catch(e) {}
+    }
+  }
   if (view !== 'chat') {
     if (S.chatTimer) { clearInterval(S.chatTimer); S.chatTimer = null; }
     if (S.activePoll) { clearInterval(S.activePoll); S.activePoll = null; }
@@ -274,9 +278,11 @@ async function renderRoute(){
     else if (view === 'settings') await viewSettings(root);
     else { location.hash = '#/today'; return; }
   } catch(e) {
+    if (seq !== _renderSeq) return;
     root.innerHTML = '<div class="card"><b>出错了：</b>' + esc(e.message) + '<div class="mt12"><button class="btn" onclick="location.reload()">刷新重试</button></div></div>';
     return;
   }
+  if (seq !== _renderSeq) return;
   if (window.Assistant && typeof window.Assistant.onRoute === 'function') {
     try { window.Assistant.onRoute(view); } catch(e) {}
   }

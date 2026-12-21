@@ -1705,7 +1705,7 @@ const DshChat = (function(){
   });
 
   return {
-    view: view, newSession: newSession, sendPrompt: sendPrompt, stop: stop, settingsCard: settingsCard, connectFromSettings: connectFromSettings,
+    view: view, unmount: teardown, newSession: newSession, sendPrompt: sendPrompt, stop: stop, settingsCard: settingsCard, connectFromSettings: connectFromSettings,
     askWithContext: askWithContext, buildContextPrefix: buildContextPrefix, buildPeriodReminder: buildPeriodReminder, stripPromptContext: stripPromptContext,
     answer: function(eventId, outcome){ return Dsh.answer(eventId, outcome); },
     listPopHtml: function(){
