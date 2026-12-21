@@ -60,7 +60,8 @@ CARGO_HOME="$PWD/.cargo-home" cargo run --release
 | [docs/11-账房App-桥接协议.md](docs/11-账房App-桥接协议.md) | **账房 App × DSH：同源网关 + 网站直实现 DSH 服务契约**（线协议逐字段调研在 docs/research/） |
 | [docs/12-新手视角界面体验审查-2026-12-21.md](docs/12-新手视角界面体验审查-2026-12-21.md) | **新手视角界面体验审查：P0 数字/状态误导、AI 问答实测、悬浮 AI 助手方案**（证据图在 docs/screenshots/ux-review-20261221/） |
 | [docs/13-新手体验整改-接口契约与实施计划.md](docs/13-新手体验整改-接口契约与实施计划.md) | **整改契约**：dashboard/tax/obligations/checklist 新字段、任务表、文件所有权、验收门禁 |
-| [docs/14-新手体验整改-验收报告.md](docs/14-新手体验整改-验收报告.md) | **整改交付报告**：P0 8/8、P1 16/16、悬浮助手 v1；隔离 20/20 与真实 8790 只读复验；遗留项 |
+| [docs/15-新手体验整改-验收报告.md](docs/15-新手体验整改-验收报告.md) | **整改交付报告**：P0 8/8、P1 16/16、悬浮助手 v1；隔离 20/20 与真实 8790 只读复验；遗留项 |
+| [docs/16-代码审查与防腐化指引.md](docs/16-代码审查与防腐化指引.md) | **审查与防腐化指引**：高风险隐患修复、弱模型原子工单规范、一键门禁 `scripts/check.sh` 与结构演进路线 |
 | [docs/screenshots/](docs/screenshots/) | V1.0 真实运行截图（1440 宽）；`v11/` 为 V1.1 新页面截图 |
 | `src/` | Rust 后端（invoice/bank/taxpacket/assets/payroll/backup/plan/eval 为 V1.1 新增） |
 | `data/` | 科目/政策/迁移种子（accounts_66.json、subaccounts.json、policies.json、seed_vouchers.json…） |

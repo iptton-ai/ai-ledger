@@ -34,26 +34,26 @@
 ## 3. 构建 / 测试命令
 
 ```bash
-# Rust（cargo 缓存复制在工作区，避免写 ~/.cargo）
-CARGO_HOME="$PWD/.cargo-home" cargo test
-CARGO_HOME="$PWD/.cargo-home" cargo build --release   # 产物 target/release/ai-ledger
+# 一键提交前门禁（前端语法 + 3 套 JS 单测 + Rust 全量测试 + 卫生检查）
+./scripts/check.sh
 
-# 前端语法（无构建步骤）
-node --check static/app.js && node --check static/dsh.js && node --check static/assistant.js
-
-# DSH 客户端单测 / bundle 单测
-node --test scripts/test_dsh_client.test.mjs
-(cd dsh-bundle && node --test test/*.test.mjs)
+# Release 构建（产物 target/release/ai-ledger）
+CARGO_HOME="$PWD/.cargo-home" cargo build --release
 
 # E2E（Playwright，python3 已装 playwright）
 python3 scripts/e2e_v11.py          # 需要 8790 运行中
-python3 scripts/e2e_ux_audit.py     # 本次新增的新手体验验收（见 docs/13）
+python3 scripts/e2e_ux_audit.py     # 新手体验验收（见 docs/13）
 ```
 
-**已知基线失败（不是本次改动引入，共 4 个；`cargo test` 默认在 bank_tests 就停，需 `--no-fail-fast` 才能看全）**：
-- `tests/bank_tests.rs::default_accounts_are_idempotent_and_listed` 与 `reconciliation_statement_fallback_uses_opening_and_flows`：种子数据里 1002.02 已有 19,850.00 发生额，测试仍断言为 0。
-- `tests/ledger_tests.rs::balance_sheet_matches_accountant_baseline_2026_11` 与 `tests/eval_100.rs::eval_100_passes_95_percent_with_zero_numeric_errors`（RPT-04/05）：`ledger::balance_sheet` 已把二级科目 2241.01（其他应付款—股东垫付 ¥20,000）并入 2241（负债 2,949,084 / 权益 4,608,396），测试基线仍是旧的 949,084 / 6,608,396。
-- 这 4 个只依赖种子数据 + 未改动的 ledger.rs，属基线漂移；本次整改不改 ledger 逻辑、不为了让测试变绿而改断言。JS 单测 4 + bundle 31 项全绿。新改动不得引入这 4 个之外的新失败。
+**当前基线状态**：`./scripts/check.sh`（含全部 Rust 集成测试、DSH 单测、`dsh-bundle` 31 项、`desktop` 15 项）**100% 绿灯**。绝不允许长期红灯测试留在主干。
+
+### 防踩坑铁律（提交前必查，详情见 `docs/16-代码审查与防腐化指引.md`）
+
+1. **改后端 API 字段/校验，必搜下游**：改 `src/api.rs` 前后必须 `grep` 对应路径在 `static/`、`dsh-bundle/lib/index.js`、`scripts/` 中的调用点。
+2. **改 CSS 禁用宽泛后代选择器覆盖通用标签**：对 `details` / `summary` / `button` 必须使用子代选择器（如 `.worklog.flat > details > summary`）。
+3. **禁止整文件重写大文件**：`static/app.js`、`assistant.js`、`dsh.js`、`src/invoice.rs`、`src/bank.rs` 均超 1,600 行，只做局部编辑，改完立刻跑 `./scripts/check.sh`。
+4. **提交前统一跑 `./scripts/check.sh`**：一条命令覆盖前端、插件、桌面端、后端全部测试与调试残留检查。
+5. **严禁遗留调试脚本**：临时探针脚本放 `var/`（已在 `.gitignore`），绝不放 `desktop/` 或项目根目录。
 
 ## 4. 隔离走查（不污染真实账套）
 
