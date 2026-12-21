@@ -197,7 +197,7 @@ async function boot(){
       document.documentElement.classList.add('electron', 'platform-' + window.aiLedgerApp.platform); // Electron 薄壳：无标题栏，顶栏/侧栏 CSS drag，内容区空白处走 JS 拖动（drag 区会拦截滚轮），mac 红绿灯让位
       // 内容区空白处拖动窗口：只在 mousedown 命中容器自身（padding / 卡片间隙 / 空白布局区）时启动，
       // 点到卡片、文本、控件完全不介入，滚轮滚动不受影响。见 desktop/main.js window-drag-start。
-      const DRAG_BLANK_CLASSES = ['stat-grid','section-row','chat-wrap','chat-head','conv-head','conv-list','chat-empty','chat-thread','thread-inner','chat-composer','composer-inner'];
+      const DRAG_BLANK_CLASSES = ['stat-grid','section-row','chat-wrap','chat-col','chat-head','chat-body','chat-thread','thread-inner','chat-empty','chat-empty-inner','chat-empty-foot','suggest-grid','chat-composer','composer-inner','composer-box','conv-col','conv-head','conv-list','conv-empty'];
       document.addEventListener('mousedown', (e) => {
         if (e.button !== 0) return;
         const t = e.target;
