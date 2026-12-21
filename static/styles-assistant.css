@@ -22,17 +22,20 @@
   background:rgba(255,255,255,.18); font-size:12px; font-weight:700;
 }
 .assistant-fab-txt{white-space:nowrap;}
-/* 对话页：底部是输入框 + 发送键，把 FAB 上移到输入框之上，避免遮挡 */
-body.chat-mode .assistant-fab{bottom:120px;}
+/* 对话页：已在对话页时不再显示悬浮「问账房」按钮 */
+body.chat-mode .assistant-fab{display:none;}
 
 .assistant-mask{
   position:fixed; inset:0; z-index:85;
   background:rgba(24,26,22,.24);
-  opacity:0; pointer-events:none;
-  transition:opacity .2s ease;
-  -webkit-app-region:no-drag;
+  opacity:0; pointer-events:none; visibility:hidden;
+  transition:opacity .2s ease, visibility 0s linear .2s;
 }
-.assistant-mask.open{opacity:1; pointer-events:auto;}
+.assistant-mask.open{
+  opacity:1; pointer-events:auto; visibility:visible;
+  -webkit-app-region:no-drag;
+  transition:opacity .2s ease, visibility 0s;
+}
 
 .assistant-drawer{
   position:fixed; top:0; right:0; bottom:0;
@@ -46,11 +49,12 @@ body.chat-mode .assistant-fab{bottom:120px;}
   transform:translateX(104%);
   visibility:hidden; pointer-events:none;
   transition:transform .24s cubic-bezier(.2,.8,.2,1), visibility 0s linear .24s;
-  outline:none; -webkit-app-region:no-drag;
+  outline:none;
 }
 .assistant-drawer.open{
   transform:translateX(0);
   visibility:visible; pointer-events:auto;
+  -webkit-app-region:no-drag;
   transition:transform .24s cubic-bezier(.2,.8,.2,1), visibility 0s;
 }
 
@@ -207,7 +211,6 @@ body.chat-mode .assistant-fab{bottom:120px;}
 
 @media (max-width:760px){
   .assistant-fab{right:14px; bottom:16px; padding:9px 14px 9px 10px; font-size:13px;}
-  body.chat-mode .assistant-fab{bottom:132px; right:12px;}
   .assistant-drawer{width:92vw; max-width:92vw;}
   .assistant-head{padding:12px 13px 9px;}
   .assistant-body{padding:12px 12px 20px;}

@@ -1613,6 +1613,7 @@
 
   function onRoute(view) {
     ensureInit();
+    if (view === 'chat' && state.isOpen) close(false);
     scheduleSync(30);
   }
 

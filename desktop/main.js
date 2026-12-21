@@ -842,8 +842,14 @@ function boot() {
     if (!mainWindow || mainWindow.isDestroyed() || winDrag) return;
     const start = screen.getCursorScreenPoint();
     const [wx, wy] = mainWindow.getPosition();
-    const stop = () => { if (winDrag) { clearInterval(winDrag.timer); winDrag = null; } };
-    winDrag = { timer: null, lastX: start.x, lastY: start.y, stop };
+    const stop = () => {
+      if (!winDrag) return;
+      clearInterval(winDrag.timer);
+      if (winDrag.timeout) clearTimeout(winDrag.timeout);
+      ipcMain.removeListener('window-drag-end', stop);
+      winDrag = null;
+    };
+    winDrag = { timer: null, timeout: null, lastX: start.x, lastY: start.y, stop };
     winDrag.timer = setInterval(() => {
       if (!mainWindow || mainWindow.isDestroyed()) { stop(); return; }
       const p = screen.getCursorScreenPoint();
@@ -853,7 +859,7 @@ function boot() {
       }
     }, 16);
     ipcMain.once('window-drag-end', stop);
-    setTimeout(stop, 15000); // 兜底：mouseup 丢失（切窗口等）时不至于永久拖住
+    winDrag.timeout = setTimeout(stop, 15000); // 兜底：mouseup 丢失（切窗口等）时不至于永久拖住
   });
 
   ipcMain.handle('restart', async () => {

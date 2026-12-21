@@ -1374,6 +1374,25 @@ const DshChat = (function(){
     document.addEventListener('click', takeoverClick);
     V.offs.push(function(){ document.removeEventListener('click', takeoverClick); });
     function takeoverClick(e){ if (e.target && e.target.closest && e.target.closest('#dsh-takeover') && Dsh.S.mux) Dsh.S.mux.takeover(); }
+    function advOutsideDown(e){
+      var adv = document.getElementById('dsh-adv');
+      if (!adv || !adv.open) return;
+      var t = e.target;
+      if (t && t.closest && (t.closest('#dsh-adv') || t.closest('.popover'))) return;
+      adv.open = false;
+    }
+    function advEscapeKey(e){
+      if (e.key !== 'Escape') return;
+      if (document.querySelector('.popover')) return;
+      var adv = document.getElementById('dsh-adv');
+      if (adv && adv.open) adv.open = false;
+    }
+    document.addEventListener('pointerdown', advOutsideDown, true);
+    document.addEventListener('keydown', advEscapeKey, true);
+    V.offs.push(function(){
+      document.removeEventListener('pointerdown', advOutsideDown, true);
+      document.removeEventListener('keydown', advEscapeKey, true);
+    });
     V.timer = setInterval(tick, 1000);
     if (!V.qtimer) { V.qtimer = setInterval(flushQueue, 500); }
     refreshListDom();
