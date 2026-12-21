@@ -50,7 +50,10 @@ python3 scripts/e2e_v11.py          # 需要 8790 运行中
 python3 scripts/e2e_ux_audit.py     # 本次新增的新手体验验收（见 docs/13）
 ```
 
-**已知基线失败（不是本次改动引入）**：`cargo test` 中 `tests/bank_tests.rs` 的 `default_accounts_are_idempotent_and_listed` 与 `reconciliation_statement_fallback_uses_opening_and_flows` 各 1 处断言失败（种子数据里 1002.02 已有 19,850.00 发生额，测试仍断言为 0）。其余测试基线为绿；JS 单测 4 + bundle 31 项全绿。修好这两个断言可另开提交，但不要让它掩盖新失败。
+**已知基线失败（不是本次改动引入，共 4 个；`cargo test` 默认在 bank_tests 就停，需 `--no-fail-fast` 才能看全）**：
+- `tests/bank_tests.rs::default_accounts_are_idempotent_and_listed` 与 `reconciliation_statement_fallback_uses_opening_and_flows`：种子数据里 1002.02 已有 19,850.00 发生额，测试仍断言为 0。
+- `tests/ledger_tests.rs::balance_sheet_matches_accountant_baseline_2026_11` 与 `tests/eval_100.rs::eval_100_passes_95_percent_with_zero_numeric_errors`（RPT-04/05）：`ledger::balance_sheet` 已把二级科目 2241.01（其他应付款—股东垫付 ¥20,000）并入 2241（负债 2,949,084 / 权益 4,608,396），测试基线仍是旧的 949,084 / 6,608,396。
+- 这 4 个只依赖种子数据 + 未改动的 ledger.rs，属基线漂移；本次整改不改 ledger 逻辑、不为了让测试变绿而改断言。JS 单测 4 + bundle 31 项全绿。新改动不得引入这 4 个之外的新失败。
 
 ## 4. 隔离走查（不污染真实账套）
 
