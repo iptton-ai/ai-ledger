@@ -1,0 +1,5 @@
+# 临时覆盖层：在 ledger profile 里看「完整 DSH 界面」（进设置 / 插件页、调轨迹等）。
+# 用法：DSH_PROFILE=ledger dsh --profile ledger --patch <本文件> --port 41791 --no-open
+# 效果：账房 bundle 没有界面，这里只是停掉它的工具，打开原版 DSH Web 界面（设置 / 插件 / 轨迹）。不改 profile 的持久配置，只对这一次启动生效。
+- id: ai-ledger
+  disabled: true

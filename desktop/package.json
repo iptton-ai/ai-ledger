@@ -1,0 +1,35 @@
+{
+  "name": "ai-ledger-app",
+  "version": "0.1.0",
+  "description": "AI 账房 · 桌面薄壳：拉起 DSH（profile ledger）并加载其 Web 界面",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "node start.js",
+    "dist": "electron-builder --mac",
+    "test": "node --test test/*.test.js",
+    "icon": "node tools/make-icon.js"
+  },
+  "devDependencies": {
+    "electron": "^33",
+    "electron-builder": "^25"
+  },
+  "build": {
+    "appId": "store.yltech.ai-ledger",
+    "productName": "AI 账房",
+    "artifactName": "ai-ledger-${version}.${ext}",
+    "files": [
+      "main.js",
+      "preload.js",
+      "error.html",
+      "icon.png"
+    ],
+    "mac": {
+      "category": "public.app-category.finance",
+      "target": [
+        "dmg"
+      ],
+      "icon": "icon.png"
+    }
+  }
+}

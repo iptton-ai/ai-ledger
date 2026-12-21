@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>账房 · AI 记账</title>
-<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/styles.css?v=1797778384800">
 </head>
 <body>
 <div class="app">
@@ -15,7 +15,6 @@
   </aside>
   <div class="main">
     <header class="topbar">
-      <div class="topbar-left"><span id="page-title" class="page-title">今天</span><span id="page-date" class="page-date"></span></div>
       <div class="topbar-right">
         <button type="button" id="period-btn" class="period-btn" aria-haspopup="menu" aria-expanded="false" title="切换账套期间"><span id="period-label"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
         <span id="ai-mode-chip" class="mode-chip"></span>
@@ -25,8 +24,10 @@
     <main id="view" class="content"><div class="loading">正在加载账套…</div></main>
   </div>
 </div>
+<div id="dsh-gate" class="hidden"><div class="gate-card"><div class="brand-mark gate-mark">账</div><h2>需要连接 DSH 操作员</h2><p class="muted small">账房已与 DSH 深度绑定：对话、办税、开票等一切 AI 能力都由 DSH 操作员完成，当前处于<b>未连接的兜底状态</b>，无法使用。正常情况下「AI 账房」App 会用服务端的 AI_LEDGER_DSH_URL 自动连接；自动连接失败时，请粘贴 DSH 启动时打印的入口地址（形如 http://127.0.0.1:41790/?token=…）。</p><div class="form-row gate-row"><input id="dsh-gate-url" class="form-input" placeholder="http://127.0.0.1:41790/?token=…"><button class="btn primary" data-act="dsh-gate-connect" id="dsh-gate-btn">连接</button></div><div class="row mt8"><button class="btn sm" data-act="dsh-gate-retry" id="dsh-gate-retry-btn">重试自动连接</button></div><div id="dsh-gate-err" class="tiny"></div></div></div>
 <div id="modal-root"></div>
 <div id="toast-root"></div>
+<script src="/dsh.js?v=1797778384800"></script>
 <script src="/app.js"></script>
 </body>
 </html>

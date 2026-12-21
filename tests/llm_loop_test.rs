@@ -144,7 +144,7 @@ async fn chat_stop_interrupts_inflight_request() {
     });
     let mut flag = None;
     for _ in 0..100 {
-        if let Some(f) = st.active_chats.lock().unwrap().values().next().cloned() { flag = Some(f); break; }
+        if let Some((f, _)) = st.active_chats.lock().unwrap().values().next().cloned() { flag = Some(f); break; }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     let flag = flag.expect("chat 应登记 active_chats");

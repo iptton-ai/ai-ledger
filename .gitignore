@@ -6,5 +6,6 @@ var/
 .DS_Store
 
 .cargo-home/
+node_modules/
 shots/
 data/backups/

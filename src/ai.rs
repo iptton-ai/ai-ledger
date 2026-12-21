@@ -213,6 +213,13 @@ fn purpose_for(name: &str, args: &Value) -> String {
 
 // ───────────────────────────── 工具执行（全部同步、确定性） ─────────────────────────────
 
+/// `proposal_create` 的唯一执行路径：模型工具（execute_tool）与 `POST /api/proposals`（DSH 操作员）共用，
+/// 同一套参数解析、同一套 guard。只生成「待确认提案」，不过账——确认仍然只能在网站上点。
+pub fn create_proposal(conn: &Connection, args: &Value, source: &str) -> Result<Value> {
+    let input: NewProposalInput = serde_json::from_value(args.clone()).map_err(|e| anyhow::anyhow!("invalid_arguments: {}", e))?;
+    proposal::create(conn, input, source, None)
+}
+
 pub fn execute_tool(conn: &Connection, name: &str, args: &Value) -> (Value, String) {
     let ok = |v: Value| (v, "ok".to_string());
     match name {
@@ -294,13 +301,9 @@ pub fn execute_tool(conn: &Connection, name: &str, args: &Value) -> (Value, Stri
             }
         }
         "proposal_create" => {
-            let input: Result<NewProposalInput, _> = serde_json::from_value(args.clone());
-            match input {
-                Err(e) => (json!({"error": format!("invalid_arguments: {}", e)}), "error".into()),
-                Ok(inp) => match proposal::create(conn, inp, "ai", None) {
-                    Ok(p) => ok(json!({"proposal_id": p["id"], "status": p["status"], "guards": p["guards"], "impact": p["payload"]["impact"]})),
-                    Err(e) => (json!({"error": e.to_string()}), "error".into()),
-                },
+            match create_proposal(conn, args, "ai") {
+                Ok(p) => ok(json!({"proposal_id": p["id"], "status": p["status"], "guards": p["guards"], "impact": p["payload"]["impact"]})),
+                Err(e) => (json!({"error": e.to_string()}), "error".into()),
             }
         }
         _ => (json!({"error": format!("unknown_tool: {}", name)}), "error".into()),
@@ -364,7 +367,7 @@ pub async fn chat(state: &AppState, req: ChatRequest) -> Result<Value> {
     let ai_cfg = state.ai_config();
     // 取消标记：POST /api/conversations/{id}/stop 置位，run_llm 轮询后中断在途请求。
     let cancel = Arc::new(AtomicBool::new(false));
-    state.active_chats.lock().unwrap().insert(conversation_id.clone(), cancel.clone());
+    state.active_chats.lock().unwrap().insert(conversation_id.clone(), (cancel.clone(), Instant::now()));
     let outcome = if ai_cfg.enabled() {
         run_llm(state, &ai_cfg, &conversation_id, &history, &message, &period, &company, &pstatus, cancel.clone()).await
     } else {
@@ -372,7 +375,7 @@ pub async fn chat(state: &AppState, req: ChatRequest) -> Result<Value> {
     };
     {
         let mut active = state.active_chats.lock().unwrap();
-        if active.get(&conversation_id).map(|f| Arc::ptr_eq(f, &cancel)).unwrap_or(false) { active.remove(&conversation_id); }
+        if active.get(&conversation_id).map(|f| Arc::ptr_eq(&f.0, &cancel)).unwrap_or(false) { active.remove(&conversation_id); }
     }
     let stopped = cancel.load(Ordering::SeqCst);
     let latency = start.elapsed().as_millis() as i64;

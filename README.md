@@ -32,6 +32,7 @@ CARGO_HOME="$PWD/.cargo-home" cargo run --release
 | 政策库 | 12 条带生效日期/地区/身份/官方链接/条款原文；无匹配即报错，不套旧值 |
 | AI Agent | 9 个白名单工具、提案状态机、改一句（保留版本）、对话工作记录、离线规则引擎 + LLM function calling；**对话体验**：思考计时+停止、Markdown 渲染、编辑重发/分叉/重新生成/复制、重命名/删除、Enter 发送 Shift+Enter 换行、刷新后恢复进行中状态（见 docs/07）；**对话页 2.0**：全高三区布局+输入框置底、空会话 6 张预设问题卡、日期分隔、提问导航、回到底部、草稿按会话保存、自定义期间下拉与浮层菜单、会话按日期分组（见 docs/08） |
 | 税务护栏 | 7 类 guard + 数字出处校验 |
+| **DSH 操作员** | 账房 App 里对话页由 DSH 操作员接管：网站自己实现 DSH 服务契约（`static/dsh.js`：会话 / 流式转录 / 工具卡 / 审批 / 提问），经账房服务同源网关（`src/dsh.rs` → `/api/dsh/connect|rpc|mux`）直达 DSH；不 iframe、不加载 DSH 前端。见 docs/11 |
 | **发票接入** | 数电票 **XML / OFD / PDF / JSON** 解析、SHA-256 归档去重、发票→采购/销售提案、人工查验任务与结果记录、忽略 |
 | **银行对账** | CSV / JSON / XLSX 导入（UTF-8/GBK）、自动匹配（±7 天 + 金额方向 + 关键词打分）、手工匹配/取消/忽略、未达账项与余额调节表 |
 | **申报包 / 回执** | 按义务生成申报包（数据+步骤+清单）、提交状态、回执归档（文件 SHA-256）、ego-browser flow 注册表 |
@@ -56,13 +57,17 @@ CARGO_HOME="$PWD/.cargo-home" cargo run --release
 | [docs/06-V1.1-后续开发交付报告.md](docs/06-V1.1-后续开发交付报告.md) | **V1.1 交付报告：新增能力、验证结果、决策点、已知限制** |
 | [docs/07-对话体验全面分析.md](docs/07-对话体验全面分析.md) | **对话体验体检与实施：状态/停止/Markdown/编辑重发/分叉/重新生成/会话管理** |
 | [docs/08-对话页美化与易用性重构.md](docs/08-对话页美化与易用性重构.md) | **对话页美化与易用性重构：全高布局/输入框置底/空态预设/长对话提问导航/自定义下拉** |
+| [docs/11-账房App-桥接协议.md](docs/11-账房App-桥接协议.md) | **账房 App × DSH：同源网关 + 网站直实现 DSH 服务契约**（线协议逐字段调研在 docs/research/） |
 | [docs/screenshots/](docs/screenshots/) | V1.0 真实运行截图（1440 宽）；`v11/` 为 V1.1 新页面截图 |
 | `src/` | Rust 后端（invoice/bank/taxpacket/assets/payroll/backup/plan/eval 为 V1.1 新增） |
 | `data/` | 科目/政策/迁移种子（accounts_66.json、subaccounts.json、policies.json、seed_vouchers.json…） |
 | `eval/` | 100 条 AI 评测用例（`cases_100.json`，由 `scripts/gen_eval_cases.py` 生成） |
 | `static/` | 原生 SPA（无构建链、无 CDN） |
 | `tests/` | 91 项测试（原 37 项 + V1.1 51 项 + 模型配置 3 项） |
-| `scripts/` | build_seed.mjs、gen_eval_cases.py、e2e*.py、parse_bank.py、backup.sh / restore.sh |
+| `scripts/` | build_seed.mjs、gen_eval_cases.py、e2e*.py、parse_bank.py、backup.sh / restore.sh；DSH 接入回归：test_dsh_client.test.mjs（转录模型 / mux）、e2e_dsh.mjs（真实 DSH 走线）、e2e_dsh_ui.py（对话页假帧回归） |
+| `src/dsh.rs` | DSH 同源网关：换 API Cookie、转发一元 RPC、透传 remote.mux WebSocket |
+| `static/dsh.js` | 网站 DSH 客户端：mux、会话存储、转录模型、对话页、审批 / 提问应答 |
+| `desktop/`、`dsh-bundle/` | Electron 薄壳（加载网站 + 交接入口令牌）；DSH bundle（只有 ai_ledger_* 工具，无界面） |
 
 ## 核心数字（与代账一致，差异 0）
 

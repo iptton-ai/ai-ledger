@@ -1,0 +1,38 @@
+{
+  "name": "dsh-ai-ledger",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AI 账房 × DeepSeek Harness：给 ledger profile 提供 ai_ledger_* 工具（只读 + 非过账写）与 /ai-ledger/* 路由。网站不嵌入 DSH、DSH 前端也不加载；网站经账房服务的同源网关直接实现 DSH 服务契约。只在 DSH_PROFILE=ledger 时启用。",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/*.js",
+    "cordis.patch.yml",
+    "overlays/*.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "node --check lib/index.js",
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "ledger",
+    "tax",
+    "accounting"
+  ]
+}

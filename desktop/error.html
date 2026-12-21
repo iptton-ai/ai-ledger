@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI 账房</title>
+  <style>
+    :root {
+      --paper: #faf8f3;   /* 暖纸底色 */
+      --ink: #1c1d1a;     /* 墨字 */
+      --ink-2: #5f625b;   /* 次级文字 */
+      --jade: #256b51;    /* 玉绿 */
+      --jade-dark: #1d5540;
+      --line: #e6e1d5;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      background: var(--paper);
+      color: var(--ink);
+      font: 15px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 84px 32px 32px 78px; /* 给 macOS 红绿灯留位 */
+    }
+    .card { width: 100%; max-width: 560px; }
+    h1 {
+      font-size: 22px;
+      line-height: 1.3;
+      margin: 0 0 10px;
+      font-weight: 600;
+      letter-spacing: .01em;
+    }
+    .message { margin: 0 0 18px; color: var(--ink-2); white-space: pre-wrap; word-break: break-word; }
+    .actions { display: flex; align-items: center; gap: 14px; }
+    button {
+      appearance: none;
+      border: 0;
+      border-radius: 10px;
+      padding: 10px 22px;
+      font: inherit;
+      font-weight: 600;
+      color: #fff;
+      background: var(--jade);
+      cursor: pointer;
+      transition: background .15s ease, transform .05s ease;
+    }
+    button:hover { background: var(--jade-dark); }
+    button:active { transform: translateY(1px); }
+    button:disabled { opacity: .6; cursor: default; }
+    .hint { color: var(--ink-2); font-size: 13px; }
+    pre {
+      margin: 22px 0 0;
+      padding: 12px 14px;
+      max-height: 40vh;
+      overflow: auto;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #fffdf8;
+      color: var(--ink-2);
+      font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    footer { margin-top: 18px; font-size: 12px; color: var(--ink-2); }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1 id="title">启动失败</h1>
+    <p class="message" id="message"></p>
+    <div class="actions">
+      <button id="restart" type="button">重新启动</button>
+      <span class="hint" id="hint"></span>
+    </div>
+    <pre id="log" hidden></pre>
+    <footer>AI 账房 · 版本 <span id="version">dev</span> · 日志：~/Library/Logs/ai-ledger-app/log.txt</footer>
+  </main>
+  <script>
+    (function () {
+      var params = new URLSearchParams(location.search);
+      var title = params.get('title') || '启动失败';
+      var detail = params.get('detail') || '';
+      // detail = 错误说明 + 空行 + 「最近日志：」+ 日志尾巴
+      var parts = detail.split(/\n\n最近日志：\n/);
+      document.getElementById('title').textContent = title;
+      document.getElementById('message').textContent = parts[0];
+      if (parts[1]) {
+        var logEl = document.getElementById('log');
+        logEl.textContent = parts[1];
+        logEl.hidden = false;
+      }
+      var app = window.aiLedgerApp;
+      var btn = document.getElementById('restart');
+      var hint = document.getElementById('hint');
+      if (!app || typeof app.restart !== 'function') {
+        btn.disabled = true;
+        hint.textContent = '此页面需要在 AI 账房 App 里打开';
+        return;
+      }
+      document.getElementById('version').textContent = app.version || 'dev';
+      btn.addEventListener('click', function () {
+        btn.disabled = true;
+        btn.textContent = '正在重新启动…';
+        hint.textContent = '';
+        Promise.resolve(app.restart()).then(function (result) {
+          if (result && result.ok) return; // 成功时主进程会把本窗口导航到 DSH 页面
+          btn.disabled = false;
+          btn.textContent = '重新启动';
+          hint.textContent = (result && result.message) || '重新启动失败，请查看下方日志';
+        }, function (err) {
+          btn.disabled = false;
+          btn.textContent = '重新启动';
+          hint.textContent = '重新启动失败：' + (err && err.message ? err.message : err);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

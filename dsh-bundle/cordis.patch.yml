@@ -1,0 +1,10 @@
+# dsh-ai-ledger bundle layer（只应在 ledger profile 里生效）
+#
+# Host 半边：注册 ai_ledger_* 工具与 /ai-ledger/* 路由（lib/index.js、lib/skills.js）。
+# 本 bundle 不再带 Client 插件：账房 App 的窗口里只有账房网站这一份文档（Electron 直接加载 127.0.0.1:8790），
+# 网站经账房服务的同源网关（/api/dsh/*）直接实现 DSH 服务契约——不 iframe 嵌网站、不加载 DSH 前端。
+# 装进别的 profile（DSH_PROFILE !== 'ledger'）时自动禁用，不影响写代码的界面。
+- insert:
+    - id: ai-ledger
+      name: 'dsh-ai-ledger'
+      disabled: !!js process.env.DSH_PROFILE !== 'ledger'

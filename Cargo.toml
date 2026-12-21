@@ -13,7 +13,7 @@ name = "ai-ledger"
 path = "src/main.rs"
 
 [dependencies]
-axum = { version = "0.8", features = ["json"] }
+axum = { version = "0.8", features = ["json", "ws"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
 tower-http = { version = "0.6", features = ["fs", "cors"] }
 rusqlite = { version = "0.32", features = ["bundled", "backup"] }
@@ -24,6 +24,8 @@ sha2 = "0.10"
 hex = "0.4"
 uuid = { version = "1", features = ["v4"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio-tungstenite = "0.26"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 anyhow = "1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 quick-xml = "0.37"

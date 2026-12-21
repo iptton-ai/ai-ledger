@@ -8,6 +8,7 @@ use crate::payroll::{self, EmployeeInput};
 use crate::plan::{self, BudgetInput, ScenarioChange};
 use crate::taxpacket::{self, FlowInput, ReceiptInput};
 use crate::db;
+use crate::dsh;
 use crate::ledger;
 use crate::models::*;
 use crate::policy;
@@ -19,12 +20,15 @@ use crate::tax;
 use crate::AppState;
 use axum::extract::{Path, Query, State};
 use axum::extract::DefaultBodyLimit;
+use axum::body::Bytes;
+use axum::http::{HeaderValue, Method};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use tower_http::cors::{AllowHeaders, AllowOrigin, CorsLayer};
 
 pub struct ApiError { pub status: StatusCode, pub code: String, pub message: String }
 
@@ -64,9 +68,64 @@ impl From<anyhow::Error> for ApiError {
 
 type ApiResult<T> = Result<T, ApiError>;
 
+/// 本机跨域：只放行 `http://127.0.0.1:<任意端口>` 与 `http://localhost:<任意端口>`（本机脚本/工具直接调网站 API）。
+/// 网站不再被 iframe 嵌入：Electron 壳直接加载本站，对话经 `/api/dsh/*` 同源网关调 DSH。
+fn is_local_origin(origin: &HeaderValue) -> bool {
+    let s = origin.to_str().unwrap_or("").to_ascii_lowercase();
+    ["http://127.0.0.1", "http://localhost"].iter().any(|base| match s.strip_prefix(base) {
+        Some("") => true,
+        Some(rest) => rest.strip_prefix(':').map(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())).unwrap_or(false),
+        None => false,
+    })
+}
+
+fn cors_layer() -> CorsLayer {
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|origin, _| is_local_origin(origin)))
+        .allow_methods([Method::GET, Method::POST, Method::DELETE])
+        .allow_headers(AllowHeaders::mirror_request())     // 预检要哪些头就回哪些头（来源已限定本机）
+        .max_age(std::time::Duration::from_secs(3600))
+}
+
+/// 静态文件（/ → index.html，/app.js 等直接读 static_dir；未知路径回 index.html 以支持 hash 路由）。
+/// 只允许 static_dir 内的常规文件；响应带 `Cache-Control: no-cache`。
+async fn spa_static(State(state): State<AppState>, uri: axum::http::Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    if path == "api" || path.starts_with("api/") {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "not found", "code": "not_found" }))).into_response();
+    }
+    let mut file = state.static_dir.join(if path.is_empty() { "index.html" } else { path });
+    let clean = match file.canonicalize() {
+        Ok(p) => p,
+        Err(_) => state.static_dir.join("index.html"),
+    };
+    if !clean.starts_with(&state.static_dir) || !clean.is_file() {
+        file = state.static_dir.join("index.html");
+    } else {
+        file = clean;
+    }
+    let (data, modified) = match tokio::fs::read(&file).await {
+        Ok(d) => (d, std::fs::metadata(&file).and_then(|m| m.modified()).ok()),
+        Err(_) => ("<!doctype html><title>AI 账房</title><p>static/ 目录缺失</p>".as_bytes().to_vec(), None),
+    };
+    let ctype = match file.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "html" => "text/html; charset=utf-8", "js" | "mjs" => "text/javascript; charset=utf-8", "css" => "text/css; charset=utf-8",
+        "json" => "application/json; charset=utf-8", "svg" => "image/svg+xml", "png" => "image/png", "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp", "gif" => "image/gif", "ico" => "image/x-icon", "woff2" => "font/woff2", "txt" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    };
+    let mut res = ([(axum::http::header::CONTENT_TYPE, HeaderValue::from_static(ctype))], data).into_response();
+    let h = res.headers_mut();
+    h.insert(axum::http::header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    if let Some(m) = modified.and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()) {
+        if let Some(s) = chrono::DateTime::<chrono::Utc>::from_timestamp(m.as_secs() as i64, 0).map(|d| d.format("%a, %d %b %Y %H:%M:%S GMT").to_string()) {
+            if let Ok(v) = HeaderValue::from_str(&s) { h.insert(axum::http::header::LAST_MODIFIED, v); }
+        }
+    }
+    res
+}
+
 pub fn router(state: AppState) -> Router {
-    let static_dir = state.static_dir.clone();
-    let index = static_dir.join("index.html");
     Router::new()
         .route("/api/health", get(health))
         .route("/api/bootstrap", get(bootstrap))
@@ -82,7 +141,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/close", post(close_period))
         .route("/api/close/year-end", post(close_year_end))
         .route("/api/reopen", post(reopen_period))
-        .route("/api/proposals", get(proposals))
+        .route("/api/proposals", get(proposals).post(proposal_create))
         .route("/api/proposals/{id}", get(proposal_detail))
         .route("/api/proposals/{id}/confirm", post(confirm_proposal))
         .route("/api/proposals/{id}/reject", post(reject_proposal))
@@ -132,6 +191,12 @@ pub fn router(state: AppState) -> Router {
         .route("/api/export", get(export_data))
         .route("/api/eval", get(eval_run))
         .route("/api/eval/llm", post(eval_llm_run))
+        // ── DSH 服务契约网关（同源代理）：connect / status / rpc / mux ──
+        .route("/api/dsh/connect", post(dsh::connect))
+        .route("/api/dsh/status", get(dsh::status))
+        .route("/api/dsh/rpc", post(dsh::rpc))
+        .route("/api/dsh/mux", get(dsh::mux))
+        .route("/api/dsh/file", get(dsh::file))
         .route("/api/settings/ai", get(ai_settings_get).post(ai_settings_save))
         .route("/api/settings/ai/test", post(ai_settings_test))
         .route("/api/bank/accounts", get(bank_accounts).post(bank_account_add))
@@ -147,8 +212,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/scenario", post(scenario_run))
         .route("/api/reimburse", post(reimburse_create))
         .layer(DefaultBodyLimit::max(25 * 1024 * 1024))
+        .layer(cors_layer())
+        // 静态资源是「无构建链」直接读盘的 SPA：改了文件必须立刻生效，所以一律 Cache-Control: no-cache
+        // （每次向服务器核对 Last-Modified），不让浏览器 / Electron 按启发式缓存用旧版。
+        .fallback(spa_static)
         .with_state(state)
-        .fallback_service(tower_http::services::ServeDir::new(&static_dir).fallback(tower_http::services::ServeFile::new(index)))
 }
 
 fn qp(q: &HashMap<String, String>, key: &str) -> Option<String> { q.get(key).cloned().filter(|s| !s.trim().is_empty()) }
@@ -277,6 +345,14 @@ async fn proposal_detail(State(st): State<AppState>, Path(id): Path<String>) -> 
     Ok(Json(p))
 }
 
+/// DSH 操作员创建「待确认提案」（不是过账；确认仍只能在网站上点）。与模型工具 `proposal_create`
+/// 同契约、同 guard（`ai::create_proposal`）：block 级 guard → status=`blocked`、HTTP 200；参数不合法 → 4xx。
+async fn proposal_create(State(st): State<AppState>, body: Bytes) -> ApiResult<Json<Value>> {
+    let args: Value = serde_json::from_slice(&body[..]).map_err(|e| ApiError::bad("invalid_arguments", format!("请求体不是合法的 JSON：{}", e)))?;
+    let conn = st.db.lock().unwrap();
+    Ok(Json(ai::create_proposal(&conn, &args, "dsh")?))
+}
+
 async fn confirm_proposal(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     let mut conn = st.db.lock().unwrap();
     let v = proposal::confirm(&mut conn, &id, "user")?;
@@ -359,8 +435,7 @@ async fn conversation_branch(State(st): State<AppState>, Path(id): Path<String>,
 }
 
 async fn conversation_stop(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let flag = st.active_chats.lock().unwrap().get(&id).cloned();
-    let stopped = if let Some(f) = flag { f.store(true, std::sync::atomic::Ordering::SeqCst); true } else { false };
+    let stopped = match st.chat_handle(&id) { Some(f) => { f.store(true, std::sync::atomic::Ordering::SeqCst); true } None => false };
     Ok(Json(json!({"stopped": stopped})))
 }
 
@@ -385,7 +460,7 @@ async fn conversation_detail(State(st): State<AppState>, Path(id): Path<String>)
     let tools: Vec<Value> = stmt2.query_map(rusqlite::params![id], |r| Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "purpose": r.get::<_, String>(2)?, "args": serde_json::from_str::<Value>(&r.get::<_, String>(3)?).unwrap_or(Value::Null), "result": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or(Value::Null), "status": r.get::<_, String>(5)?, "duration_ms": r.get::<_, i64>(6)?, "created_at": r.get::<_, String>(7)?})))?.filter_map(|r| r.ok()).collect();
     let mut stmt3 = conn.prepare("SELECT id, kind, status, title, payload_json, evidence_json, confidence, source, explanation, policy_refs_json, guard_json, version, conversation_id, created_at, updated_at, decided_at, decided_by, voucher_id, voucher_ids_json FROM proposals WHERE conversation_id = ?1 ORDER BY created_at ASC")?;
     let proposals: Vec<Value> = stmt3.query_map(rusqlite::params![id], |r| { let payload: String = r.get(4)?; Ok(json!({"id": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?, "status": r.get::<_, String>(2)?, "title": r.get::<_, String>(3)?, "payload": serde_json::from_str::<Value>(&payload).unwrap_or(Value::Null), "evidence": serde_json::from_str::<Value>(&r.get::<_, String>(5)?).unwrap_or(json!([])), "confidence": r.get::<_, String>(6)?, "source": r.get::<_, String>(7)?, "explanation": r.get::<_, String>(8)?, "policy_refs": serde_json::from_str::<Value>(&r.get::<_, String>(9)?).unwrap_or(json!([])), "guards": serde_json::from_str::<Value>(&r.get::<_, String>(10)?).unwrap_or(json!([])), "version": r.get::<_, i64>(11)?, "conversation_id": r.get::<_, Option<String>>(12)?, "created_at": r.get::<_, String>(13)?, "updated_at": r.get::<_, String>(14)?, "decided_at": r.get::<_, Option<String>>(15)?, "decided_by": r.get::<_, Option<String>>(16)?, "voucher_id": r.get::<_, Option<String>>(17)?, "voucher_ids": serde_json::from_str::<Value>(&r.get::<_, String>(18)?).unwrap_or(json!([]))})) })?.filter_map(|r| r.ok()).collect();
-    let active = st.active_chats.lock().map(|m| m.contains_key(&id)).unwrap_or(false);
+    let active = st.chat_active(&id);
     Ok(Json(json!({"conversation": conv, "messages": messages, "tool_calls": tools, "proposals": proposals, "active": active})))
 }
 
