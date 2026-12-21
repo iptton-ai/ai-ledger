@@ -508,13 +508,17 @@ fn run_offline(state: &AppState, conv_id: &str, message: &str, period: &str) -> 
         if ts["error"].is_null() {
             let sales = ts["sales_cents"].as_i64().unwrap_or(0);
             let vat = &ts["vat"];
-            let due = vat["total_tax_cents"].as_i64().unwrap_or(0);
+            let due = ts["tax_due_cents"].as_i64().unwrap_or(0);
             let q = ts["quarter"].as_str().unwrap_or("");
             let next = ts["obligations"].as_array().and_then(|a| a.iter().find(|o| o["status"] != "done")).cloned().unwrap_or(Value::Null);
             let next_txt = if next.is_null() { String::new() } else { format!("下一件：{}，截止 {}。", next["title"].as_str().unwrap_or(""), next["due_at"].as_str().unwrap_or("")) };
-            let cit = ts["cit"]["tax_cents"].as_i64().unwrap_or(0);
+            let comps = ts["tax_components"].as_array().cloned().unwrap_or_default();
+            let cents_of = |key: &str| comps.iter().find(|c| c["key"] == key).and_then(|c| c["cents"].as_i64()).unwrap_or(0);
+            let vat_surcharge = cents_of("vat") + cents_of("city_tax") + cents_of("surtax");
+            let cit = cents_of("cit");
+            let stamp = cents_of("stamp");
             let extra = if vat["over_threshold"].as_bool().unwrap_or(false) { "季度销售额已超过 30 万元，全额按 1% 计税（不是只对超出部分）。" } else { "季度销售额未超过 30 万元：普票与未开票收入免征增值税；专票按 1% 缴纳。" };
-            text = format!("按已录入数据估算，{} 销售额 ¥{}，增值税及附加 ¥{}；企业所得税（累计利润口径）¥{}。{} {} 依据：财政部 税务总局公告2023年第19号。以上是估算，不等于申报表。", q, service::yuan(sales), service::yuan(due), service::yuan(cit), extra, next_txt);
+            text = format!("按已录入数据估算，{} 销售额 ¥{}，本季估算应缴 ¥{}（增值税及附加 ¥{} · 企业所得税 ¥{} · 印花税 ¥{}）。{} {} 依据：财政部 税务总局公告2023年第19号。以上是估算，不等于申报表。", q, service::yuan(sales), service::yuan(due), service::yuan(vat_surcharge), service::yuan(cit), service::yuan(stamp), extra, next_txt);
         } else { text = "税务估算失败：请检查期间格式。".into(); }
     }
     // 4) 利润 / 报表

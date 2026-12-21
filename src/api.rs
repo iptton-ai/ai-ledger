@@ -317,11 +317,25 @@ async fn close_checklist(State(st): State<AppState>, Query(q): Query<HashMap<Str
     Ok(Json(service::checklist(&conn, &period)?))
 }
 
-async fn close_period(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+async fn close_period(State(st): State<AppState>, Json(body): Json<Value>) -> Response {
     let mut conn = st.db.lock().unwrap();
     let period = body["period"].as_str().unwrap_or("").to_string();
-    let r = ledger::close_period(&mut conn, &period, "user")?;
-    Ok(Json(r))
+    // 先跑月结清单：can_close=false 时服务端拦截（HTTP 400 + close_blocked + blockers）。
+    // 期间已结账（status != open）时沿用 ledger::close_period 的 already_closed（409）语义。
+    let checklist = match service::checklist(&conn, &period) {
+        Ok(c) => c,
+        Err(e) => return ApiError::from(e).into_response(),
+    };
+    if checklist["can_close"].as_bool() != Some(true) && checklist["status"].as_str() == Some("open") {
+        let blockers = checklist["blockers"].clone();
+        let titles: Vec<String> = blockers.as_array().map(|arr| arr.iter().filter_map(|b| b["title"].as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+        let message = format!("还有 {} 项未完成，不能结账：{}", titles.len(), titles.join("、"));
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": message, "code": "close_blocked", "blockers": blockers}))).into_response();
+    }
+    match ledger::close_period(&mut conn, &period, "user") {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => ApiError::from(e).into_response(),
+    }
 }
 
 async fn reopen_period(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
@@ -394,7 +408,13 @@ async fn obligations(State(st): State<AppState>, Query(q): Query<HashMap<String,
     let conn = st.db.lock().unwrap();
     let period = qp(&q, "period").unwrap_or_else(db::current_period);
     let qk = tax::quarter_key(&period);
-    Ok(Json(json!({"obligations": service::obligations_for(&conn, &period, &qk)?})))
+    let today = db::today();
+    let obligations = service::obligations_for(&conn, &period, &qk)?;
+    let overdue = service::overdue_obligations(&conn, &today)?;
+    let overdue_count = service::overdue_count(&conn, &today)?;
+    let obligations: Vec<Value> = obligations.iter().map(|o| service::obligation_with_overdue(o, &today)).collect();
+    let overdue: Vec<Value> = overdue.iter().map(|o| service::obligation_with_overdue(o, &today)).collect();
+    Ok(Json(json!({"period": period, "today": today, "obligations": obligations, "overdue": overdue, "overdue_count": overdue_count})))
 }
 
 async fn update_obligation(State(st): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {

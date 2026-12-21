@@ -62,6 +62,7 @@ pub fn vat_for(period: &str, general_cents: i64, special_cents: i64, unissued_ce
         notes.push("季度销售额未超过 30 万元：普通发票与未开票收入免征增值税；专票不享受免税，按 1% 缴纳。".to_string());
     }
     notes.push("城建税按增值税额 7% 再减半（六税两费）；季度销售额 ≤30 万免征教育费附加、地方教育附加。".to_string());
+    notes.push("有销售额（普票/未开票）时即使免征增值税，也必须如实申报销售额，不是「零申报」；零申报只适用于没有应税销售额。".to_string());
     VatResult {
         period: period.to_string(), general_cents, special_cents, unissued_cents,
         total_cents: total, threshold_cents: THRESHOLD_QUARTER_CENTS, over_threshold: over,
@@ -205,14 +206,14 @@ pub fn cit_for(profit_cents: i64, adjustments_cents: i64) -> CitResult {
     let taxable = profit_cents + adjustments_cents;
     if taxable <= 0 {
         return CitResult { profit_cents, adjustments_cents, taxable_cents: taxable, rate_bps: 0, tax_cents: 0, small_low_profit: true,
-            policy_ids: vec!["cit-small-2023-12".into()], notes: vec!["应纳税所得额 ≤ 0，本期应纳企业所得税为 0（仍需按期申报）。".into()] };
+            policy_ids: vec!["cit-small-2023-12".into()], notes: vec!["应纳税所得额 ≤ 0，本期应纳企业所得税为 0（仍需按期申报）。".into(), "应纳税所得额按账面累计利润口径估算，未做纳税调整。".into()] };
     }
     let small = taxable <= CIT_SMALL_PROFIT_THRESHOLD_CENTS;
     let rate = if small { CIT_SMALL_RATE_BPS } else { CIT_STANDARD_RATE_BPS };
     CitResult { profit_cents, adjustments_cents, taxable_cents: taxable, rate_bps: rate,
         tax_cents: mul_bps(taxable, rate), small_low_profit: small,
         policy_ids: vec!["cit-small-2023-12".into()],
-        notes: vec![if small { "小型微利企业：年应纳税所得额 ≤300 万，减按 25% 计入、20% 税率，实际税负 5%。".into() } else { "年应纳税所得额超过 300 万元，不适用小型微利优惠，按 25% 计算。".into() }] }
+        notes: vec![if small { "小型微利企业：年应纳税所得额 ≤300 万，减按 25% 计入、20% 税率，实际税负 5%。".into() } else { "年应纳税所得额超过 300 万元，不适用小型微利优惠，按 25% 计算。".into() }, "应纳税所得额按账面累计利润口径估算，未做纳税调整。".into()] }
 }
 
 // ───────────────────────────── 印花税 ─────────────────────────────
