@@ -252,6 +252,32 @@ async function renderRoute(){
 }
 
 /* ───────────────────────── 今天 ───────────────────────── */
+// 没有待决定事项时的标题文案：三个调性各四条，每次页面加载随机抽一条
+const zeroPendingLines = [
+  { tone: '文雅', lines: [
+    '今日诸事俱备，无需定夺',
+    '账目清明，一片静好',
+    '今日风平浪静，账上无事',
+    '诸事已妥，唯待时光',
+  ]},
+  { tone: '俏皮', lines: [
+    '今天没有要拍板的事，躺平吧',
+    '账本很乖，无事相扰',
+    '今天零待办，自由了！',
+    '无事一身轻，去喝杯咖啡',
+  ]},
+  { tone: '专业', lines: [
+    '今日无待决事项，账务状态正常',
+    '当前无待确认提案',
+    '今日无审批事项，一切在轨',
+    '待办清零，账务整洁',
+  ]},
+];
+function pickLine(pool){
+  const all = pool.flatMap(g => g.lines);
+  return all[Math.floor(Math.random() * all.length)];
+}
+
 async function viewToday(root){
   const d = await api('/api/dashboard?period=' + S.period);
   S.dashboard = d; updateNavBadge();
@@ -262,7 +288,10 @@ async function viewToday(root){
   const nextTxt = next ? ('下一笔 ' + esc(next.due_at) + ' · ' + esc(next.title)) : '暂无待办';
   const pending = d.pending_proposals || [];
   const pendingHtml = pending.length ? pending.map(p => '<div class="card decide-row"><div class="decide-main"><div class="decide-title">' + esc(p.title) + '</div><div class="decide-sub">' + esc(p.summary || '') + ' · 置信度 ' + confLabel(p.confidence) + ' · ' + statusLabel(p.status) + '</div></div><button class="btn primary" data-act="open-proposal" data-id="' + esc(p.id) + '">看提案</button></div>').join('') : '<div class="card empty">今天没有待你确认的事。说一句话，或把发票拖进来。</div>';
-  root.innerHTML = '<h1 class="h1">' + greeting() + '，今天有 ' + d.pending_count + ' 件事要你决定</h1>' +
+  const headline = d.pending_count > 0
+    ? greeting() + '，今天有 ' + d.pending_count + ' 件事要你决定'
+    : greeting() + '，' + pickLine(zeroPendingLines);
+  root.innerHTML = '<h1 class="h1">' + headline + '</h1>' +
     '<div class="quick-wrap"><input id="quick-input" placeholder="说一句话，或把发票拖进来…" autocomplete="off"><button class="send-btn" id="quick-send" title="发送">↑</button></div>' +
     '<div class="chips">' + ['华为云 12 月发票，帮我记一下','这个月要交什么税？','帮我月结','12 月工资还是 5000'].map(t => '<button class="chip" data-act="quick" data-text="' + esc(t) + '">' + esc(t) + '</button>').join('') + '</div>' +
     '<div class="stat-grid">' +

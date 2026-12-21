@@ -62,7 +62,7 @@ Electron app.whenReady()
 | 技能 | `skills/list {request:{sessionId}}`（未用，`/` 命令按原文发送即可） | |
 | 权限预设 | `permissionPresets/catalog {}` → `{options, defaultOptions, defaultPreset}`；`permissionPresets/set {request:{sessionId, preset}}` | 权限控件读 `permissions` 投影（`currentValue`），切换写 `permission/preset` 等三个日志事件，对本会话生效 |
 | 模式（agent preset） | `agentPresets/list {}` → `{presets:[{id,name?,description?,isDefault,broken?}]}`；`agentPresets/select {agentId, agentPreset}`（仅空白会话可切，已开始返回 `agent-preset/locked`） | 内置 id 与中文名：`standard` 标准模式 / `chat` 聊天模式 / `ptc` PTC 模式 / `minimal` 极简模式 / `cordis` 创造模式。状态读投影 `agentPreset`、`agentPresetSelectable`；发送首条消息后 `agentPresetSelectable=false`（或 `sessionListMetadata.blank=false`），控件只读锁定、点击提示「模式只能在对话开始前选择，开始后不可修改」。**模式控件与 `/plan` 无关，任何情况下都不自动发送 `/plan`、`/plan off`**；plan 模式仍可用 DSH 自身命令入口，但不在账房 composer 里伪装成模式切换 |
-| 语音输入 | 无 DSH 契约：composer 麦克风走浏览器 Web Speech（`webkitSpeechRecognition`，zh-CN 连续识别，中间结果进输入框） | 不支持的浏览器隐藏按钮；识别文本仍在输入框里由人确认后发送 |
+| 语音输入 | DSH speech Remote（须 ledger profile 启用 `@deepseek-ai/dsh-experimental-voice-input-bundle`，已在 profile package.json bundles 中）：`speech/catalog {}` → `{maxAudioBytes, maxDurationSeconds, providers, selection}`；`speech/transcribe {request:{audioBase64, providerId?, language?}}` → `{text, audioSeconds, inferenceSeconds}`；失败码 `speech/invalid-audio` / `speech/transcription-failed`（details.code=SpeechFailureCode） | 页面录音：`getUserMedia`（回声消除+降噪）→ `MediaRecorder` → `decodeAudioData` → `OfflineAudioContext` 16kHz 单声道重采样 → PCM16 WAV（44 字节 canonical 头，data 在 36，与 DSH `validateWave` 严格一致）→ canonical base64；音频上限 4MiB / 120s（catalog 下发）。**不传 providerId：识别服务完全跟随 DSH 配置**（`defaultProvider: auto` = [deepseek-asr 云端, sensevoice-local 本地]，`speech/configure` 持久化，DSH 插件页可改）；识别文本追加进输入框由人确认后发送 |
 
 转录渲染消费的事件：`user/message`（source 为 user / user-rpc / retry 画气泡，其余合并为一条「已注入上下文」）、`assistant/message`（`text` → Markdown；`reasoning` → 折叠的「思考过程」）、`tool/call` + `tool/result`（按 `callId` 配对成「工作记录」步骤，挂在同一步的回复上）、`llm/retry`、`command/run`、`compaction/summary`、`turn/end`（completed / aborted / error / max-tokens / interrupted / blocked 的尾标 + tokens）。
 
@@ -86,11 +86,12 @@ Electron 专属：网站检测到 `window.aiLedgerApp` 时给 `<html>` 加 `elec
 ## 6. 实测（2026-12-20）
 
 - 2026-12-21 修复并实测：①「模式」从伪计划模式（`/plan`、`/plan off`）改为 DSH agent preset（`agentPresets/list|select`，标准/聊天/PTC/极简/创造），新会话在 `session/create.agentPreset` 或空白会话 `agentPresets/select` 选择，发送首条消息后 `agentPresetSelectable=false` 控件锁定；任何发送路径不再注入 `/plan`。② 会话删除后重进复活：根因是 `session/list` 会返回已归档会话，客户端原先未过滤；现订阅 `workspace/follow` 的 `archivedSessionIds`（baseline/archived 增量）并用 `archiveSession` 返回值即时更新，`session/list`、`$events` 新增与 `session/control` 基线都按该集合过滤。单元测试 `scripts/test_dsh_client.test.mjs` 4 项通过；Playwright 实测菜单、PTC 创建、发送后锁定、空白会话切换、列表删除后刷新不复活。
+- 2026-12-21 语音输入重做：原 Web Speech（`webkitSpeechRecognition`）在 Electron 里开口即败——Chromium 语音识别服务需要 Chrome 专有内嵌 API key，Electron 构建没有（实测事件流 `start→audiostart→audioend→error:network→end`），且 Electron 对 Chromium 层权限默认放行所以永不弹窗、代码只提示 `not-allowed` 以外的错误全被吞。现改为 DSH speech Remote（见 §3 契约行）：ledger profile 启用 voice-input-bundle 后，独立 DSH 实例 curl 实测 `speech/catalog`（deepseek-asr ready + sensevoice-local standby，auto→deepseek-asr）与 `speech/transcribe`（`say` 生成的中文语音 → 「12月5日购买服务器一台，100元整。」1.28s 推理）；浏览器端 Playwright 假麦克风 E2E `scripts/e2e_voice.py` 全绿（录音状态、canonical WAV 14 项校验、载荷形状、文本回填、0 页面错误）。Electron 壳 `desktop/main.js` 显式放行媒体权限请求（macOS TCC 首次弹「想使用麦克风」为预期行为），`desktop/package.json` mac extendInfo 增加 `NSMicrophoneUsageDescription`。
 - `cargo test`：网关 3 项通过；`node --test scripts/test_dsh_client.test.mjs` 3 项（转录模型、mux 帧路由）；`python3 scripts/e2e_dsh_ui.py`：真实页面 + 假帧，流式气泡 / 工具卡 / 审批卡 / 提问卡 / 应答载荷全过，0 console error；`node scripts/e2e_dsh.mjs`：对真实 DSH 跑通 `$events` ready → control 基线 → `session/create` → follow 快照 → `session/prompt` → 实时事件 → `turn/end`。
 - 真实模型轮次当晚未验成：ledger profile 配的模型返回 429 配额限制（重置 2026-12-20 16:43）；错误轮次的渲染（尾标「出错」+ 重试按钮）已验。
  - 对话页 composer 控件：模式（DSH agent preset：标准/聊天/PTC/极简/创造，仅对话开始前可选，开始后锁定）、权限预设、模型与推理强度、语音输入——对照 DSH Web GUI 的 composer，除目录选择外全部提供（目录不可选：账房 App 固定一个工作目录）；均按会话生效。
  - 滚动回归：Playwright 真实滚轮实测 `#dsh-thread` 与 `#conv-list` 可滚（含流式输出中向上滚）；修复 `#dsh-pending` 外壳挡滚轮的死区，流式气泡改原地更新（不再在光标下重建节点）。
- - 已知限制：分页加载更早历史（`beforeSeq`）尚未做；归档会话没有「恢复/取消归档」入口（DSH 侧栏可恢复）；语音依赖浏览器 Web Speech，不可用时按钮自动隐藏；同一时刻只支持一个窗口的对话流（后开的接管，先开的提示后需手动重连）。
+ - 已知限制：分页加载更早历史（`beforeSeq`）尚未做；归档会话没有「恢复/取消归档」入口（DSH 侧栏可恢复）；语音依赖 DSH 语音组件（ledger profile bundles）与麦克风系统权限（macOS TCC 拒绝时 toast 提示到系统设置开启），不支持 Web Speech 的浏览器不再有影响（已不使用）；同一时刻只支持一个窗口的对话流（后开的接管，先开的提示后需手动重连）。
 
 ## 7. 看完整 DSH Web 界面
 

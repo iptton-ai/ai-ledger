@@ -830,36 +830,149 @@ const DshChat = (function(){
   }
   function refreshComposerControls(){ refreshModeBtn(); refreshPermBtn(); }
 
-  /* ── 语音输入：Web Speech 连续识别（zh-CN），临时结果进输入框，最终结果替换占位 ── */
-  var VOICE = { rec: null, on: false, base: '' };
-  function voiceSupported(){ return !!(window.SpeechRecognition || window.webkitSpeechRecognition); }
+  /* ── 语音输入：页面录音 → DSH speech Remote 转写。识别服务与选择完全复用 DSH 配置
+     （auto=[deepseek-asr 云端, sensevoice-local 本地]，speech/configure 持久化，DSH 插件页可改）。
+     音频：16kHz 单声道 PCM16 WAV，44 字节 canonical 头（data 在 36）——与 DSH validateWave 严格一致。 ── */
+  var VOICE = { on: false, busy: false, recorder: null, stream: null, acx: null, chunks: [], timer: null, catalog: null, catalogAt: 0 };
+  function voiceSupported(){
+    return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && typeof MediaRecorder !== 'undefined' &&
+      (window.AudioContext || window.webkitAudioContext) && (window.OfflineAudioContext || window.webkitOfflineAudioContext));
+  }
   function voiceBtnHtml(){
     if (!voiceSupported()) return '';
-    return '<button type="button" class="voice-btn" id="dsh-voice-btn" data-act="dsh-voice" title="语音输入（普通话）" aria-label="语音输入" aria-pressed="false">' + ICONS.mic + '</button>';
+    return '<button type="button" class="voice-btn" id="dsh-voice-btn" data-act="dsh-voice" title="语音输入" aria-label="语音输入" aria-pressed="false">' + ICONS.mic + '</button>';
+  }
+  function voiceCatalog(){
+    var now = Date.now();
+    if (VOICE.catalog && now - VOICE.catalogAt < 60000) return Promise.resolve(VOICE.catalog);
+    return Dsh.rpc('speech/catalog', {}).then(function(cat){
+      VOICE.catalog = cat; VOICE.catalogAt = now;
+      var btn = document.getElementById('dsh-voice-btn');
+      if (btn && cat && cat.selection) {
+        var sel = cat.selection, name = '';
+        (cat.providers || []).forEach(function(p){ if (p.id === sel.providerId) name = p.name; });
+        btn.title = '语音输入 · ' + (sel.mode === 'auto' ? '自动：' : '') + (name || sel.providerId) +
+          (sel.mode === 'auto' ? '（跟随 DSH 配置，可在 DSH 插件页更改）' : '');
+      }
+      return cat;
+    });
+  }
+  function voiceFail(msg){ toast(msg, 'err'); voiceCleanup(); }
+  function voiceCleanup(){
+    VOICE.on = false; VOICE.busy = false;
+    clearTimeout(VOICE.timer);
+    try { if (VOICE.stream) VOICE.stream.getTracks().forEach(function(t){ t.stop(); }); } catch (e) {}
+    try { if (VOICE.acx) VOICE.acx.close(); } catch (e) {}
+    VOICE.recorder = null; VOICE.stream = null; VOICE.acx = null; VOICE.chunks = [];
+    var b = document.getElementById('dsh-voice-btn');
+    if (b) { b.classList.remove('rec'); b.setAttribute('aria-pressed', 'false'); }
   }
   function toggleVoice(){
+    if (VOICE.busy) return;
+    if (VOICE.on) { finishVoice(); return; }
+    voiceCatalog().then(function(cat){
+      if (VOICE.on || VOICE.busy) return;
+      var maxSec = (cat && cat.maxDurationSeconds) || 120;
+      navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false }).then(function(stream){
+        if (VOICE.on) return;
+        var AC = window.AudioContext || window.webkitAudioContext;
+        var acx, recorder;
+        try { acx = new AC(); recorder = new MediaRecorder(stream); } catch (e) { voiceFail('无法启动录音：' + (e.message || e)); return; }
+        VOICE.on = true; VOICE.recorder = recorder; VOICE.stream = stream; VOICE.acx = acx; VOICE.chunks = [];
+        recorder.ondataavailable = function(ev){ if (ev.data && ev.data.size > 0) VOICE.chunks.push(ev.data); };   // 注意：stop 前最后一次 dataavailable 才是全部数据，不能按「录音中」状态丢弃
+        recorder.onerror = function(){ voiceFail('录音中断，请重试'); };
+        recorder.start();
+        var btn = document.getElementById('dsh-voice-btn');
+        if (btn) { btn.classList.add('rec'); btn.setAttribute('aria-pressed', 'true'); }
+        toast('正在听…再点一次麦克风结束（最长 ' + maxSec + ' 秒）');
+        VOICE.timer = setTimeout(function(){ if (VOICE.on) { toast('已到最长录音 ' + maxSec + ' 秒，自动结束'); finishVoice(); } }, maxSec * 1000);
+      }).catch(function(e){
+        var n = e && e.name;
+        if (n === 'NotAllowedError') voiceFail('麦克风权限被拒绝：请在 macOS 系统设置 → 隐私与安全性 → 麦克风 中允许本应用后重试');
+        else if (n === 'NotFoundError' || n === 'OverconstrainedError') voiceFail('没有找到可用的麦克风设备');
+        else voiceFail('无法访问麦克风：' + ((e && e.message) || n || e));
+      });
+    }, function(e){
+      voiceFail('语音识别服务不可用：' + ((e && e.message) || e) + '（重启 AI 账房 App 可加载语音组件）');
+    });
+  }
+  function finishVoice(){
+    if (!VOICE.on) return;
+    var cat = VOICE.catalog || {};
+    var maxBytes = cat.maxAudioBytes || 4194304, maxSec = cat.maxDurationSeconds || 120;
+    clearTimeout(VOICE.timer);
+    var recorder = VOICE.recorder, stream = VOICE.stream, acx = VOICE.acx, chunks = VOICE.chunks;
+    VOICE.on = false; VOICE.busy = true;
     var btn = document.getElementById('dsh-voice-btn');
-    if (VOICE.on) { try { VOICE.rec.stop(); } catch (e) {} return; }
-    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { toast('这个浏览器不支持语音输入', 'err'); return; }
-    var rec;
-    try { rec = new SR(); } catch (e) { toast('语音输入启动失败：' + e.message, 'err'); return; }
-    rec.lang = 'zh-CN'; rec.continuous = true; rec.interimResults = true;
-    var input = document.getElementById('chat-input');
-    VOICE = { rec: rec, on: true, base: input ? input.value : '' };
-    var finalText = '';
-    rec.onresult = function(ev){
-      var interim = '';
-      for (var i = ev.resultIndex; i < ev.results.length; i++) {
-        if (ev.results[i].isFinal) finalText += ev.results[i][0].transcript;
-        else interim += ev.results[i][0].transcript;
-      }
-      if (input) { input.value = (VOICE.base ? VOICE.base + (VOICE.base.slice(-1) === '\n' || /[,，。！？;；]/.test(VOICE.base.slice(-1)) ? '' : '') : '') + (finalText + interim); chatAutoGrow(); }
-    };
-    rec.onend = function(){ VOICE.on = false; if (btn) { btn.classList.remove('rec'); btn.setAttribute('aria-pressed', 'false'); } };
-    rec.onerror = function(ev){ if (ev.error === 'not-allowed') toast('麦克风权限被拒绝，请在系统设置里允许', 'err'); };
-    if (btn) { btn.classList.add('rec'); btn.setAttribute('aria-pressed', 'true'); }
-    try { rec.start(); toast('正在听…再说一遍内容，点麦克风结束'); } catch (e) { VOICE.on = false; toast('语音输入启动失败：' + e.message, 'err'); }
+    if (btn) { btn.classList.remove('rec'); btn.setAttribute('aria-pressed', 'false'); }
+    var collected = new Promise(function(res){
+      recorder.onstop = function(){ res(); };
+      try { recorder.stop(); } catch (e) { res(); }
+      setTimeout(res, 2000);
+    });
+    collected.then(function(){
+      try { stream.getTracks().forEach(function(t){ t.stop(); }); } catch (e) {}
+      var blob = new Blob(chunks, { type: (recorder && recorder.mimeType) || 'audio/webm' });
+      if (!blob.size) { voiceFail('没有录到声音'); return; }
+      var AC = window.AudioContext || window.webkitAudioContext;
+      var OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      Promise.resolve(blob.arrayBuffer()).then(function(buf){ return acx.decodeAudioData(buf); }).then(function(decoded){
+        var off = new OC(1, Math.max(1, Math.floor(Math.min(decoded.duration, maxSec) * 16000)), 16000);
+        var src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start();
+        return off.startRendering();
+      }).then(function(rendered){
+        var bytes = encodeVoiceWave(rendered.getChannelData(0));
+        if (bytes.length > maxBytes) { voiceFail('录音超过 ' + Math.floor(maxBytes / 32000) + ' 秒上限'); return null; }
+        toast('识别中…');
+        return Dsh.rpc('speech/transcribe', { request: { audioBase64: voiceBase64(bytes) } });
+      }).then(function(v){
+        voiceCleanup();
+        if (!v) return;
+        var text = (v && v.text) || '';
+        if (!text) { toast('没有识别到语音内容'); return; }
+        var input = document.getElementById('chat-input');
+        if (input) {
+          input.value += text;
+          chatAutoGrow();
+          input.focus();
+          try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) {}
+        }
+        toast('已识别 ' + Math.round(v.audioSeconds || 0) + ' 秒语音');
+      }).catch(function(e){
+        var msg = (e && e.message) || String(e);
+        var fail = e && e.details && e.details.code;
+        var map = {
+          'sign-in-required': '未登录 DeepSeek 且没有 API Key：可在 DSH 插件页改用本地识别，或先配置 DeepSeek 凭据',
+          'api-key-invalid': 'DeepSeek API Key 无效：请更新凭据或改用本地识别',
+          'rate-limited': '识别服务限流，请稍后再试',
+          'quota-exceeded': 'DeepSeek 额度/余额不足：可改用本地识别',
+          'service-unavailable': '识别服务暂不可用，请稍后再试',
+          'timeout': '识别超时，请稍后再试',
+          'invalid-audio': '录音无效，请重试',
+          'service-error': '识别服务出错：' + msg
+        };
+        voiceFail(e && e.code === 'speech/invalid-audio' ? ('录音格式无效：' + msg) : (map[fail] || ('识别失败：' + msg)));
+      });
+    });
+  }
+  function encodeVoiceWave(samples){   // canonical 16kHz 单声道 PCM16：44 字节头，data 魔数在 36，无附加块
+    var bytes = new Uint8Array(44 + samples.length * 2);
+    var view = new DataView(bytes.buffer);
+    var tag = function(at, s){ for (var i = 0; i < s.length; i++) bytes[at + i] = s.charCodeAt(i); };
+    tag(0, 'RIFF'); view.setUint32(4, bytes.length - 8, true); tag(8, 'WAVE');
+    tag(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, 16000, true); view.setUint32(28, 32000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+    tag(36, 'data'); view.setUint32(40, samples.length * 2, true);
+    for (var i = 0; i < samples.length; i++) {
+      var s = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(44 + i * 2, Math.round(s * (s < 0 ? 32768 : 32767)), true);
+    }
+    return bytes;
+  }
+  function voiceBase64(bytes){
+    var bin = '';
+    for (var i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    return btoa(bin);
   }
 
   function pendingHtml(p){

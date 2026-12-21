@@ -591,9 +591,17 @@ function boot() {
     bin: config.bin,
     cwd: config.cwd,
     serverUrl: config.serverUrl,
-    serverBin: config.serverBin,
-    logFile: config.logFile,
+  serverBin: config.serverBin,
+  logFile: config.logFile,
   })}`);
+ 
+   // 权限请求（语音输入的麦克风等）：与 Electron 默认一致一律放行，真正把关的是 macOS TCC ——
+   // 首次录音时系统会弹「想使用麦克风」授权框，拒绝与否记录在 系统设置 → 隐私与安全性 → 麦克风。
+   try {
+     session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(true));
+   } catch (err) {
+     log.log('app', `设置权限处理器失败：${err.message}`);
+   }
 
   if (!app.requestSingleInstanceLock()) {
     log.log('app', '已有实例在运行，本实例退出').then(() => app.quit());

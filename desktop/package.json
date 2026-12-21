@@ -29,7 +29,10 @@
       "target": [
         "dmg"
       ],
-      "icon": "icon.png"
+      "icon": "icon.png",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "语音输入：把你说的话转成文字填进对话输入框"
+      }
     }
   }
 }
