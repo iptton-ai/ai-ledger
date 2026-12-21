@@ -585,8 +585,18 @@ const DshChat = (function(){
     var args = ''; try { var o = JSON.parse(t.args || '{}'); args = JSON.stringify(o, null, 2); } catch (e) { args = t.args || ''; }
     var res = t.result == null ? '' : String(t.result).slice(0, 2600);
     var label = toolLabel(t.name, args);
-    return '<div class="step' + (t.isError ? ' fail' : '') + (t.result == null ? ' running' : '') + '" data-call="' + esc(t.callId) + '"><div class="step-head"><span class="step-ico">' + (t.result == null ? '…' : (t.isError ? '!' : '✓')) + '</span><span class="step-purpose">' + esc(label) + '</span><span class="step-name">' + esc(t.name) + '</span><span class="step-ms">' + esc(t.resultTime && t.time ? fmtMs(t.resultTime - t.time) : (t.result != null ? '' : '进行中')) + '</span></div>' +
-      '<details><summary>查看参数与结果</summary><pre>' + esc(args) + (res ? '\n\n' + esc(res) : '') + (t.error ? '\n\n' + esc(JSON.stringify(t.error)) : '') + '</pre></details></div>';
+    var purpose = label || t.name || '工具调用';
+    var showName = !!(label && label !== t.name);
+    var ms = t.resultTime && t.time ? fmtMs(t.resultTime - t.time) : (t.result != null ? '' : '进行中');
+    return '<details class="step' + (t.isError ? ' fail' : '') + (t.result == null ? ' running' : '') + '" data-call="' + esc(t.callId) + '">' +
+      '<summary class="step-head" title="点击展开参数与结果">' +
+        '<span class="step-ico">' + (t.result == null ? '…' : (t.isError ? '!' : '✓')) + '</span>' +
+        '<span class="step-purpose">' + esc(purpose) + '</span>' +
+        (showName ? '<span class="step-name">' + esc(t.name) + '</span>' : '') +
+        (ms ? '<span class="step-ms">' + esc(ms) + '</span>' : '') +
+        '<span class="step-chev" aria-hidden="true">▸</span>' +
+      '</summary>' +
+      '<div class="step-body"><pre>' + esc(args) + (res ? '\n\n' + esc(res) : '') + (t.error ? '\n\n' + esc(JSON.stringify(t.error)) : '') + '</pre></div></details>';
   }
   function toolLabel(name, args){
     try { var o = JSON.parse(args || '{}');
@@ -1183,7 +1193,7 @@ const DshChat = (function(){
     var old = thread.querySelectorAll('.turn-fold'); for (var i = 0; i < old.length; i++) old[i].remove();
     var kids = Array.prototype.slice.call(thread.querySelectorAll(':scope > .blk'));
     kids.forEach(function(k){
-      k.classList.remove('compact-hide', 'proc-item', 'proc-last');
+      k.classList.remove('compact-hide', 'proc-item', 'proc-last', 'proc-dup', 'has-steps');
       k.querySelectorAll('.compact-hide, .flat').forEach(function(x){ x.classList.remove('compact-hide', 'flat'); });
     });
     var turns = [], cur = null;
@@ -1193,25 +1203,32 @@ const DshChat = (function(){
     });
     turns.forEach(function(t){
       var done = t.items.some(function(k){ return k.querySelector('.turn-tail'); }) && !t.items.some(function(k){ return k.querySelector('.msg.live'); });
-      if (!done) { t.items.forEach(function(k){ k.querySelectorAll('.worklog').forEach(function(w){ w.classList.add('flat'); var dt = w.querySelector('details'); if (dt) dt.open = true; }); }); return; }
+      if (!done) { t.items.forEach(function(k){ k.querySelectorAll('.worklog').forEach(function(w){ w.classList.add('flat'); var dt = w.querySelector(':scope > details'); if (dt) dt.open = true; }); }); return; }
       var last = null;
       t.items.forEach(function(k){ if (k.querySelector('.msg.assistant:not(.error) .bubble.md')) last = k; });
       if (!last) return;
       var hide = t.items.filter(function(k){ return k !== last && !k.querySelector('.turn-tail') && !k.querySelector('.msg.error'); });
-      var ukey = t.user.getAttribute('data-key'), open = V.expanded.has(ukey);
+      var ukey = t.user.getAttribute('data-key');
+      var expanded = on ? V.expanded.has(ukey) : !V.expanded.has(ukey);
       var lw = last.querySelector('.worklog'), lr = last.querySelector('.reasoning');
       var lwSteps = lw ? lw.querySelectorAll('.step').length : 0;
       var n = hide.reduce(function(s, k){ return s + k.querySelectorAll('.step').length; }, 0) + lwSteps;
       if (!hide.length && !lwSteps && !lr) return;
-      hide.forEach(function(k){ k.classList.add('proc-item'); });
+      hide.forEach(function(k){
+        k.classList.add('proc-item');
+        if (n > 0) {
+          k.classList.add('has-steps');
+          if (k.querySelector('.toolnote') && !k.querySelector('.bubble.md, .reasoning, .worklog')) k.classList.add('proc-dup');
+        }
+      });
       last.classList.add('proc-last');
       var procEls = [lw, lr].filter(Boolean);
       var bar = document.createElement('div'); bar.className = 'turn-fold'; bar.setAttribute('data-ukey', ukey);
-      bar.innerHTML = '<div class="avatar-s">账</div><button type="button" class="fold-btn" aria-expanded="' + (open ? 'true' : 'false') + '"><span class="fold-caret">' + (open ? '⌃' : '⌄') + '</span><span>' + (open ? '收起过程' : '展开过程') + (n ? '（' + n + ' 步）' : '') + '</span></button>';
+      bar.innerHTML = '<div class="avatar-s">账</div><button type="button" class="fold-btn" aria-expanded="' + (expanded ? 'true' : 'false') + '"><span class="fold-caret">' + (expanded ? '⌃' : '⌄') + '</span><span>' + (expanded ? '收起过程' : '展开过程') + (n ? '（' + n + ' 步）' : '') + '</span></button>';
       var first = hide.length ? hide[0] : last;
       first.parentNode.insertBefore(bar, first);
-      kids.forEach(function(k){ k.querySelectorAll('.worklog').forEach(function(w){ if (k === last ? w === lw : hide.indexOf(k) >= 0) { w.classList.add('flat'); var dt = w.querySelector('details'); if (dt) dt.open = true; } }); });
-      if (on && !open) { hide.forEach(function(k){ k.classList.add('compact-hide'); }); procEls.forEach(function(x){ x.classList.add('compact-hide'); }); }
+      kids.forEach(function(k){ k.querySelectorAll('.worklog').forEach(function(w){ if (k === last ? w === lw : hide.indexOf(k) >= 0) { w.classList.add('flat'); var dt = w.querySelector(':scope > details'); if (dt) dt.open = true; } }); });
+      if (!expanded) { hide.forEach(function(k){ k.classList.add('compact-hide'); }); procEls.forEach(function(x){ x.classList.add('compact-hide'); }); }
     });
     thread.classList.toggle('compact', on);
     var tg = document.getElementById('dsh-compact-btn'); if (tg) { tg.textContent = on ? '收起过程：开' : '收起过程：关'; tg.title = '完成后只显示结论，过程可展开'; tg.classList.toggle('on', on); }
@@ -1352,7 +1369,6 @@ const DshChat = (function(){
       var b = e.target.closest && e.target.closest('.fold-btn'); if (!b) return;
       var k = b.parentNode.getAttribute('data-ukey');
       if (V.expanded.has(k)) V.expanded.delete(k); else V.expanded.add(k);
-      if (!compactOn()) { try { localStorage.setItem(COMPACT_KEY, '1'); } catch (e2) {} }
       applyCompact(document.getElementById('dsh-thread-inner'));
     });
     if (window.ResizeObserver) { var ro = new ResizeObserver(function(){ if (V.stick) th.scrollTop = th.scrollHeight; }); ro.observe(document.getElementById('dsh-thread-inner')); V.offs.push(function(){ ro.disconnect(); }); }

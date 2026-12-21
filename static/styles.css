@@ -296,14 +296,14 @@ body.chat-mode .content{max-width:none;padding:0;flex:1 1 0;min-height:0;height:
 .msg-warn svg{width:14px;height:14px;flex:0 0 14px;margin-top:2px}
 
 .worklog{margin:12px 0 2px;font-size:12.5px;color:var(--muted);width:100%}
-.worklog details{border:1px solid var(--line-soft);border-radius:10px;background:rgba(255,255,255,.6);overflow:hidden}
-.worklog summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:6px;padding:7px 11px;color:var(--muted);font-size:12px;user-select:none}
-.worklog summary::-webkit-details-marker{display:none}
-.worklog summary .wl-chev{width:12px;height:12px;transition:transform .15s;flex:0 0 12px;display:inline-flex}
-.worklog summary .wl-chev svg{width:12px;height:12px;display:block}
-.worklog details[open] summary .wl-chev{transform:rotate(90deg)}
-.worklog summary .wl-label{color:#4b5a52}
-.worklog summary .wl-meta{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--faint)}
+.worklog > details{border:1px solid var(--line-soft);border-radius:10px;background:rgba(255,255,255,.6);overflow:hidden}
+.worklog > details > summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:6px;padding:7px 11px;color:var(--muted);font-size:12px;user-select:none}
+.worklog > details > summary::-webkit-details-marker{display:none}
+.worklog > details > summary .wl-chev{width:12px;height:12px;transition:transform .15s;flex:0 0 12px;display:inline-flex}
+.worklog > details > summary .wl-chev svg{width:12px;height:12px;display:block}
+.worklog > details[open] > summary .wl-chev{transform:rotate(90deg)}
+.worklog > details > summary .wl-label{color:#4b5a52}
+.worklog > details > summary .wl-meta{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--faint)}
 .worklog-steps{padding:2px 11px 8px;border-top:1px solid var(--line-soft)}
 .worklog .step{padding:8px 0;border-bottom:1px dashed var(--line-soft);font-size:12px}
 .worklog .step:last-child{border-bottom:0}
@@ -576,34 +576,53 @@ html.electron.platform-darwin .topbar{padding-left:80px} /* 红绿灯下方留�
 .blk:has(.msg.assistant) + .blk:has(.msg.assistant) .avatar-s,.blk:has(.msg.assistant) + .turn-fold + .blk:has(.msg.assistant) .avatar-s{visibility:hidden}
 .compact-hide{display:none!important}
 .blk.proc-item .avatar-s,.blk.proc-last .avatar-s{visibility:hidden!important}
+.blk.proc-item.proc-dup{display:none!important}
+.blk.proc-item.has-steps .toolnote{display:none}
 .blk.proc-item .msg.assistant{margin-top:0!important}
+.blk.proc-item .msg-col{border-left:2px solid var(--line-soft);padding-left:10px}
 .blk.proc-item .msg-foot,.blk.proc-item .msg-actions{display:none}
 .blk.proc-last .msg.assistant{margin-top:0!important}
+.blk.proc-last > .msg > .msg-col > .worklog,
+.blk.proc-last > .msg > .msg-col > .reasoning{border-left:2px solid var(--line-soft);padding-left:10px;box-sizing:border-box}
 .turn-fold{display:flex;align-items:center;gap:12px;padding-left:0!important;margin:22px 0 4px!important}
 .turn-fold .avatar-s{width:30px;height:30px;border-radius:10px;background:linear-gradient(160deg,#2e7a5d,#1f5a44);color:#fff;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:600;flex:0 0 30px;box-shadow:0 1px 3px rgba(20,60,45,.22)}
 .fold-btn{display:inline-flex;align-items:center;gap:6px;font-size:13px!important;color:var(--muted)!important}
 .fold-caret{display:inline-block;width:14px;text-align:center;font-size:13px}
 .worklog .step-head{flex-wrap:nowrap!important;min-width:0}
 .worklog .step-purpose{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.worklog .step-name,.worklog .step-ms,.worklog .step-ico{flex:0 0 auto;white-space:nowrap}
+.worklog .step-name,.worklog .step-ms,.worklog .step-ico,.worklog .step-chev{flex:0 0 auto;white-space:nowrap}
 .worklog .step-ms{margin-left:0}
+.worklog details.step{padding:0;margin:1px 0;border:0;background:transparent;border-radius:6px;overflow:visible}
+.worklog details.step[open]{background:rgba(255,255,255,.78);border:1px solid var(--line-soft);margin:4px 0;padding-bottom:6px}
+.worklog details.step > summary.step-head{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;min-width:0;padding:3px 6px;border-radius:6px;cursor:pointer;list-style:none;user-select:none;font-size:12px;line-height:1.45;color:var(--muted)}
+.worklog details.step > summary.step-head::-webkit-details-marker{display:none}
+.worklog details.step > summary.step-head:hover{background:var(--paper-2);color:var(--ink)}
+.worklog details.step[open] > summary.step-head{background:var(--paper-2);border-bottom-left-radius:0;border-bottom-right-radius:0}
+.step-chev{display:inline-block;font-size:10px;color:var(--faint);transition:transform .15s;margin-left:2px}
+.worklog details.step[open] > summary.step-head .step-chev{transform:rotate(90deg);color:var(--muted)}
+.worklog details.step .step-body{padding:0 8px 2px}
+.worklog details.step .step-body pre{margin:6px 0 0;max-height:240px;overflow:auto;font-size:11.5px;line-height:1.5;white-space:pre-wrap;word-break:break-all;background:var(--paper);border-radius:6px;padding:7px 9px;color:var(--muted)}
+.msg.assistant .reasoning > summary{display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:6px;cursor:pointer;color:var(--faint);font-size:12px;user-select:none;list-style:none}
+.msg.assistant .reasoning > summary::-webkit-details-marker{display:none}
+.msg.assistant .reasoning > summary::before{content:'▸';font-size:10px;line-height:1;opacity:.75}
+.msg.assistant .reasoning[open] > summary::before{content:'▾'}
+.msg.assistant .reasoning > summary:hover{background:var(--paper-2);color:var(--ink)}
 .blk.proc-item .reasoning summary,.blk.proc-last .reasoning summary,.blk.proc-item .toolnote{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .worklog.flat{margin:0}
-.worklog.flat details{border:0;background:transparent;border-radius:0}
-.worklog.flat summary{display:none}
-.worklog.flat .worklog-steps{border:0;padding:0}
-.worklog.flat .step{padding:2px 0;border:0}
+.worklog.flat > details{border:0;background:transparent;border-radius:0;overflow:visible}
+.worklog.flat > details > summary{display:none}
+.worklog.flat > details > .worklog-steps{border:0;padding:0}
+.worklog.flat div.step{padding:2px 0;border:0}
 .worklog.flat .step-purpose{color:var(--muted)}
 .blk.proc-item .reasoning,.blk.proc-last .reasoning{margin:0 0 2px}
 .blk:has(.msg.assistant) + .blk:has(.msg.assistant) .msg.assistant,.blk:has(.msg.assistant) + .turn-fold + .blk:has(.msg.assistant) .msg.assistant{margin-top:6px}
 .worklog{margin:6px 0 0}
 .worklog-steps{padding:0 11px 4px}
-.worklog .step{padding:4px 0}
-.worklog .step details{margin-top:1px}
-.worklog .step details summary{padding:1px 0}
+.worklog div.step{padding:4px 0}
+.worklog div.step details{margin-top:1px}
+.worklog div.step details summary{padding:1px 0}
 .msg.assistant .reasoning{margin:0 0 2px}
 .msg.assistant .toolnote{margin:0 0 2px}
-.turn-fold{padding-left:40px;margin:2px 0}
 .fold-btn{border:0;background:none;color:var(--faint);font-size:12px;cursor:pointer;padding:2px 0}
 .fold-btn:hover{color:var(--jade-deep)}
 .compact-btn{border:1px solid var(--line-soft);background:#fff;color:var(--muted);font-size:11.5px;border-radius:999px;padding:2px 10px;cursor:pointer;margin-left:8px}
@@ -642,7 +661,7 @@ button.msg-file:hover{background:#ebeae4}
 .md-img{max-width:min(100%,420px);max-height:360px;border-radius:8px;display:block;margin:6px 0;object-fit:contain;background:#f3f2ee}
 button.md-local{border:0;background:none;padding:0;font:inherit;color:#2a6df4;text-decoration:underline;cursor:pointer}
 
-.worklog.live-flat{margin:0}.worklog.live-flat details{border:0;background:transparent;border-radius:0}.worklog.live-flat summary{display:none}.worklog.live-flat .worklog-steps{border:0;padding:0}.worklog.live-flat .step{padding:2px 0;border:0}.worklog.live-flat .step-purpose{color:var(--muted)}
+.worklog.live-flat{margin:0}.worklog.live-flat > details{border:0;background:transparent;border-radius:0;overflow:visible}.worklog.live-flat > details > summary{display:none}.worklog.live-flat > details > .worklog-steps{border:0;padding:0}.worklog.live-flat div.step{padding:2px 0;border:0}.worklog.live-flat .step-purpose{color:var(--muted)}
 .mode-btn.locked{opacity:.55;cursor:not-allowed}
 .mode-btn .mode-chev{display:inline-flex;align-items:center;margin-left:1px}
 .mode-btn .mode-chev svg{width:10px;height:10px;transform:rotate(90deg);opacity:.55}
