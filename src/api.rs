@@ -68,6 +68,23 @@ impl From<anyhow::Error> for ApiError {
 
 type ApiResult<T> = Result<T, ApiError>;
 
+/// 获取 DB 连接锁；若前一次请求在持锁期间发生 panic 导致锁毒化，记录告警并恢复继续服务，避免整个服务永久不可用。
+fn lock_db(st: &AppState) -> std::sync::MutexGuard<'_, rusqlite::Connection> {
+    st.db.lock().unwrap_or_else(|e| {
+        eprintln!("[warn] db mutex poisoned, recovering");
+        e.into_inner()
+    })
+}
+
+/// 严格校验 period 参数（YYYY-MM，月份 01–12）；缺省返回当前账期。
+fn require_period(raw: Option<String>) -> ApiResult<String> {
+    let p = raw.unwrap_or_else(db::current_period);
+    if ledger::parse_period(&p).is_none() {
+        return Err(ApiError::bad("invalid_arguments", "期间格式应为 YYYY-MM（月份 01–12）"));
+    }
+    Ok(p)
+}
+
 /// 本机跨域：只放行 `http://127.0.0.1:<任意端口>` 与 `http://localhost:<任意端口>`（本机脚本/工具直接调网站 API）。
 /// 网站不再被 iframe 嵌入：Electron 壳直接加载本站，对话经 `/api/dsh/*` 同源网关调 DSH。
 fn is_local_origin(origin: &HeaderValue) -> bool {
@@ -222,15 +239,15 @@ pub fn router(state: AppState) -> Router {
 fn qp(q: &HashMap<String, String>, key: &str) -> Option<String> { q.get(key).cloned().filter(|s| !s.trim().is_empty()) }
 
 async fn health(State(st): State<AppState>) -> Json<Value> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let ok: i64 = conn.query_row("SELECT COUNT(*) FROM vouchers", [], |r| r.get(0)).unwrap_or(0);
     let ai = st.ai_config();
     Json(json!({"ok": true, "service": "ai-ledger", "version": env!("CARGO_PKG_VERSION"), "vouchers": ok, "ai_mode": if ai.enabled() { "llm" } else { "offline" }, "model": if ai.enabled() { ai.model.clone() } else { String::new() }, "prompt_version": prompt::PROMPT_VERSION, "prompt_hash": prompt::prompt_hash()}))
 }
 
 async fn bootstrap(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
-    let period = qp(&q, "period").unwrap_or_else(db::current_period);
+    let conn = lock_db(&st);
+    let period = require_period(qp(&q, "period"))?;
     let ai = st.ai_config();
     let company = conn.query_row("SELECT name, tax_no, taxpayer_type, standard, region, city, district, authority, social_unit, employee_count, fiscal_year, accountant_json FROM companies WHERE id = 1", [], |r| Ok(json!({
         "name": r.get::<_, String>(0)?, "tax_no": r.get::<_, String>(1)?, "taxpayer_type": r.get::<_, String>(2)?,
@@ -248,18 +265,18 @@ async fn bootstrap(State(st): State<AppState>, Query(q): Query<HashMap<String, S
 }
 
 async fn dashboard(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
-    let period = qp(&q, "period").unwrap_or_else(db::current_period);
+    let conn = lock_db(&st);
+    let period = require_period(qp(&q, "period"))?;
     Ok(Json(service::dashboard(&conn, &period)?))
 }
 
 async fn accounts(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     Ok(Json(json!({"accounts": ledger::accounts(&conn)?})))
 }
 
 async fn vouchers(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let period = qp(&q, "period");
     let limit: i64 = qp(&q, "limit").and_then(|s| s.parse().ok()).unwrap_or(100).min(500);
     let list = ledger::list_vouchers(&conn, period.as_deref(), limit)?;
@@ -267,7 +284,7 @@ async fn vouchers(State(st): State<AppState>, Query(q): Query<HashMap<String, St
 }
 
 async fn voucher_detail(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let v = ledger::get_voucher(&conn, &id)?.ok_or_else(|| ApiError::not_found("voucher_not_found", "凭证不存在"))?;
     let mut stmt = conn.prepare("SELECT id, at, actor, action, entity_id, detail_json FROM events WHERE entity = 'voucher' AND entity_id = ?1 ORDER BY id ASC")?;
     let evs: Vec<Value> = stmt.query_map(rusqlite::params![id], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "at": r.get::<_, String>(1)?, "actor": r.get::<_, String>(2)?, "action": r.get::<_, String>(3)?, "detail": serde_json::from_str::<Value>(&r.get::<_, String>(5)?).unwrap_or(Value::Null)})))?.filter_map(|r| r.ok()).collect();
@@ -276,7 +293,7 @@ async fn voucher_detail(State(st): State<AppState>, Path(id): Path<String>) -> A
 }
 
 async fn reverse_voucher(State(st): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     let reason = body["reason"].as_str().unwrap_or("");
     let date = body["date"].as_str().filter(|s| !s.is_empty());
     let v = ledger::reverse_voucher(&mut conn, &id, date, reason, "user")?;
@@ -284,8 +301,8 @@ async fn reverse_voucher(State(st): State<AppState>, Path(id): Path<String>, Jso
 }
 
 async fn statements(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
-    let period = qp(&q, "period").unwrap_or_else(db::current_period);
+    let conn = lock_db(&st);
+    let period = require_period(qp(&q, "period"))?;
     let is = ledger::income_statement(&conn, &period)?;
     let bs = ledger::balance_sheet(&conn, &period)?;
     let cf = ledger::cash_flow(&conn, &period)?;
@@ -297,31 +314,31 @@ async fn statements(State(st): State<AppState>, Query(q): Query<HashMap<String, 
 }
 
 async fn account_ledger(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let code = qp(&q, "code").ok_or_else(|| ApiError::bad("missing_code", "缺少科目代码"))?;
-    let period = qp(&q, "period").unwrap_or_else(db::current_period);
+    let period = require_period(qp(&q, "period"))?;
     Ok(Json(ledger::account_ledger(&conn, &code, &period)?))
 }
 
 async fn tax_summary(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
-    let period = qp(&q, "period").unwrap_or_else(db::current_period);
+    let conn = lock_db(&st);
+    let period = require_period(qp(&q, "period"))?;
     let special = qp(&q, "special_cents").and_then(|s| s.parse::<i64>().ok());
     let unissued = qp(&q, "unissued_cents").and_then(|s| s.parse::<i64>().ok());
     Ok(Json(service::tax_summary(&conn, &period, special, unissued)?))
 }
 
 async fn close_checklist(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
-    let period = qp(&q, "period").unwrap_or_else(db::current_period);
+    let conn = lock_db(&st);
+    let period = require_period(qp(&q, "period"))?;
     Ok(Json(service::checklist(&conn, &period)?))
 }
 
 async fn close_period(State(st): State<AppState>, Json(body): Json<Value>) -> Response {
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     let period = body["period"].as_str().unwrap_or("").to_string();
-    if period.len() != 7 || period.as_bytes()[4] != b'-' {
-        return ApiError::bad("invalid_arguments", "期间格式应为 YYYY-MM").into_response();
+    if ledger::parse_period(&period).is_none() {
+        return ApiError::bad("invalid_arguments", "期间格式应为 YYYY-MM（月份 01–12）").into_response();
     }
     let confirm_zero_activity = body["confirm_zero_activity"].as_bool().unwrap_or(false);
     // 先跑月结清单：can_close=false 时服务端拦截（HTTP 400 + close_blocked + blockers）。
@@ -356,22 +373,25 @@ async fn close_period(State(st): State<AppState>, Json(body): Json<Value>) -> Re
 }
 
 async fn reopen_period(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     let period = body["period"].as_str().unwrap_or("").to_string();
+    if ledger::parse_period(&period).is_none() {
+        return Err(ApiError::bad("invalid_arguments", "期间格式应为 YYYY-MM（月份 01–12）"));
+    }
     let reason = body["reason"].as_str().unwrap_or("");
     let r = ledger::reopen_period(&mut conn, &period, reason, "user")?;
     Ok(Json(r))
 }
 
 async fn proposals(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let status = qp(&q, "status");
     let list = proposal::list(&conn, status.as_deref())?;
     Ok(Json(json!({"proposals": list, "count": list.len()})))
 }
 
 async fn proposal_detail(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let p = proposal::get(&conn, &id)?.ok_or_else(|| ApiError::not_found("proposal_not_found", "提案不存在"))?;
     Ok(Json(p))
 }
@@ -380,25 +400,25 @@ async fn proposal_detail(State(st): State<AppState>, Path(id): Path<String>) -> 
 /// 同契约、同 guard（`ai::create_proposal`）：block 级 guard → status=`blocked`、HTTP 200；参数不合法 → 4xx。
 async fn proposal_create(State(st): State<AppState>, body: Bytes) -> ApiResult<Json<Value>> {
     let args: Value = serde_json::from_slice(&body[..]).map_err(|e| ApiError::bad("invalid_arguments", format!("请求体不是合法的 JSON：{}", e)))?;
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     Ok(Json(ai::create_proposal(&conn, &args, "dsh")?))
 }
 
 async fn confirm_proposal(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     let v = proposal::confirm(&mut conn, &id, "user")?;
     let p = proposal::get(&conn, &id)?;
     Ok(Json(json!({"ok": true, "voucher": v, "proposal": p})))
 }
 
 async fn reject_proposal(State(st): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let p = proposal::reject(&conn, &id, "user", body["reason"].as_str().unwrap_or(""))?;
     Ok(Json(json!({"ok": true, "proposal": p})))
 }
 
 async fn revise_proposal(State(st): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let p = if let Some(text) = body["text"].as_str() {
         ai::revise_from_text(&conn, &id, text, "user")?
     } else if body.get("patch").is_some() {
@@ -410,20 +430,20 @@ async fn revise_proposal(State(st): State<AppState>, Path(id): Path<String>, Jso
 }
 
 async fn invoices(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let list = invoice::list_invoices(&conn)?;
     Ok(Json(json!({"invoices": list})))
 }
 
 async fn policies(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let list = match qp(&q, "q") { Some(k) => policy::search(&conn, &k)?, None => policy::list(&conn)? };
     Ok(Json(json!({"policies": list})))
 }
 
 async fn obligations(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
-    let period = qp(&q, "period").unwrap_or_else(db::current_period);
+    let conn = lock_db(&st);
+    let period = require_period(qp(&q, "period"))?;
     let qk = tax::quarter_key(&period);
     let today = db::today();
     let obligations = service::obligations_for(&conn, &period, &qk)?;
@@ -435,7 +455,7 @@ async fn obligations(State(st): State<AppState>, Query(q): Query<HashMap<String,
 }
 
 async fn update_obligation(State(st): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let status = body["status"].as_str().unwrap_or("pending");
     if !["pending", "doing", "done", "skipped"].contains(&status) { return Err(ApiError::bad("invalid_state", "无效状态")); }
     let note = body["note"].as_str().unwrap_or("");
@@ -449,7 +469,7 @@ async fn update_obligation(State(st): State<AppState>, Path(id): Path<String>, J
 }
 
 async fn conversations(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let active_ids: Vec<String> = st.active_chats.lock().unwrap().keys().cloned().collect();
     let mut stmt = conn.prepare("SELECT c.id, c.title, c.state, c.period, c.created_at, c.last_message_at, (SELECT content FROM messages m WHERE m.conversation_id = c.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS last_msg, (SELECT COUNT(*) FROM proposals p WHERE p.conversation_id = c.id AND p.status IN ('needs_info','ready','risky')) AS pending FROM conversations c WHERE c.archived = 0 ORDER BY c.last_message_at DESC LIMIT 50")?;
     let list: Vec<Value> = stmt.query_map([], |r| Ok(json!({"id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?, "state": r.get::<_, String>(2)?, "period": r.get::<_, Option<String>>(3)?, "created_at": r.get::<_, String>(4)?, "last_message_at": r.get::<_, String>(5)?, "last_message": r.get::<_, Option<String>>(6)?, "pending": r.get::<_, i64>(7)?})))?.filter_map(|r| r.ok()).map(|mut v| { let a = v["id"].as_str().map(|id| active_ids.iter().any(|x| x == id)).unwrap_or(false); v["active"] = json!(a); v }).collect();
@@ -457,7 +477,7 @@ async fn conversations(State(st): State<AppState>) -> ApiResult<Json<Value>> {
 }
 
 async fn create_conversation(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let t: String = body["title"].as_str().unwrap_or("新对话").trim().chars().take(40).collect();
     let title = if t.is_empty() { "新对话".to_string() } else { t };
     let period = body["period"].as_str().filter(|s| s.len() == 7).map(|s| s.to_string()).unwrap_or_else(db::current_period);
@@ -468,7 +488,7 @@ async fn create_conversation(State(st): State<AppState>, Json(body): Json<Value>
 }
 
 async fn conversation_branch(State(st): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let through = body["through"].as_str().filter(|s| !s.is_empty());
     let new_id = crate::chatops::branch_conversation(&conn, &id, through)?;
     Ok(Json(json!({"conversation_id": new_id})))
@@ -480,19 +500,19 @@ async fn conversation_stop(State(st): State<AppState>, Path(id): Path<String>) -
 }
 
 async fn conversation_rename(State(st): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     crate::chatops::rename_conversation(&conn, &id, body["title"].as_str().unwrap_or(""))?;
     Ok(Json(json!({"ok": true})))
 }
 
 async fn conversation_archive(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     crate::chatops::archive_conversation(&conn, &id)?;
     Ok(Json(json!({"ok": true})))
 }
 
 async fn conversation_detail(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let conv = conn.query_row("SELECT id, title, state, period, created_at, last_message_at FROM conversations WHERE id = ?1", rusqlite::params![id], |r| Ok(json!({"id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?, "state": r.get::<_, String>(2)?, "period": r.get::<_, Option<String>>(3)?, "created_at": r.get::<_, String>(4)?, "last_message_at": r.get::<_, String>(5)?}))).map_err(|_| ApiError::not_found("not_found", "对话不存在"))?;
     let mut stmt = conn.prepare("SELECT id, role, msg_type, content, meta_json, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at ASC, rowid ASC")?;
     let messages: Vec<Value> = stmt.query_map(rusqlite::params![id], |r| Ok(json!({"id": r.get::<_, String>(0)?, "role": r.get::<_, String>(1)?, "msg_type": r.get::<_, String>(2)?, "content": r.get::<_, String>(3)?, "meta": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or(Value::Null), "created_at": r.get::<_, String>(5)?})))?.filter_map(|r| r.ok()).collect();
@@ -521,7 +541,7 @@ async fn chat(State(st): State<AppState>, Json(req): Json<ChatRequest>) -> ApiRe
 }
 
 async fn events(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let limit: i64 = qp(&q, "limit").and_then(|s| s.parse().ok()).unwrap_or(50).min(500);
     let mut stmt = conn.prepare("SELECT id, at, actor, action, entity, entity_id, detail_json, hash FROM events ORDER BY id DESC LIMIT ?1")?;
     let list: Vec<Value> = stmt.query_map(rusqlite::params![limit], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "at": r.get::<_, String>(1)?, "actor": r.get::<_, String>(2)?, "action": r.get::<_, String>(3)?, "entity": r.get::<_, String>(4)?, "entity_id": r.get::<_, String>(5)?, "detail": serde_json::from_str::<Value>(&r.get::<_, String>(6)?).unwrap_or(Value::Null), "hash": r.get::<_, String>(7)?})))?.filter_map(|r| r.ok()).collect();
@@ -529,7 +549,7 @@ async fn events(State(st): State<AppState>, Query(q): Query<HashMap<String, Stri
 }
 
 async fn audit_verify(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     Ok(Json(json!({"ok": db::verify_event_chain(&conn)?})))
 }
 
@@ -546,24 +566,24 @@ async fn invoice_upload(State(st): State<AppState>, Json(body): Json<Value>) -> 
     let mime = body["mime"].as_str().unwrap_or("application/octet-stream").to_string();
     let bytes = b64_field(&body, "content_base64")?;
     let source = body["source"].as_str().unwrap_or("upload");
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     Ok(Json(invoice::ingest_invoice(&mut conn, &filename, &mime, &bytes, source)?))
 }
 
 async fn invoice_detail(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let inv = invoice::get_invoice(&conn, &id)?.ok_or_else(|| ApiError::not_found("invoice_not_found", "发票不存在"))?;
     Ok(Json(inv))
 }
 
 async fn invoice_proposal(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     let p = invoice::create_invoice_proposal(&mut conn, &id, "user")?;
     Ok(Json(json!({"ok": true, "proposal": p})))
 }
 
 async fn invoice_verify(State(st): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     let result = body["result"].as_str().unwrap_or("unverified");
     let message = body["message"].as_str().unwrap_or("");
     let inv = invoice::record_verification(&mut conn, &id, result, message, body.get("evidence"), "user")?;
@@ -571,172 +591,173 @@ async fn invoice_verify(State(st): State<AppState>, Path(id): Path<String>, Json
 }
 
 async fn invoice_verification_task(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     Ok(Json(invoice::verification_task(&conn, &id)?))
 }
 
 async fn invoice_ignore(State(st): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     invoice::mark_ignored(&conn, &id, body["reason"].as_str().unwrap_or(""))?;
     Ok(Json(json!({"ok": true})))
 }
 
 async fn tax_packets(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let list = taxpacket::list_packets(&conn, qp(&q, "obligation_id").as_deref())?;
     Ok(Json(json!({"packets": list})))
 }
 
 async fn tax_packet_generate(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     let oid = body["obligation_id"].as_str().ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 obligation_id"))?;
     let p = taxpacket::generate_packet(&mut conn, oid, "user")?;
     Ok(Json(json!({"ok": true, "packet": p})))
 }
 
 async fn tax_packet_detail(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let p = taxpacket::get_packet(&conn, &id)?.ok_or_else(|| ApiError::not_found("packet_not_found", "申报包不存在"))?;
     Ok(Json(p))
 }
 
 async fn tax_packet_submit(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     let p = taxpacket::submit_packet(&mut conn, &id, "user")?;
     Ok(Json(json!({"ok": true, "packet": p})))
 }
 
 async fn tax_packet_receipt(State(st): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let input: ReceiptInput = serde_json::from_value(body).map_err(|e| ApiError::bad("invalid_arguments", e.to_string()))?;
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     let r = taxpacket::archive_receipt(&mut conn, &id, input, "user")?;
     Ok(Json(json!({"ok": true, "receipt": r["receipt"], "packet": r["packet"]})))
 }
 
 async fn receipts_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let list = taxpacket::list_receipts(&conn, qp(&q, "obligation_id").as_deref())?;
     Ok(Json(json!({"receipts": list})))
 }
 
 async fn flows_list(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     Ok(Json(json!({"flows": taxpacket::list_flows(&conn)?})))
 }
 
 async fn flow_save(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let input: FlowInput = serde_json::from_value(body).map_err(|e| ApiError::bad("invalid_arguments", e.to_string()))?;
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let f = taxpacket::save_flow(&conn, input)?;
     Ok(Json(json!({"ok": true, "flow": f})))
 }
 
 async fn flow_detail(State(st): State<AppState>, Path(system): Path<String>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let f = taxpacket::get_flow(&conn, &system)?.ok_or_else(|| ApiError::not_found("flow_not_found", "流程不存在"))?;
     Ok(Json(f))
 }
 
 async fn flow_delete(State(st): State<AppState>, Path(system): Path<String>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     taxpacket::delete_flow(&conn, &system)?;
     Ok(Json(json!({"ok": true})))
 }
 
 async fn assets_list(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     Ok(Json(json!({"assets": assets::list_assets(&conn)?})))
 }
 
 async fn asset_add(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let input: AssetInput = serde_json::from_value(body).map_err(|e| ApiError::bad("invalid_arguments", e.to_string()))?;
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     let a = assets::add_asset(&mut conn, input, "user")?;
     Ok(Json(json!({"ok": true, "asset": a})))
 }
 
 async fn asset_detail(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     Ok(Json(assets::asset_schedule(&conn, &id)?))
 }
 
 async fn asset_depreciation(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let period = body["period"].as_str().unwrap_or("").to_string();
-    if period.len() != 7 { return Err(ApiError::bad("invalid_arguments", "period 应为 YYYY-MM")); }
-    let mut conn = st.db.lock().unwrap();
+    if ledger::parse_period(&period).is_none() { return Err(ApiError::bad("invalid_arguments", "period 应为 YYYY-MM（月份 01–12）")); }
+    let mut conn = lock_db(&st);
     Ok(Json(assets::run_depreciation(&mut conn, &period, "user")?))
 }
 
 async fn prepaid_list(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     Ok(Json(json!({"items": assets::list_prepaid(&conn)?})))
 }
 
 async fn prepaid_add(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let input: PrepaidInput = serde_json::from_value(body).map_err(|e| ApiError::bad("invalid_arguments", e.to_string()))?;
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     let it = assets::add_prepaid(&mut conn, input, "user")?;
     Ok(Json(json!({"ok": true, "item": it})))
 }
 
 async fn prepaid_amortize(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let period = body["period"].as_str().unwrap_or("").to_string();
-    if period.len() != 7 { return Err(ApiError::bad("invalid_arguments", "period 应为 YYYY-MM")); }
-    let mut conn = st.db.lock().unwrap();
+    if ledger::parse_period(&period).is_none() { return Err(ApiError::bad("invalid_arguments", "period 应为 YYYY-MM（月份 01–12）")); }
+    let mut conn = lock_db(&st);
     Ok(Json(assets::run_amortization(&mut conn, &period, "user")?))
 }
 
 async fn rd_summary(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
-    let period = qp(&q, "period").unwrap_or_else(db::current_period);
+    let conn = lock_db(&st);
+    let period = require_period(qp(&q, "period"))?;
     Ok(Json(assets::rd_summary(&conn, &period)?))
 }
 
 async fn employees_list(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     Ok(Json(json!({"employees": payroll::list_employees(&conn)?})))
 }
 
 async fn employee_save(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let input: EmployeeInput = serde_json::from_value(body).map_err(|e| ApiError::bad("invalid_arguments", e.to_string()))?;
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let e = payroll::save_employee(&conn, input)?;
     Ok(Json(json!({"ok": true, "employee": e})))
 }
 
 async fn payroll_runs(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let list = payroll::list_runs(&conn, qp(&q, "period").as_deref())?;
     Ok(Json(json!({"runs": list})))
 }
 
 async fn payroll_import(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let period = body["period"].as_str().unwrap_or("").to_string();
+    if ledger::parse_period(&period).is_none() { return Err(ApiError::bad("invalid_arguments", "period 应为 YYYY-MM（月份 01–12）")); }
     let filename = body["filename"].as_str().unwrap_or("payroll.csv").to_string();
     let bytes = b64_field(&body, "content_base64")?;
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     Ok(Json(payroll::import_payroll(&mut conn, &period, &filename, &bytes)?))
 }
 
 async fn payroll_run_proposals(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     Ok(Json(payroll::create_run_proposals(&mut conn, &id, "user")?))
 }
 
 async fn payroll_run_confirm(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     Ok(Json(payroll::confirm_run(&mut conn, &id, "user")?))
 }
 
 async fn proposals_confirm_batch(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let ids: Vec<String> = body["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
     if ids.is_empty() { return Err(ApiError::bad("invalid_arguments", "ids 不能为空")); }
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     Ok(Json(payroll::confirm_batch(&mut conn, &ids, "user")?))
 }
 
 async fn backup_create(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     Ok(Json(backup::create_backup(&conn, &st.data_dir)?))
 }
 
@@ -746,13 +767,13 @@ async fn backups_list(State(st): State<AppState>) -> ApiResult<Json<Value>> {
 
 async fn backup_restore(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let file = body["file"].as_str().ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 file"))?;
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     Ok(Json(backup::restore_backup(&mut conn, &st.data_dir, file)?))
 }
 
 async fn export_data(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Response> {
     let format = qp(&q, "format").unwrap_or_else(|| "json".to_string());
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let (bytes, content_type, filename) = match format.as_str() {
         "json" => (backup::export_json(&conn)?.into_bytes(), "application/json; charset=utf-8", "ai-ledger-export.json".to_string()),
         "beancount" | "bean" => (backup::export_beancount(&conn)?.into_bytes(), "text/plain; charset=utf-8", "ai-ledger-export.bean".to_string()),
@@ -768,7 +789,7 @@ async fn export_data(State(st): State<AppState>, Query(q): Query<HashMap<String,
 }
 
 async fn eval_run(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     Ok(Json(eval::run_eval(&conn)?))
 }
 
@@ -802,7 +823,7 @@ async fn ai_settings_get(State(st): State<AppState>) -> ApiResult<Json<Value>> {
 async fn ai_settings_save(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     if body["clear"].as_bool().unwrap_or(false) {
         {
-            let conn = st.db.lock().unwrap();
+            let conn = lock_db(&st);
             AiConfig::clear_saved(&conn)?;
             db::append_event(&conn, "user", "settings.ai.clear", "settings", "ai", &json!({}))?;
         }
@@ -829,7 +850,7 @@ async fn ai_settings_save(State(st): State<AppState>, Json(body): Json<Value>) -
     };
     let cfg = AiConfig { preset: preset.clone(), base_url: Some(base_url.clone()), api_key: Some(api_key), model: model.clone() };
     {
-        let conn = st.db.lock().unwrap();
+        let conn = lock_db(&st);
         cfg.save(&conn)?;
         db::append_event(&conn, "user", "settings.ai.save", "settings", "ai", &json!({"preset": preset, "base_url": base_url, "model": model}))?;
     }
@@ -855,7 +876,7 @@ async fn ai_settings_test(State(st): State<AppState>, Json(body): Json<Value>) -
 // ───────────────────────────── 银行流水与对账 handlers ─────────────────────────────
 
 async fn bank_accounts(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     Ok(Json(json!({"accounts": bank::list_accounts(&conn)?})))
 }
 
@@ -865,13 +886,13 @@ async fn bank_account_add(State(st): State<AppState>, Json(body): Json<Value>) -
     let account_no = body["account_no"].as_str().unwrap_or("");
     let opening = body["opening_cents"].as_i64().unwrap_or(0);
     let ledger_code = body["ledger_code"].as_str().unwrap_or("1002.01");
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let a = bank::add_account(&conn, name, bank_name, account_no, opening, ledger_code)?;
     Ok(Json(json!({"ok": true, "account": a})))
 }
 
 async fn bank_transactions(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let list = bank::list_transactions(&conn, qp(&q, "account_id").as_deref(), qp(&q, "period").as_deref())?;
     Ok(Json(json!({"transactions": list})))
 }
@@ -881,46 +902,46 @@ async fn bank_import(State(st): State<AppState>, Json(body): Json<Value>) -> Api
     let filename = body["filename"].as_str().unwrap_or("bank.csv");
     let mime = body["mime"].as_str().unwrap_or("text/csv");
     let bytes = b64_field(&body, "content_base64")?;
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     Ok(Json(bank::import_transactions(&mut conn, account_id, filename, mime, &bytes)?))
 }
 
 async fn bank_auto_match(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let account_id = body["account_id"].as_str().ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 account_id"))?;
     let period = body["period"].as_str().filter(|s| !s.is_empty()).map(|s| s.to_string());
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     Ok(Json(bank::auto_match(&mut conn, account_id, period.as_deref())?))
 }
 
 async fn bank_candidates(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     Ok(Json(json!({"candidates": bank::match_candidates(&conn, &id)?})))
 }
 
 async fn bank_manual_match(State(st): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let voucher_id = body["voucher_id"].as_str().ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 voucher_id"))?;
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     let t = bank::manual_match(&mut conn, &id, voucher_id, "user")?;
     Ok(Json(json!({"ok": true, "transaction": t})))
 }
 
 async fn bank_unmatch(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     let t = bank::unmatch(&mut conn, &id, "user")?;
     Ok(Json(json!({"ok": true, "transaction": t})))
 }
 
 async fn bank_ignore(State(st): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     let t = bank::ignore_transaction(&mut conn, &id, body["note"].as_str().unwrap_or(""))?;
     Ok(Json(json!({"ok": true, "transaction": t})))
 }
 
 async fn bank_reconciliation(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
     let account_id = qp(&q, "account_id").ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 account_id"))?;
-    let period = qp(&q, "period").unwrap_or_else(db::current_period);
+    let period = require_period(qp(&q, "period"))?;
     let stmt_balance = qp(&q, "statement_balance_cents").and_then(|s| s.parse::<i64>().ok());
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     if q.contains_key("saved") {
         return match bank::get_reconciliation(&conn, &account_id, &period)? {
             Some(r) => Ok(Json(r)),
@@ -934,26 +955,26 @@ async fn bank_reconciliation(State(st): State<AppState>, Query(q): Query<HashMap
 
 async fn close_year_end(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let year = body["year"].as_str().ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 year"))?.to_string();
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     Ok(Json(ledger::close_year(&mut conn, &year, "user")?))
 }
 
 async fn budget_list(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     let period = qp(&q, "period").unwrap_or_else(db::current_period);
     Ok(Json(plan::list_budget(&conn, &period)?))
 }
 
 async fn budget_set(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let input: BudgetInput = serde_json::from_value(body).map_err(|e| ApiError::bad("invalid_arguments", e.to_string()))?;
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     Ok(Json(json!({"ok": true, "budget": plan::set_budget(&conn, input, "user")?})))
 }
 
 async fn scenario_run(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let period = body["period"].as_str().unwrap_or("").to_string();
     let changes: Vec<ScenarioChange> = serde_json::from_value(body["changes"].clone()).map_err(|e| ApiError::bad("invalid_arguments", e.to_string()))?;
-    let conn = st.db.lock().unwrap();
+    let conn = lock_db(&st);
     Ok(Json(plan::scenario(&conn, &period, &changes)?))
 }
 
@@ -979,7 +1000,7 @@ async fn reimburse_create(State(st): State<AppState>, Json(body): Json<Value>) -
         policy_refs: vec![], no_invoice_reason: if has_invoice { None } else { Some(format!("无票报销：{}", reason)) },
         invoice_no: None, extra: Default::default(),
     };
-    let mut conn = st.db.lock().unwrap();
+    let mut conn = lock_db(&st);
     let p = proposal::create(&mut conn, input, "reimburse", None)?;
     Ok(Json(json!({"ok": true, "proposal": p})))
 }

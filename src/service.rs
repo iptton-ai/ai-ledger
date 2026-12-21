@@ -32,8 +32,7 @@ pub fn tax_summary(conn: &Connection, period: &str, special_override: Option<i64
     let vat = tax::vat_for(&q, general, special, unissued);
     let ytd_profit = ledger::ytd_net_profit(conn, period)?;
     let cit = tax::cit_for(ytd_profit, 0);
-    let (year, _) = tax::quarter_of(period);
-    let prev_year = year - 1;
+    // 注：当前按截至 period 月末的累计实收资本+资本公积计算印花税基数（待后续支持按年度新增资本拆分）。
     let capital: i64 = conn.query_row("SELECT COALESCE(-SUM(l.debit_cents - l.credit_cents), 0) FROM voucher_lines l JOIN vouchers v ON v.id = l.voucher_id WHERE v.status IN ('posted','reversed') AND l.account_code IN ('3001','3002') AND v.date <= ?1", params![ledger::month_end(period)], |r| r.get(0)).unwrap_or(0);
     let stamp = tax::stamp_duty(0, capital, true);
     let today = db::today();
@@ -80,12 +79,13 @@ pub fn tax_summary(conn: &Connection, period: &str, special_override: Option<i64
 }
 
 pub fn obligations_for(conn: &Connection, period: &str, quarter: &str) -> Result<Vec<Obligation>> {
-    let from = format!("{}-01", &period[0..4]);
+    let year_prefix = period.get(0..4).unwrap_or("2026");
+    let from = format!("{}-01", year_prefix);
     let mut stmt = conn.prepare("SELECT id, code, kind, title, detail, period, due_at, system, evidence, priority, status, note FROM tax_obligations WHERE (period = ?1 OR period = ?2 OR period = ?3 OR period = ?4) ORDER BY due_at ASC")?;
     let next = ledger::prev_period("2027-01"); // not used; kept simple
     let _ = next;
     let pm = ledger::prev_period(period);
-    let rows = stmt.query_map(params![period, quarter, pm, format!("{}-12", &period[0..4])], |r| Ok(Obligation {
+    let rows = stmt.query_map(params![period, quarter, pm, format!("{}-12", year_prefix)], |r| Ok(Obligation {
         id: r.get(0)?, code: r.get(1)?, kind: r.get(2)?, title: r.get(3)?, detail: r.get(4)?, period: r.get(5)?,
         due_at: r.get(6)?, system: r.get(7)?, evidence: r.get(8)?, priority: r.get(9)?, status: r.get(10)?, note: r.get(11)?,
     }))?;

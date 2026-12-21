@@ -7,11 +7,27 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+pub fn parse_period(period: &str) -> Option<(i32, u32)> {
+    if period.len() != 7 || !period.is_ascii() || period.as_bytes()[4] != b'-' {
+        return None;
+    }
+    let y: i32 = period.get(0..4)?.parse().ok()?;
+    let m: u32 = period.get(5..7)?.parse().ok()?;
+    if !(1970..=2100).contains(&y) || !(1..=12).contains(&m) {
+        return None;
+    }
+    Some((y, m))
+}
+
 pub fn month_end(period: &str) -> String {
-    let y: i32 = period.get(0..4).and_then(|s| s.parse().ok()).unwrap_or(2026);
-    let m: u32 = period.get(5..7).and_then(|s| s.parse().ok()).unwrap_or(12);
-    let next = if m == 12 { chrono::NaiveDate::from_ymd_opt(y + 1, 1, 1) } else { chrono::NaiveDate::from_ymd_opt(y, m + 1, 1) };
-    let last = next.unwrap() - chrono::Duration::days(1);
+    let (y, m) = parse_period(period).unwrap_or((2026, 12));
+    let next = if m == 12 {
+        chrono::NaiveDate::from_ymd_opt(y + 1, 1, 1)
+    } else {
+        chrono::NaiveDate::from_ymd_opt(y, m + 1, 1)
+    };
+    let last = next.unwrap_or_else(|| chrono::NaiveDate::from_ymd_opt(2027, 1, 1).expect("valid date"))
+        - chrono::Duration::days(1);
     last.format("%Y-%m-%d").to_string()
 }
 

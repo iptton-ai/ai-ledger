@@ -509,3 +509,35 @@ async fn http_close_zero_activity_and_obligation_note_required() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn http_invalid_period_returns_400_and_never_poisons_db() {
+    let (base, dir) = spawn_app().await;
+    let client = reqwest::Client::new();
+
+    for path in [
+        "/api/dashboard?period=2026-13",
+        "/api/obligations?period=%E4%B8%AD%E6%96%87",
+        "/api/statements?period=2026-00",
+    ] {
+        let resp = client.get(format!("{}{}", base, path)).send().await.unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST, "path={}", path);
+        let body: Value = resp.json().await.unwrap();
+        assert_eq!(body["code"], "invalid_arguments", "path={}, body={}", path, body);
+    }
+
+    for bad_period in ["2026-99", "中a-bc"] {
+        let resp = client.post(format!("{}/api/close", base))
+            .json(&serde_json::json!({"period": bad_period}))
+            .send().await.unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST, "period={}", bad_period);
+        let body: Value = resp.json().await.unwrap();
+        assert_eq!(body["code"], "invalid_arguments", "period={}, body={}", bad_period, body);
+    }
+
+    // 所有非法请求之后，DB 锁不得毒化，/api/health 仍返回 200
+    let health = client.get(format!("{}/api/health", base)).send().await.unwrap();
+    assert_eq!(health.status(), reqwest::StatusCode::OK);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
