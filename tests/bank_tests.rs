@@ -86,7 +86,8 @@ fn default_accounts_are_idempotent_and_listed() {
     let new = bank::add_account(&conn, "招商银行", "招商银行", "6225****1234", 5000, "1002.02").unwrap();
     assert_eq!(new["name"], "招商银行");
     assert_eq!(new["opening_cents"], 5000);
-    assert_eq!(new["ledger_balance_cents"], 0);
+    // 1002.02 在种子账套里已有 ¥19,850.00 发生额
+    assert_eq!(new["ledger_balance_cents"], 1_985_000);
     assert!(new["id"].as_str().unwrap().starts_with("bank_"));
     assert_eq!(bank::list_accounts(&conn).unwrap().len(), 3);
 
@@ -574,8 +575,8 @@ fn reconciliation_statement_fallback_uses_opening_and_flows() {
     bank::import_transactions(&mut conn, aid, "f.csv", "text/csv", csv.as_bytes()).unwrap();
     let rec = bank::reconciliation(&mut conn, aid, "2026-12", None).unwrap();
     assert_eq!(rec["statement_balance_cents"], 10000 + 10000 - 3000);
-    // 1002.02 在种子账套里没有发生额（种子用父科目 1002），账面为 0
-    assert_eq!(rec["ledger_balance_cents"], 0);
+    // 1002.02 在种子账套里已有 ¥19,850.00 发生额
+    assert_eq!(rec["ledger_balance_cents"], 1_985_000);
     let bs = rec["bank_side"].as_array().unwrap();
     assert_eq!(bs.len(), 2);
     // 2027-01 的流水不计入 2026-12 的未达

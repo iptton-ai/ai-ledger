@@ -1470,7 +1470,7 @@
    "metric": "liability_total_cents"
   },
   "expect": {
-   "cents": 949084
+   "cents": 2949084
   },
   "note": ""
  },
@@ -1484,7 +1484,7 @@
    "metric": "equity_total_cents"
   },
   "expect": {
-   "cents": 6608396
+   "cents": 4608396
   },
   "note": ""
  },

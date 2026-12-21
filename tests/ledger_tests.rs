@@ -49,8 +49,9 @@ fn balance_sheet_matches_accountant_baseline_2026_11() {
     let bs = ledger::balance_sheet(&conn, "2026-11").unwrap();
     assert!(bs.balanced, "资产 = 负债 + 权益");
     assert_eq!(bs.asset_total_cents, 7_557_480); // 75,574.80
-    assert_eq!(bs.liability_total_cents, 949_084); // 9,490.84
-    assert_eq!(bs.equity_total_cents, 6_608_396); // 66,083.96
+    // 2241.01（其他应付款—股东垫付 ¥20,000）并入负债 2241：负债 29,490.84 / 权益 46,083.96，资产 75,574.80 不变且平衡
+    assert_eq!(bs.liability_total_cents, 2_949_084); // 29,490.84
+    assert_eq!(bs.equity_total_cents, 4_608_396); // 46,083.96
     assert_eq!(bs.current_year_profit_cents, -5_528_565); // -55,285.65
 }
 
