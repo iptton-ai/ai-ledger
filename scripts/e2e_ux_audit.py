@@ -1367,6 +1367,7 @@ async def check_u14(h: Harness, base: str):
       rows.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
       if (!rows.length) return null;
       const r = rows[0];
+      r.scrollIntoView({ block: 'center' });
       const t = r.innerText || '';
       const badges = Array.from(r.querySelectorAll('*')).filter(__vis).filter(x => {
         const s = __norm(x.innerText || '');
@@ -1374,7 +1375,8 @@ async def check_u14(h: Harness, base: str):
       }).map(x => ({text: __norm(x.innerText || ''), cls: String(x.className || ''), color: getComputedStyle(x).color}));
       return {text: __norm(t).slice(0, 500), hasDone: t.includes('已完成'), hasPending: t.includes('待核验'), badges: badges};
     """)
-    shot = await h.shot('shot-U14-receipt-pending-1440.png')
+    await page.wait_for_timeout(150)
+    shot = await h.shot('shot-U14-receipt-pending-1440.png', full_page=False)
     shots = [shot] if shot else []
     if not row:
         return 'fail', '税务页未找到含「未见回执」的义务行（期望出现「待核验」）', shots

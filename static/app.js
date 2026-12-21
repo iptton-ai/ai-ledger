@@ -434,7 +434,7 @@ async function viewToday(root){
   const nextTxt = next ? ((obOverdue(next) ? '最早逾期 ' : '下一笔 ') + esc(next.due_at) + ' · ' + esc(next.title)) : '暂无待办';
   root.innerHTML = '<h1 class="h1">' + headline + '</h1>' + overdueHtml + onboardingHtml() +
     '<div class="quick-wrap mt12"><input id="quick-input" placeholder="说一句话，问账房…" autocomplete="off"><button class="send-btn" id="quick-send" title="发送">↑</button></div>' +
-    '<div class="chips">' + ['华为云 12 月发票，帮我记一下','这个月要交什么税？','帮我月结','12 月工资还是 5000'].map(t => '<button class="chip" data-act="quick" data-text="' + esc(t) + '">' + esc(t) + '</button>').join('') + '</div>' +
+    '<div class="chips">' + (function(){ const _cm = Number(String(S.period || '').slice(5, 7)) || 12; return ['华为云 ' + _cm + ' 月发票，帮我记一下','这个月要交什么税？','帮我月结', _cm + ' 月工资还是 5000'].map(t => '<button class="chip" data-act="quick" data-text="' + esc(t) + '">' + esc(t) + '</button>').join(''); })() + '</div>' +
     '<div class="stat-grid">' +
       '<div class="card stat"><div class="stat-top"><span>账上还有</span>' + whyLink('cash', '#/reports') + '</div><div class="num">' + fmt(d.cash_cents) + '</div><div class="stat-sub">库存现金 + 银行存款 + 其他货币资金 · ' + (dataThrough ? '截至 ' + esc(dataThrough) + '（最新凭证日）' : '暂无已过账凭证') + '</div></div>' +
       '<div class="card stat"><div class="stat-top"><span>这个月赚了多少</span>' + whyLink('profit', '#/reports') + '</div><div class="num' + (hasAct ? '' : ' no-data') + '">' + profitNum + '</div><div class="stat-sub">' + profitSub + '</div></div>' +
@@ -550,7 +550,7 @@ async function viewInbox(root){
     '<div class="tiny mt8">银行流水 CSV / 工资表 XLSX 不在这里上传，请用下面的按钮到对应页面导入</div>' +
     '<div class="row" style="justify-content:center;margin-top:12px"><label class="btn primary" style="display:inline-block;cursor:pointer">上传发票（XML / OFD / PDF / JSON）<input id="invoice-file" type="file" accept=".xml,.ofd,.pdf,.json" style="display:none"></label><a class="btn" href="#/bank">去银行页导入流水</a><a class="btn" href="#/payroll">去工资页导入工资表</a><button class="btn" data-act="reimburse-open">填报销单</button></div>' +
     '<div id="upload-status" class="tiny mt8"></div>' +
-    '<div class="chips" style="justify-content:center;margin-bottom:0"><button class="chip" data-act="quick" data-text="华为云 12 月发票，帮我记一下">华为云 12 月发票，帮我记一下</button><button class="chip" data-act="quick" data-text="12 月工资还是 5000">12 月工资还是 5000</button></div></div>' +
+    '<div class="chips" style="justify-content:center;margin-bottom:0"><button class="chip" data-act="quick" data-text="华为云 ' + (Number(String(S.period || '').slice(5, 7)) || 12) + ' 月发票，帮我记一下">华为云 ' + (Number(String(S.period || '').slice(5, 7)) || 12) + ' 月发票，帮我记一下</button><button class="chip" data-act="quick" data-text="' + (Number(String(S.period || '').slice(5, 7)) || 12) + ' 月工资还是 5000">' + (Number(String(S.period || '').slice(5, 7)) || 12) + ' 月工资还是 5000</button></div></div>' +
     '<div class="section-row"><h2>发票</h2><span class="tiny">' + invoices.length + ' 张 · 未联网查验的标注为「未查验」</span></div><div class="stack">' + invHtml + '</div>' +
     '<div class="section-row"><h2>待确认提案</h2><span class="tiny">' + open.length + ' 个</span></div>' + (open.length ? open.map(p => proposalCard(p)).join('') : '<div class="card empty">没有待确认的提案。</div>') +
     (done.length ? '<div class="section-row"><h2>已处理</h2></div>' + done.map(p => proposalCard(p)).join('') : '');
@@ -779,28 +779,38 @@ async function viewTax(root){
     const cnotes = Array.isArray(c.notes) ? c.notes : [];
     const pids = Array.isArray(c.policy_ids) ? c.policy_ids : [];
     const chips = pids.map(id => { const p = policyById(id); return p ? '<span class="ev-chip" title="' + esc(p.article || '') + '">' + esc(p.doc_no) + '</span>' : ''; }).join(' ');
-    return '<div class="tax-comp"><div class="tax-comp-head"><b>' + esc(c.label || c.key) + '</b><span class="tax-comp-amt">' + fmt(c.cents) + '</span></div>' +
+    const basisTag = c.basis_label ? ' <span class="badge tax-basis-tag">' + esc(c.basis_label) + '</span>' : '';
+    return '<div class="tax-comp"><div class="tax-comp-head"><span><b>' + esc(c.label || c.key) + '</b>' + basisTag + '</span><span class="tax-comp-amt">' + fmt(c.cents) + '</span></div>' +
       (cnotes.length ? '<div class="tax-comp-notes">' + cnotes.map(esc).join('<br>') + '</div>' : '') +
       (chips ? '<div class="tax-comp-notes">' + chips + '</div>' : '') + '</div>';
   }).join('');
   const ob = t.obligations || [];
   const current = sortObligations(ob.filter(o => !['done','skipped'].includes(o.status)));
+  const overdueItems = current.filter(obOverdue);
+  const periodItems = current.filter(o => !obOverdue(o));
   const past = ob.filter(o => ['done','skipped'].includes(o.status));
   const overdueList = Array.isArray(t.overdue) ? t.overdue : ob.filter(obOverdue);
   const overdueCount = typeof t.overdue_count === 'number' ? t.overdue_count : overdueList.length;
   const next = current[0];
   const nextTxt = next ? ((obOverdue(next) ? '最早逾期：' : '下一笔：') + esc(next.title) + ' · 截止 ' + esc(next.due_at)) : '暂无待办';
+  const overdueSectionHtml = overdueItems.length
+    ? '<div class="ob-list overdue-list">' + overdueItems.slice(0, 5).map(obligationRow).join('') +
+      (overdueItems.length > 5
+        ? '<details class="fold mt8 overdue-more"><summary>展开其余 ' + (overdueItems.length - 5) + ' 项历史逾期（共 ' + overdueItems.length + ' 项）</summary><div class="ob-list mt8">' + overdueItems.slice(5).map(obligationRow).join('') + '</div></details>'
+        : '') + '</div>'
+    : '';
   const pols = t.policies || [];
   const allNotes = Array.isArray(t.notes) ? t.notes : [];
   const vatNotes = (vat.notes || []).filter(n => !allNotes.includes(n));
   root.innerHTML = '<h1 class="h1">税务</h1><div class="sub" style="margin:-8px 0 14px">' + esc(S.boot.company.region) + ' · 小规模纳税人 · ' + periodLabel(S.period) + ' · 按季申报</div>' +
-    (overdueCount > 0 ? '<div class="alert-red" id="tax-overdue-banner"><b>' + overdueCount + ' 项已逾期</b><span>已置顶在「本月要做的事」，请尽快处理。</span></div>' : '') +
+    (overdueCount > 0 ? '<div class="alert-red" id="tax-overdue-banner"><b>' + overdueCount + ' 项已逾期</b><span>已置顶展示前 5 条，其余历史逾期可展开查看。</span></div>' : '') +
     '<div class="grid-2"><div>' +
       '<div class="card tax-big"><div class="tiny">本季估算应缴（' + esc(t.quarter || quarterOf(S.period)) + '）</div><div class="num">' + fmt(taxDue) + '</div><div class="small muted">按已录入数据估算 · 估算，不等于申报表</div>' +
         '<div class="tax-comps mt12">' + compHtml + '</div>' +
         '<div class="tiny mt8">合计 ' + fmt(taxDue) + ' = 以上 ' + comps.length + ' 项之和' + (t.tax_due_consistent === false ? ' · <span style="color:var(--red)">分项合计与应缴不一致，请核对</span>' : '') + '</div>' +
       '</div>' +
-      '<div class="section-row"><h2>本月要做的事</h2><span class="tiny">' + nextTxt + '</span></div><div class="ob-list">' + (current.length ? current.map(obligationRow).join('') : '<div class="empty">本月没有待办义务。</div>') + '</div>' +
+      (overdueSectionHtml ? '<div class="section-row"><h2>已逾期事项</h2><span class="tiny">' + overdueItems.length + ' 项待处理</span></div>' + overdueSectionHtml : '') +
+      '<div class="section-row"><h2>本月要做的事</h2><span class="tiny">' + nextTxt + '</span></div><div class="ob-list">' + (periodItems.length ? periodItems.map(obligationRow).join('') : '<div class="empty">本月没有未逾期的待办义务。</div>') + '</div>' +
       '<h2 class="h2">上期回执</h2><div class="ob-list">' + (past.length ? past.map(obligationRow).join('') : '<div class="empty">暂无已完成记录。</div>') + '</div>' +
     '</div><div>' +
       '<div class="card"><h3 class="h3">已核定税种</h3>' +
@@ -854,9 +864,10 @@ async function viewClose(root){
       const href = checkActionHref(it);
       return '<div class="blocker-row"><span>· ' + esc(it.title) + (it.detail ? '：' + esc(it.detail) : '') + '</span>' + (href ? '<a href="' + href + '">去处理 →</a>' : '') + '</div>';
     }).join('') + '</div>' : '';
+  const onlyVouchersMissing = !closed && blockers.length === 1 && blockers[0].code === 'vouchers';
   root.innerHTML = '<h1 class="h1">月结</h1><div class="sub" style="margin:-8px 0 14px">' + periodLabel(S.period) + ' · ' + (closed ? '已结账' : '待结账') + '</div>' +
     '<div class="grid-2"><div class="card"><h3 class="h3">结账检查清单</h3>' + blockersHtml + items.map(checkRow).join('') + '<div class="divider"></div>' +
-      '<div class="row between"><div class="tiny">结账后期间锁定，不能过账；重开需填写原因并留痕。' + (!closed && !canClose ? '<br>先处理上面未完成项，按钮才能点。' : '') + '</div>' + (closed ? '<button class="btn" data-act="reopen-period">重开期间</button>' : '<button class="btn primary" data-act="close-period" ' + (canClose ? '' : 'disabled') + '>一键结账</button>') + '</div></div>' +
+      '<div class="row between"><div class="tiny">结账后期间锁定，不能过账；重开需填写原因并留痕。' + (!closed && !canClose ? '<br>先处理上面未完成项，按钮才能点。' : '') + '</div><div class="row">' + (closed ? '<button class="btn" data-act="reopen-period">重开期间</button>' : ((onlyVouchersMissing ? '<button class="btn" data-act="close-zero-period">本月无业务 · 零业务结账</button>' : '') + '<button class="btn primary" data-act="close-period" ' + (canClose ? '' : 'disabled') + '>一键结账</button>')) + '</div></div></div>' +
     '<div class="card"><h3 class="h3">月结后数字</h3>' +
       '<div class="kv"><span>本月净利润</span><span class="v">' + fmt(is.net_profit_cents) + '</span></div>' +
       '<div class="kv"><span>本年累计净利润</span><span class="v">' + fmt(st.ytd_net_profit_cents) + '</span></div>' +
@@ -934,6 +945,7 @@ document.addEventListener('click', function(e){
 function periodMenuHtml(){
   const list = (S.boot.periods || []).slice().sort(function(a, b){ return a.period < b.period ? 1 : -1; });
   const today = String((S.boot && S.boot.today) || '');
+  const periodSet = new Set(list.map(function(p){ return p.period; }));
   const thisMonth = /^\d{4}-\d{2}/.test(today) ? today.slice(0, 7) : (S.period || '');
   let lastMonth = '';
   if (/^\d{4}-\d{2}$/.test(thisMonth)) {
@@ -941,9 +953,11 @@ function periodMenuHtml(){
     d.setMonth(d.getMonth() - 1);
     lastMonth = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
   }
-  const quick = (thisMonth || lastMonth) ? '<div class="period-quick">' +
-    (thisMonth ? '<button type="button" class="pop-item period-quick-btn' + (thisMonth === S.period ? ' selected' : '') + '" data-act="period-pick" data-period="' + esc(thisMonth) + '" role="menuitemradio" aria-checked="' + (thisMonth === S.period ? 'true' : 'false') + '"><span class="grow">本月<span class="pop-sub">' + esc(periodLabel(thisMonth)) + '</span></span>' + (thisMonth === S.period ? '<span class="check">' + ICONS.check + '</span>' : '') + '</button>' : '') +
-    (lastMonth ? '<button type="button" class="pop-item period-quick-btn' + (lastMonth === S.period ? ' selected' : '') + '" data-act="period-pick" data-period="' + esc(lastMonth) + '" role="menuitemradio" aria-checked="' + (lastMonth === S.period ? 'true' : 'false') + '"><span class="grow">上月<span class="pop-sub">' + esc(periodLabel(lastMonth)) + '</span></span>' + (lastMonth === S.period ? '<span class="check">' + ICONS.check + '</span>' : '') + '</button>' : '') +
+  const showThis = thisMonth && periodSet.has(thisMonth);
+  const showLast = lastMonth && periodSet.has(lastMonth);
+  const quick = (showThis || showLast) ? '<div class="period-quick">' +
+    (showThis ? '<button type="button" class="pop-item period-quick-btn' + (thisMonth === S.period ? ' selected' : '') + '" data-act="period-pick" data-period="' + esc(thisMonth) + '" role="menuitemradio" aria-checked="' + (thisMonth === S.period ? 'true' : 'false') + '"><span class="grow">本月<span class="pop-sub">' + esc(periodLabel(thisMonth)) + '</span></span>' + (thisMonth === S.period ? '<span class="check">' + ICONS.check + '</span>' : '') + '</button>' : '') +
+    (showLast ? '<button type="button" class="pop-item period-quick-btn' + (lastMonth === S.period ? ' selected' : '') + '" data-act="period-pick" data-period="' + esc(lastMonth) + '" role="menuitemradio" aria-checked="' + (lastMonth === S.period ? 'true' : 'false') + '"><span class="grow">上月<span class="pop-sub">' + esc(periodLabel(lastMonth)) + '</span></span>' + (lastMonth === S.period ? '<span class="check">' + ICONS.check + '</span>' : '') + '</button>' : '') +
   '</div><div class="period-quick-divider"></div>' : '';
   return '<div class="pop-title">账套期间</div>' + quick + list.map(function(p){
     const sel = p.period === S.period;
@@ -1650,10 +1664,15 @@ async function openCloseModal(){
     '<div class="card mt12"><div class="tiny">结账前请确认</div>' + rows.map(r => '<div class="kv"><span>' + esc(r[0]) + '</span><span class="v">' + esc(r[1]) + '</span></div>').join('') + '</div>' +
     '<div class="form-row"><button class="btn primary" data-act="close-confirm">确认结账</button><button class="btn" data-act="close-modal">取消</button></div>');
 }
-async function doClose(){
+function openZeroCloseModal(){
+  const monthTxt = periodLabel(S.period);
+  openModal('<h3>零业务结账 ' + monthTxt + '？</h3><p class="muted small">' + monthTxt + ' 当前没有已过账凭证。如果你确认本月确实没有任何经营收支业务，可以零业务结账并锁定期间（会记录审计日志；如后续补记需先重开期间）。</p><div class="form-row"><button class="btn primary" data-act="close-zero-confirm">确认零业务结账</button><button class="btn" data-act="close-modal">取消</button></div>');
+}
+async function doClose(zeroActivity){
   try {
-    await api('/api/close', { method:'POST', body:{ period: S.period } });
-    toast(periodLabel(S.period) + ' 已结账');
+    const body = zeroActivity ? { period: S.period, confirm_zero_activity: true } : { period: S.period };
+    await api('/api/close', { method:'POST', body: body });
+    toast(periodLabel(S.period) + (zeroActivity ? ' 已零业务结账' : ' 已结账'));
     closeModal(); await renderRoute();
   } catch(e) {
     if (e && e.code === 'close_blocked') {
@@ -1747,7 +1766,9 @@ document.addEventListener('click', async (e) => {
     else if (act === 'mobile-nav') { popOpen(el, mobileNavHtml(), 'mobile-nav-pop'); }
     else if (act === 'tax-recalc') { doTaxRecalc(); }
     else if (act === 'close-period') { await openCloseModal(); }
-    else if (act === 'close-confirm') { await doClose(); }
+    else if (act === 'close-confirm') { await doClose(false); }
+    else if (act === 'close-zero-period') { openZeroCloseModal(); }
+    else if (act === 'close-zero-confirm') { await doClose(true); }
     else if (act === 'reopen-period') { openReopenModal(); }
     else if (act === 'reopen-confirm') { await doReopen(); }
     else if (act === 'invoice-proposal') { await invoiceMakeProposal(el.dataset.id); }
@@ -2526,7 +2547,7 @@ function payrollPreviewJson(text){
       if (typeof item.gross_cents !== 'number' || !isFinite(item.gross_cents) || Math.round(item.gross_cents) !== item.gross_cents) { errors.push({ row: no, reason: 'gross_cents 应为整数（分）' }); return; }
       gross = item.gross_cents;
     } else if (item.gross !== undefined && item.gross !== null) {
-      if (typeof item.gross !== 'number' || !isFinite(item.gross) || Math.round(item.gross) !== item.gross) { errors.push({ row: no, reason: 'gross 应为整数（元）' }); return; }
+      if (typeof item.gross !== 'number' || !isFinite(item.gross)) { errors.push({ row: no, reason: 'gross 应为数字（元）' }); return; }
       gross = Math.round(item.gross * 100);
     } else if (item['应发工资'] !== undefined && item['应发工资'] !== null) {
       if (typeof item['应发工资'] !== 'string') { errors.push({ row: no, reason: '应发工资 应为文本金额（元）' }); return; }
@@ -2540,7 +2561,7 @@ function payrollPreviewJson(text){
       if (typeof item.declared_wage_cents !== 'number' || !isFinite(item.declared_wage_cents) || Math.round(item.declared_wage_cents) !== item.declared_wage_cents) { errors.push({ row: no, reason: 'declared_wage_cents 应为整数（分）' }); return; }
       declared = item.declared_wage_cents;
     } else if (item.declared_wage !== undefined && item.declared_wage !== null) {
-      if (typeof item.declared_wage !== 'number' || !isFinite(item.declared_wage) || Math.round(item.declared_wage) !== item.declared_wage) { errors.push({ row: no, reason: 'declared_wage 应为整数（元）' }); return; }
+      if (typeof item.declared_wage !== 'number' || !isFinite(item.declared_wage)) { errors.push({ row: no, reason: 'declared_wage 应为数字（元）' }); return; }
       declared = Math.round(item.declared_wage * 100);
     }
     if (declared < 0) { errors.push({ row: no, reason: '社保缴费工资不能为负' }); return; }
@@ -2549,7 +2570,7 @@ function payrollPreviewJson(text){
       if (typeof item.special_deduction_cents !== 'number' || !isFinite(item.special_deduction_cents) || Math.round(item.special_deduction_cents) !== item.special_deduction_cents) { errors.push({ row: no, reason: 'special_deduction_cents 应为整数（分）' }); return; }
       special = item.special_deduction_cents;
     } else if (item.special_deduction !== undefined && item.special_deduction !== null) {
-      if (typeof item.special_deduction !== 'number' || !isFinite(item.special_deduction) || Math.round(item.special_deduction) !== item.special_deduction) { errors.push({ row: no, reason: 'special_deduction 应为整数（元）' }); return; }
+      if (typeof item.special_deduction !== 'number' || !isFinite(item.special_deduction)) { errors.push({ row: no, reason: 'special_deduction 应为数字（元）' }); return; }
       special = Math.round(item.special_deduction * 100);
     }
     if (special < 0) { errors.push({ row: no, reason: '专项附加扣除不能为负' }); return; }
@@ -2600,40 +2621,3 @@ window.payrollImportConfirm = async function(){
   }
 };
 
-/* P1 样式：追加注入，避免与 styles.css 并行写冲突 */
-(function(){
-  if (document.getElementById('p1-style')) return;
-  const st = document.createElement('style');
-  st.id = 'p1-style';
-  st.textContent = [
-    '.period-quick{display:flex;gap:6px;padding:2px 4px 6px}',
-    '.period-quick .pop-item{flex:1;justify-content:center;border:1px solid var(--line-soft);background:var(--paper)}',
-    '.period-quick .pop-item .pop-sub{margin-left:6px}',
-    '.period-quick-divider{height:1px;background:var(--line-soft);margin:4px 6px 2px}',
-    '.ledger-tools{display:flex;align-items:center;gap:8px;margin:0 0 12px;flex-wrap:wrap}',
-    '.ledger-search{position:relative;flex:1;min-width:220px;max-width:520px}',
-    '.ledger-search svg{position:absolute;left:11px;top:50%;width:15px;height:15px;transform:translateY(-50%);color:var(--faint);pointer-events:none}',
-    '.ledger-search .form-input{padding-left:32px;height:36px;font-size:13px}',
-    '.ledger-tools .btn[disabled]{opacity:.45;cursor:not-allowed}',
-    '.report-empty .tiny{margin-top:6px}',
-    '.settings-basic-hint{margin:-6px 0 12px}',
-    'details.settings-advanced{padding:14px 18px}',
-    'details.settings-advanced>summary{font-size:13px;color:var(--ink);font-weight:600;cursor:pointer}',
-    'details.settings-advanced[open]>summary{margin-bottom:4px}',
-    '.settings-advanced-body .card:first-child{margin-top:0}',
-    '.packet-head{align-items:flex-start}',
-    '.packet-head h3{margin-bottom:4px}',
-    '.packet-go{flex:none}',
-    '.packet-section-title{font-size:13px;font-weight:700;margin-bottom:2px}',
-    '.packet-steps{list-style:none;padding:0;margin:8px 0 0}',
-    '.packet-steps li{display:flex;gap:8px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--line-soft);line-height:1.55}',
-    '.packet-steps li:last-child{border-bottom:0}',
-    '.packet-step-n{color:var(--jade-deep);font-weight:700;flex:none;font-size:14px;line-height:1.45}',
-    '.payroll-upload-actions{flex:none}',
-    '.p1-preview-errors{border-color:#ecc8c3;background:#fdf6f4}',
-    '.p1-error-list{margin:8px 0 0;padding-left:20px;font-size:12.5px;color:var(--red);line-height:1.7}',
-    '.btn[disabled]{opacity:.5;cursor:not-allowed}',
-    '@media (max-width:760px){.ledger-search{max-width:none}.payroll-upload-actions{width:100%}.packet-head{flex-direction:column;gap:8px}}'
-  ].join('\n');
-  document.head.appendChild(st);
-})();

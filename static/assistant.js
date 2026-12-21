@@ -1252,6 +1252,11 @@
     scrollBodyTop();
     var c = state.el && state.el.body ? state.el.body.querySelector('.ans-conclusion') : null;
     if (c) { try { c.focus({ preventScroll: true }); } catch (e) {} }
+    ensureTopicData(key, state.period).then(function (changed) {
+      if (!changed || !state.isOpen || !state.answer || state.answer.key !== key) return;
+      var rebuilt = buildAnswer(key, state.data, { view: state.view, period: state.period });
+      if (rebuilt) { rebuilt.label = state.answer.label; state.answer = rebuilt; renderDrawer(); scanSoon(); }
+    });
   }
 
   function askSuggested(key) {
@@ -1297,7 +1302,7 @@
       '3. 固定结构：先一句话结论，再列依据（API 字段、科目、凭证号/日期、政策文号与官方链接），再给下一步；结尾注明「估算，不等于申报表」。',
       '4. 只读问答，不修改账本；需要办理时指引用户在页面上确认。',
       '5. 用简体中文，面向不懂会计的老板，先人话、再数字。',
-      '[用户问题]',
+      '【用户的问题】',
       question
     ].join('\n');
   }
@@ -1449,32 +1454,103 @@
     return state.policiesPromise;
   }
 
-  function loadBundle(view, period) {
+  function cachedFor(key, period) {
+    var S = getS();
+    if (!S) return null;
+    if (key === 'dashboard' && S.dashboard && S.dashboard.period === period) return S.dashboard;
+    if (key === 'tax' && S.tax && S.tax.period === period) return S.tax;
+    if (key === 'close' && S.closeChecklist && S.closeChecklist.period === period) return S.closeChecklist;
+    if (key === 'statements' && S.statements && S.statements.period === period) return S.statements;
+    return null;
+  }
+
+  function urlsFor(view, period) {
     var q = enc(period);
     var allLedger = /^#\/ledger\/all/.test(location.hash || '');
-    var urls = {
-      dashboard: '/api/dashboard?period=' + q,
-      tax: '/api/tax/summary?period=' + q,
-      close: '/api/close/checklist?period=' + q,
-      statements: '/api/statements?period=' + q,
-      obligations: '/api/obligations?period=' + q,
-      vouchersLatest: '/api/vouchers?limit=5',
-      invoices: '/api/invoices',
-      proposals: '/api/proposals',
-      bankAccounts: '/api/bank/accounts'
-    };
-    if (view === 'ledger') urls.vouchers = allLedger ? '/api/vouchers?limit=500' : '/api/vouchers?period=' + q + '&limit=500';
-    if (view === 'payroll') { urls.payrollRuns = '/api/payroll/runs?period=' + q; urls.employees = '/api/employees'; }
-    if (view === 'assets') { urls.assets = '/api/assets'; urls.prepaid = '/api/prepaid'; urls.rd = '/api/rd?period=' + q; }
-    var keys = Object.keys(urls);
-    var polP = getPolicies();
-    return Promise.all(keys.map(function (k) { return safeJ(urls[k]); })).then(function (results) {
-      var data = {};
-      keys.forEach(function (k, i) {
+    var urls = { dashboard: '/api/dashboard?period=' + q };
+    if (view === 'today') {
+      urls.tax = '/api/tax/summary?period=' + q;
+      urls.obligations = '/api/obligations?period=' + q;
+      urls.vouchersLatest = '/api/vouchers?limit=5';
+    } else if (view === 'tax') {
+      urls.tax = '/api/tax/summary?period=' + q;
+      urls.obligations = '/api/obligations?period=' + q;
+    } else if (view === 'close') {
+      urls.close = '/api/close/checklist?period=' + q;
+      urls.statements = '/api/statements?period=' + q;
+    } else if (view === 'reports') {
+      urls.statements = '/api/statements?period=' + q;
+    } else if (view === 'inbox') {
+      urls.invoices = '/api/invoices';
+      urls.proposals = '/api/proposals';
+    } else if (view === 'bank') {
+      urls.bankAccounts = '/api/bank/accounts';
+    } else if (view === 'ledger') {
+      urls.vouchers = allLedger ? '/api/vouchers?limit=500' : '/api/vouchers?period=' + q + '&limit=500';
+      urls.vouchersLatest = '/api/vouchers?limit=5';
+    } else if (view === 'payroll') {
+      urls.payrollRuns = '/api/payroll/runs?period=' + q;
+      urls.employees = '/api/employees';
+    } else if (view === 'assets') {
+      urls.assets = '/api/assets';
+      urls.prepaid = '/api/prepaid';
+      urls.rd = '/api/rd?period=' + q;
+    }
+    return urls;
+  }
+
+  function loadBundle(view, period) {
+    var urls = urlsFor(view, period);
+    var data = {};
+    var fetchKeys = [];
+    Object.keys(urls).forEach(function (k) {
+      var cached = cachedFor(k, period);
+      if (cached) { data[k] = cached; data[k + '_error'] = null; }
+      else fetchKeys.push(k);
+    });
+    var polP = (view === 'tax' || view === 'today' || view === 'settings') ? getPolicies() : Promise.resolve(state.policies || []);
+    return Promise.all(fetchKeys.map(function (k) { return safeJ(urls[k]); })).then(function (results) {
+      fetchKeys.forEach(function (k, i) {
         data[k] = results[i].ok ? results[i].data : null;
         data[k + '_error'] = results[i].ok ? null : results[i].error;
       });
       return polP.then(function (pols) { data.policies = { policies: pols || [] }; return data; });
+    });
+  }
+
+  function ensureTopicData(key, period) {
+    var q = enc(period);
+    var need = {};
+    if (key === 'cash' || key === 'profit' || key === 'reports-zero' || key === 'three-numbers') {
+      need.statements = '/api/statements?period=' + q;
+      need.vouchersLatest = '/api/vouchers?limit=5';
+    } else if (key === 'tax' || key === 'overdue' || key === 'zero-filing') {
+      need.tax = '/api/tax/summary?period=' + q;
+      need.obligations = '/api/obligations?period=' + q;
+    } else if (key === 'close') {
+      need.close = '/api/close/checklist?period=' + q;
+      need.statements = '/api/statements?period=' + q;
+    } else if (key === 'bank') {
+      need.bankAccounts = '/api/bank/accounts';
+    } else if (key === 'receipt') {
+      need.invoices = '/api/invoices';
+      need.proposals = '/api/proposals';
+    }
+    var cur = state.data || {};
+    var missing = Object.keys(need).filter(function (k) { return !cur[k]; });
+    var needPol = (key === 'tax' || key === 'overdue' || key === 'zero-filing') && !Array.isArray(state.policies);
+    if (!missing.length && !needPol) return Promise.resolve(false);
+    var polP = needPol ? getPolicies() : Promise.resolve(null);
+    return Promise.all(missing.map(function (k) { return safeJ(need[k]); })).then(function (results) {
+      var changed = false;
+      missing.forEach(function (k, i) {
+        if (results[i].ok && results[i].data) { cur[k] = results[i].data; cur[k + '_error'] = null; changed = true; }
+      });
+      return polP.then(function (pols) {
+        if (pols) { cur.policies = { policies: pols }; changed = true; }
+        state.data = cur;
+        return changed;
+      });
     });
   }
 
@@ -1804,10 +1880,15 @@
     node.parentNode.replaceChild(frag, node);
   }
 
+  function inChatMode() {
+    return pageView() === 'chat' || (document.body && document.body.classList && document.body.classList.contains('chat-mode'));
+  }
+
   function scanRoot(root) {
     if (!root) return;
     if (root.nodeType === 9) root = root.body;
     if (!root || root.nodeType !== 1) return;
+    if (root.id === 'view' && inChatMode()) return;
     ensureTermIndex();
     if (!state.termTest) return;
     var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
@@ -1828,8 +1909,10 @@
   function observeNow() {
     if (!observer) return;
     observer.disconnect();
-    var v = document.getElementById('view');
-    if (v) observer.observe(v, { childList: true, subtree: true, characterData: true });
+    if (!inChatMode()) {
+      var v = document.getElementById('view');
+      if (v) observer.observe(v, { childList: true, subtree: true, characterData: true });
+    }
     if (state.el && state.el.body) observer.observe(state.el.body, { childList: true, subtree: true, characterData: true });
   }
 
@@ -1846,7 +1929,7 @@
 
   function doScanSafe() {
     if (observer) observer.disconnect();
-    scanRoot(document.getElementById('view'));
+    if (!inChatMode()) scanRoot(document.getElementById('view'));
     if (state.el && state.el.body) scanRoot(state.el.body);
     observeNow();
     if (pageView() !== state.baseView || pagePeriod() !== state.basePeriod) scheduleSync(80);

@@ -696,3 +696,35 @@ button.md-local{border:0;background:none;padding:0;font:inherit;color:#2a6df4;te
   .onboard-steps{grid-template-columns:1fr}
   .stat .num.no-data{font-size:22px}
 }
+
+/* ───────── P1 新手体验样式（原 app.js 动态注入 #p1-style 合并） ───────── */
+.period-quick{display:flex;gap:6px;padding:2px 4px 6px}
+.period-quick .pop-item{flex:1;justify-content:center;border:1px solid var(--line-soft);background:var(--paper)}
+.period-quick .pop-item .pop-sub{margin-left:6px}
+.period-quick-divider{height:1px;background:var(--line-soft);margin:4px 6px 2px}
+.ledger-tools{display:flex;align-items:center;gap:8px;margin:0 0 12px;flex-wrap:wrap}
+.ledger-search{position:relative;flex:1;min-width:220px;max-width:520px}
+.ledger-search svg{position:absolute;left:11px;top:50%;width:15px;height:15px;transform:translateY(-50%);color:var(--faint);pointer-events:none}
+.ledger-search .form-input{padding-left:32px;height:36px;font-size:13px}
+.ledger-tools .btn[disabled]{opacity:.45;cursor:not-allowed}
+.report-empty .tiny{margin-top:6px}
+.settings-basic-hint{margin:-6px 0 12px}
+details.settings-advanced{padding:14px 18px}
+details.settings-advanced>summary{font-size:13px;color:var(--ink);font-weight:600;cursor:pointer}
+details.settings-advanced[open]>summary{margin-bottom:4px}
+.settings-advanced-body .card:first-child{margin-top:0}
+.packet-head{align-items:flex-start}
+.packet-head h3{margin-bottom:4px}
+.packet-go{flex:none}
+.packet-section-title{font-size:13px;font-weight:700;margin-bottom:2px}
+.packet-steps{list-style:none;padding:0;margin:8px 0 0}
+.packet-steps li{display:flex;gap:8px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--line-soft);line-height:1.55}
+.packet-steps li:last-child{border-bottom:0}
+.packet-step-n{color:var(--jade-deep);font-weight:700;flex:none;font-size:14px;line-height:1.45}
+.payroll-upload-actions{flex:none}
+.p1-preview-errors{border-color:#ecc8c3;background:#fdf6f4}
+.p1-error-list{margin:8px 0 0;padding-left:20px;font-size:12.5px;color:var(--red);line-height:1.7}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.tax-basis-tag{font-size:11px;font-weight:400;margin-left:6px;vertical-align:middle}
+details.overdue-more>summary{font-size:12.5px;color:var(--red);cursor:pointer;padding:6px 0}
+@media (max-width:760px){.ledger-search{max-width:none}.payroll-upload-actions{width:100%}.packet-head{flex-direction:column;gap:8px}}
