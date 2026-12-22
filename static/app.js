@@ -101,6 +101,8 @@ const ICONS = {
   ,shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.2 7.6-8 9-4.8-1.4-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>'
   ,mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>'
   ,plan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h9l5 5v11H5z"/><path d="M14 4v5h5M8 13h8M8 16.5h5"/></svg>'
+  ,companies: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 9h1M14 9h1M9 13h1M14 13h1M9 17h6"/></svg>'
+  ,guide: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 014.8.8c0 1.7-2.3 2-2.3 3.7M12 17h.01"/></svg>'
 };
 
 const NAV = [
@@ -112,23 +114,72 @@ const NAV = [
   {key:'assets', label:'资产', href:'#/assets', icon:'assets'},
   {key:'close', label:'月结', href:'#/close', icon:'close'},
   {key:'chat', label:'对话', href:'#/chat', icon:'chat'},
+  {key:'companies', label:'公司管理', href:'#/companies', icon:'companies'},
+  {key:'guide', label:'系统说明', href:'#/guide', icon:'guide'},
   {key:'settings', label:'设置', href:'#/settings', icon:'settings'}
 ];
 
 const S = {
   boot: null, period: null, view: 'today', param: '',
+  companyId: null, companies: [], abortCtrl: null,
   accounts: new Map(), policies: [], dashboard: null,
   reportTab: 'pl', ledgerFilter: 'all', inboxTab: 'invoices', taxOverride: {special:0, unissued:0},
   chatDetail: null, conversations: [], vouchers: [], statements: null, tax: null
 };
+window.S = S;
+
+function isGlobalApiPath(path){
+  return path === '/api/health' || path.startsWith('/api/agency') || path.startsWith('/api/dsh/') || path.startsWith('/api/settings/ai') || path.startsWith('/api/eval');
+}
+function parseAppHash(hashStr){
+  const raw = (hashStr || '#/today').replace(/^#\/?/, '');
+  const segs = raw.split('/').filter(Boolean);
+  if (segs[0] === 'c' && segs[1]) {
+    return { companyId: decodeURIComponent(segs[1]), view: segs[2] || 'today', param: segs.slice(3).join('/') };
+  }
+  return { companyId: null, view: segs[0] || 'today', param: segs.slice(1).join('/') };
+}
+function resetCompanyState(){
+  S.accounts = new Map();
+  S.policies = [];
+  S.dashboard = null;
+  S.chatDetail = null;
+  S.conversations = [];
+  S.vouchers = [];
+  S.statements = null;
+  S.tax = null;
+  S.boot = null;
+}
 
 /* ───────────────────────── api / ui primitives ───────────────────────── */
 async function api(path, opts){
   opts = opts || {};
-  const init = { method: opts.method || 'GET', headers: {'Content-Type':'application/json'} };
+  let reqPath = path;
+  const isTenant = reqPath.startsWith('/api/') && !isGlobalApiPath(reqPath) && !reqPath.startsWith('/api/c/');
+  const targetCid = S.companyId;
+  const headers = { 'Content-Type': 'application/json' };
+  if (isTenant && targetCid) {
+    reqPath = '/api/c/' + encodeURIComponent(targetCid) + '/' + reqPath.slice('/api/'.length);
+    headers['X-Company-Id'] = targetCid;
+  }
+  const init = { method: opts.method || 'GET', headers };
   if (opts.body !== undefined) init.body = JSON.stringify(opts.body);
   if (opts.signal) init.signal = opts.signal;
-  const res = await fetch(path, init);
+  else if (isTenant && S.abortCtrl) init.signal = S.abortCtrl.signal;
+  const res = await fetch(reqPath, init);
+  if (isTenant && targetCid) {
+    const echoCid = res.headers.get('X-Company-Id');
+    if (echoCid && echoCid !== targetCid) {
+      const err = new Error('检测到公司上下文切换，已丢弃旧响应以防串账');
+      err.code = 'company_mismatch';
+      throw err;
+    }
+    if (S.companyId !== targetCid) {
+      const err = new Error('COMPANY_SWITCHED');
+      err.code = 'company_switched';
+      throw err;
+    }
+  }
   let data = null;
   try { data = await res.json(); } catch(e) {}
   if (!res.ok) { const err = new Error((data && (data.error || data.message)) || ('HTTP ' + res.status)); err.code = data && data.code; throw err; }
@@ -153,7 +204,12 @@ function closeModal(){ $('#modal-root').innerHTML = ''; }
 
 /* ───────────────────────── boot / nav ───────────────────────── */
 function buildNav(){
-  $('#nav').innerHTML = NAV.map(n => '<a class="nav-item" data-view="' + n.key + '" href="' + n.href + '">' + ICONS[n.icon] + '<span>' + n.label + '</span><span class="nav-badge hidden" data-badge="' + n.key + '"></span></a>').join('');
+  $('#nav').innerHTML = NAV.map(n => {
+    const href = (n.key === 'companies' || n.key === 'guide' || !S.companyId)
+      ? n.href
+      : '#/c/' + encodeURIComponent(S.companyId) + '/' + n.key;
+    return '<a class="nav-item" data-view="' + n.key + '" href="' + href + '">' + ICONS[n.icon] + '<span>' + n.label + '</span><span class="nav-badge hidden" data-badge="' + n.key + '"></span></a>';
+  }).join('');
 }
 function mobileNavHtml(){
   return '<div class="pop-title">页面</div>' + NAV.map(n => '<a class="pop-item mobile-nav-item' + (n.key === S.view ? ' selected' : '') + '" href="' + n.href + '" role="menuitem" data-nav="' + n.key + '">' + ICONS[n.icon] + '<span class="grow">' + n.label + '</span>' + (n.key === S.view ? '<span class="check">' + ICONS.check + '</span>' : '') + '</a>').join('');
@@ -189,12 +245,50 @@ function applyBootAiChip(){
   if (Dsh.connected) { el.textContent = '操作员 · DSH'; el.title = '对话页由 DSH 操作员接管（模型 / 推理强度在对话页底部切换）。'; }
   else { el.textContent = 'DSH 未连接'; el.title = '账房已与 DSH 深度绑定，连接后才能使用。'; }
 }
+async function bootCompany(companyId){
+  if (S.abortCtrl) { try { S.abortCtrl.abort(); } catch(e) {} }
+  S.abortCtrl = new AbortController();
+  resetCompanyState();
+  S.companyId = companyId || null;
+  const bootUrl = '/api/bootstrap';
+  S.boot = await api(bootUrl);
+  S.companyId = S.boot.company_id || (S.boot.company && S.boot.company.id) || S.companyId;
+  if (S.companyId) localStorage.setItem('ai-ledger-company', S.companyId);
+  S.companies = S.boot.companies || [];
+  const savedPeriod = localStorage.getItem('ai-ledger-period-' + S.companyId) || localStorage.getItem('ai-ledger-period');
+  S.period = savedPeriod || S.boot.period;
+  if (!(S.boot.periods || []).some(p => p.period === S.period)) S.period = S.boot.period;
+  (S.boot.accounts || []).forEach(a => S.accounts.set(a.code, a));
+  buildNav(); buildPeriodSelect(); buildSideFoot(); ensureMobileNavBtn();
+  if (window.CompaniesPage && typeof window.CompaniesPage.renderSwitcherBtn === 'function') {
+    window.CompaniesPage.renderSwitcherBtn();
+  }
+  await loadPolicies();
+}
+async function switchCompany(newId, targetView){
+  if (!newId) return;
+  targetView = targetView || 'today';
+  if (S.abortCtrl) { try { S.abortCtrl.abort(); } catch(e) {} }
+  if (window.Assistant && typeof window.Assistant.resetForCompany === 'function') {
+    try { window.Assistant.resetForCompany(); } catch(e) {}
+  }
+  try {
+    await bootCompany(newId);
+    const nextHash = (targetView === 'companies' || targetView === 'guide')
+      ? '#/' + targetView
+      : '#/c/' + encodeURIComponent(S.companyId) + '/' + targetView;
+    if (location.hash === nextHash) await renderRoute();
+    else location.hash = nextHash;
+  } catch(e) {
+    toast('切换公司失败：' + e.message, 'err');
+  }
+}
+window.switchCompany = switchCompany;
+
 async function boot(){
   try {
     if (window.aiLedgerApp) {
-      document.documentElement.classList.add('electron', 'platform-' + window.aiLedgerApp.platform); // Electron 薄壳：无标题栏，顶栏/侧栏 CSS drag，内容区空白处走 JS 拖动（drag 区会拦截滚轮），mac 红绿灯让位
-      // 内容区空白处拖动窗口：改用反选黑名单（排除交互控件/卡片/文字选中），
-      // 新增布局容器不再漏配拖动；滚轮滚动不受影响。见 desktop/main.js window-drag-start。
+      document.documentElement.classList.add('electron', 'platform-' + window.aiLedgerApp.platform);
       const NO_DRAG_SEL = 'button, a, input, textarea, select, label, [contenteditable], .card, .popover, .modal, .modal-box, pre, code, table, summary, .bubble, .step, .conv-item, .chip, .suggest-card, .btn, .form-input, [data-no-drag]';
       document.addEventListener('mousedown', (e) => {
         if (e.button !== 0) return;
@@ -215,18 +309,26 @@ async function boot(){
         window.addEventListener('blur', endDrag);
       });
     }
-    S.boot = await api('/api/bootstrap');
-    S.period = localStorage.getItem('ai-ledger-period') || S.boot.period;
-    if (!(S.boot.periods || []).some(p => p.period === S.period)) S.period = S.boot.period;
-    (S.boot.accounts || []).forEach(a => S.accounts.set(a.code, a));
-    buildNav(); buildPeriodSelect(); buildSideFoot(); ensureMobileNavBtn();
+    const sw = document.getElementById('company-switcher');
+    if (sw) sw.addEventListener('click', () => {
+      if (window.CompaniesPage && typeof window.CompaniesPage.openSwitcherModal === 'function') {
+        window.CompaniesPage.openSwitcherModal();
+      }
+    });
+    const parsed = parseAppHash(location.hash);
+    const initialCid = parsed.companyId || localStorage.getItem('ai-ledger-company') || null;
+    try {
+      await bootCompany(initialCid);
+    } catch(e) {
+      // 如果本地记录的旧 companyId 已被移除，回退到默认公司
+      await bootCompany(null);
+    }
     applyBootAiChip();
     try { await Dsh.init(); } catch(e) { console.warn('DSH 初始化失败', e); }
     applyBootAiChip();
     applyDshGate();
     Dsh.onState(function(){ applyBootAiChip(); applyDshGate(); });
     window.addEventListener('hashchange', renderRoute);
-    await loadPolicies();
     await renderRoute();
   } catch(e) {
     $('#view').innerHTML = '<div class="card">加载失败：' + esc(e.message) + '</div>';
@@ -237,10 +339,12 @@ async function boot(){
 let _renderSeq = 0;
 async function renderRoute(){
   const seq = ++_renderSeq;
-  const h = (location.hash || '#/today').replace(/^#\/?/, '');
-  const segs = h.split('/');
-  const view = segs[0] || 'today';
-  const param = segs.slice(1).join('/');
+  const parsed = parseAppHash(location.hash);
+  if (parsed.companyId && parsed.companyId !== S.companyId) {
+    try { await bootCompany(parsed.companyId); } catch(e) { toast('切换公司失败：' + e.message, 'err'); }
+  }
+  const view = parsed.view || 'today';
+  const param = parsed.param || '';
   const prevView = S.view;
   S.view = view; S.param = param;
   try { if (typeof popClose === 'function') popClose(); } catch(e) {}
@@ -267,15 +371,17 @@ async function renderRoute(){
     activeNav = 'inbox';
   }
   $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.view === activeNav));
-  const titles = {today:'今天', inbox:'资料收集', ledger:'账本', bank:'资料收集', reports:'报表', tax:'税务', assets:'资产', payroll:'资料收集', close:'月结', chat:'对话', settings:'设置'};
   buildSideFoot();
   buildPeriodSelect();
+  if (window.CompaniesPage && typeof window.CompaniesPage.renderSwitcherBtn === 'function') {
+    window.CompaniesPage.renderSwitcherBtn();
+  }
   const root = $('#view');
-  // 对话页内部切换会话时不清空 #view：dsh.js 的同页切换分支依赖旧 DOM 还在，
-  // 先清成「正在加载…」会让它退化成全量重建 → 整个对话区+侧栏闪一下（判例：切换会话闪烁）。
   if (!(view === 'chat' && prevView === 'chat')) root.innerHTML = '<div class="loading">正在加载…</div>';
   try {
-    if (view === 'today') await viewToday(root);
+    if (view === 'companies') { await window.CompaniesPage.render(root); }
+    else if (view === 'guide') { window.GuidePage.render(root); }
+    else if (view === 'today') await viewToday(root);
     else if (view === 'inbox' || view === 'bank' || view === 'payroll') await viewInbox(root);
     else if (view === 'ledger') await viewLedger(root);
     else if (view === 'reports') await viewReports(root);
@@ -286,11 +392,19 @@ async function renderRoute(){
     else if (view === 'settings') await viewSettings(root);
     else { location.hash = '#/today'; return; }
   } catch(e) {
+    if (e && (e.name === 'AbortError' || e.code === 'company_switched')) return;
     if (seq !== _renderSeq) return;
     root.innerHTML = '<div class="card"><b>出错了：</b>' + esc(e.message) + '<div class="mt12"><button class="btn" onclick="location.reload()">刷新重试</button></div></div>';
     return;
   }
   if (seq !== _renderSeq) return;
+  // 若当前公司已归档，在账套业务页顶部插入醒目的只读提示条
+  if (view !== 'companies' && view !== 'guide' && S.boot && S.boot.company_status === 'archived') {
+    const b = document.createElement('div');
+    b.className = 'archived-banner';
+    b.innerHTML = '<span>该公司已归档为<b>只读模式</b>，可随时查账与导出，不可新增或修改。</span><a class="btn sm" href="#/companies">去公司管理恢复</a>';
+    root.insertBefore(b, root.firstChild);
+  }
   if (window.Assistant && typeof window.Assistant.onRoute === 'function') {
     try { window.Assistant.onRoute(view); } catch(e) {}
   }

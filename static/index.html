@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="/styles-chat.css">
 <link rel="stylesheet" href="/styles-assistant.css">
 <link rel="stylesheet" href="/styles-takeover.css">
+<link rel="stylesheet" href="/styles-guide.css">
 </head>
 <body>
 <div class="app">
@@ -18,6 +19,7 @@
   </aside>
   <div class="main">
     <header class="topbar">
+      <button type="button" id="company-switcher" class="cmp-switcher" title="切换公司（⌘K）" aria-label="切换公司"></button>
       <div class="topbar-right">
         <button type="button" id="period-btn" class="period-btn" aria-haspopup="menu" aria-expanded="false" title="切换账套期间"><span id="period-label"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
         <span id="ai-mode-chip" class="mode-chip"></span>
@@ -34,6 +36,8 @@
 <script src="/assistant.js"></script>
 <script src="/dsh.js?v=1797778384800"></script>
 <script src="/takeover.js"></script>
+<script src="/companies.js"></script>
+<script src="/guide.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
