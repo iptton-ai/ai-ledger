@@ -26,7 +26,7 @@
 | 项 | 值 |
 |---|---|
 | 真实账套 | 99 张凭证（97 posted + 2 reversed）；1 家公司；84 条义务；2 个任务包；`receipts=0`；`flows=0`；2 条 `payroll_runs` |
-| 三表基线 | 试算平衡 362,306.79；资产 75,574.80；负债 9,490.84；权益 66,083.96；本年净利 −55,285.65 |
+| 三表基线 | 试算平衡 402,606.79；资产 75,574.80；负债 29,490.84；权益 46,083.96；本年净利 −55,285.65（2026-12-22 实测 `/api/statements?period=2026-11`） |
 | opc-tax 冻结数据 | `~/.dsh/storages/opc-tax/state.json`（2026-12-20 后未变）：7 个任务包、8 张回执（7 个附件）、2 条 flow、3 条对账、2 条工资、0 条跨境结算；10 条状态（含 ai-ledger 没有的 `stamp:2026-06`） |
 | dsh-ai-ledger bundle | 26 个 `ai_ledger_*` 工具；`/ai-ledger/start`、`/ai-ledger/health`；只在 `DSH_PROFILE=ledger` 启用；无 Client 界面；默认路径写死 `/Users/zxnap/...` |
 | 门禁 | 开工前 `./scripts/check.sh` 全绿（Rust 全量 + JS 单测 + dsh-bundle + desktop） |

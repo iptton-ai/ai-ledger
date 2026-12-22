@@ -311,6 +311,7 @@ fn build_inner_router(state: AppState) -> Router {
         .route("/api/invoices", get(invoices))
         .route("/api/policies", get(policies))
         .route("/api/obligations", get(obligations))
+        .route("/api/obligations/import-missing", post(obligation_import_missing))
         .route("/api/obligations/{id}", post(update_obligation))
         .route("/api/conversations", get(conversations).post(create_conversation))
         .route("/api/conversations/{id}", get(conversation_detail))
@@ -407,6 +408,15 @@ fn build_inner_router(state: AppState) -> Router {
 
 fn qp(q: &HashMap<String, String>, key: &str) -> Option<String> { q.get(key).cloned().filter(|s| !s.trim().is_empty()) }
 
+/// 壳模式：`dsh`（DSH 插件里使用，对话交给 DSH 会话）或 `standalone`（桌面独立版，用内置 AI）。
+/// 默认 standalone；前端还可用 `?shell=dsh|standalone` 覆盖（同一内核被两个壳共用时各用各的）。
+fn shell_mode() -> &'static str {
+    match std::env::var("AI_LEDGER_SHELL").ok().as_deref() {
+        Some("dsh") => "dsh",
+        _ => "standalone",
+    }
+}
+
 async fn health(State(st): State<AppState>) -> Json<Value> {
     let conn = lock_db(&st);
     let ok: i64 = conn.query_row("SELECT COUNT(*) FROM vouchers", [], |r| r.get(0)).unwrap_or(0);
@@ -419,6 +429,7 @@ async fn health(State(st): State<AppState>) -> Json<Value> {
         "model": if ai.enabled() { ai.model.clone() } else { String::new() },
         "prompt_version": prompt::PROMPT_VERSION, "prompt_hash": prompt::prompt_hash(),
         "companies_count": companies_count, "default_company_id": default_company_id,
+        "shell": shell_mode(),
     }))
 }
 
@@ -449,6 +460,7 @@ async fn bootstrap(State(st): State<AppState>, Tenant(tenant): Tenant, Query(q):
         "accounts": ledger::accounts(&conn)?,
         "ai": {"mode": if ai.enabled() { "llm" } else { "offline" }, "model": if ai.enabled() { ai.model.clone() } else { String::new() }, "preset": ai.preset, "prompt_version": prompt::PROMPT_VERSION, "prompt_hash": prompt::prompt_hash()},
         "today": db::today(),
+        "shell": shell_mode(),
     })))
 }
 
@@ -651,6 +663,37 @@ async fn update_obligation(State(st): State<AppState>, Tenant(tenant): Tenant, P
     if n == 0 { return Err(ApiError::not_found("not_found", "义务不存在")); }
     db::append_event(&conn, "user", "obligation.update", "obligation", &id, &json!({"status": status, "note": note, "is_manual_override": manual == 1}))?;
     Ok(Json(json!({"ok": true, "status": status, "is_manual_override": manual == 1})))
+}
+
+/// 迁移/补录用：按原样补一条历史义务（幂等）。已存在则 `created:false`。
+/// 只用于把旧账套里 ai-ledger 日历没有的义务（如 opc-tax 的 `stamp:2026-06`）带进来，
+/// 不替代正常的义务日历生成。
+async fn obligation_import_missing(State(_st): State<AppState>, Tenant(tenant): Tenant, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let conn = lock_tenant(&tenant);
+    let id = body["id"].as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 id"))?;
+    let exists: Option<String> = conn.query_row("SELECT id FROM tax_obligations WHERE id = ?1", rusqlite::params![id], |r| r.get(0)).ok();
+    if exists.is_some() {
+        return Ok(Json(json!({"ok": true, "created": false, "id": id})));
+    }
+    let code = body["code"].as_str().filter(|s| !s.is_empty()).unwrap_or_else(|| id.split(':').next().unwrap_or("manual"));
+    let kind = body["kind"].as_str().filter(|s| !s.is_empty()).unwrap_or("manual");
+    let title = body["title"].as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 title"))?;
+    let detail = body["detail"].as_str().unwrap_or("");
+    let period = body["period"].as_str().filter(|s| !s.is_empty()).unwrap_or_else(|| id.split(':').nth(1).unwrap_or(""));
+    let due_at = body["due_at"].as_str().unwrap_or("");
+    let system = body["system"].as_str().unwrap_or("");
+    let evidence = body["evidence"].as_str().unwrap_or("");
+    let priority = body["priority"].as_str().filter(|s| !s.is_empty()).unwrap_or("P1");
+    let raw_status = body["status"].as_str().unwrap_or("pending");
+    let status = if takeover::is_valid_status(raw_status) { takeover::normalize_status(raw_status) } else { "pending".to_string() };
+    let note = body["note"].as_str().unwrap_or("");
+    let (ps, pe) = crate::tax::derive_period_months(id, code, kind, period, due_at);
+    conn.execute(
+        "INSERT INTO tax_obligations (id, code, kind, title, detail, period, due_at, system, evidence, priority, status, note, updated_at, period_start_month, period_end_month, is_manual_override, need_agency_data_merge, requires_boundary_confirm, evidence_refs) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,1,0,0,'[]')",
+        rusqlite::params![id, code, kind, title, detail, period, due_at, system, evidence, priority, status, note, db::now(), ps, pe],
+    )?;
+    db::append_event(&conn, "user", "obligation.import", "obligation", id, &json!({"source": body["source"].as_str().unwrap_or("import"), "status": status, "note": note}))?;
+    Ok(Json(json!({"ok": true, "created": true, "id": id})))
 }
 
 async fn conversations(State(st): State<AppState>, Tenant(tenant): Tenant) -> ApiResult<Json<Value>> {    let conn = lock_tenant(&tenant);
