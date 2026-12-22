@@ -3,13 +3,16 @@
 /**
  * AI 账房 · 桌面薄壳（Electron 主进程）
  *
- * 职责只有三件事：
- *   ① 拉起 DSH 的 Web 服务（profile = ledger）；账房服务（Rust，127.0.0.1:8790）没在跑时先拉起它；
- *   ② 把 DSH 打印出来的入口地址（含启动令牌）交给账房服务：POST /api/dsh/connect —— 账房服务据此换 API Cookie，
- *      作为网站与 DSH 之间的同源网关（/api/dsh/rpc、/api/dsh/mux）；
- *   ③ 用一个 BrowserWindow 直接加载账房网站。窗口里只有网站这一份文档：对话页由网站自己实现 DSH 服务契约，
- *      不再 iframe 嵌网站、不再贴 DSH 的前端。壳本身没有任何业务 UI。
- * 契约见 docs/11-账房App-桥接协议.md。
+ * 默认 standalone 模式（不依赖 DSH）：
+ *   ① 探测账房内核（Rust，http://127.0.0.1:8790/api/health）；没在跑就 spawn 内核（复用已在跑的实例，只结束自己拉起的）；
+ *   ② 用 BrowserWindow 加载 http://127.0.0.1:<port>/?shell=standalone —— 对话走内核自带的 /api/chat。
+ *
+ * 旧 DSH 模式（LEDGER_WITH_DSH=1，可选）：
+ *   ① 拉起 DSH 的 Web 服务（profile = ledger）；
+ *   ② 把 DSH 打印的入口地址交给账房服务（POST /api/dsh/connect），由账房服务做同源网关；
+ *   ③ 加载账房网站。契约见 docs/11-账房App-桥接协议.md。
+ *
+ * 窗口里只有网站这一份文档；壳本身没有任何业务 UI。
  *
  * 本文件顶层只依赖 Node 内置模块；electron 只在 boot() 内加载，而 boot() 仅在
  * require.main === module 时执行。因此可以在普通 Node 里 require 进来做测试（test/main.test.js）。
@@ -70,7 +73,11 @@ const DEFAULTS = Object.freeze({
   cwd: PROJECT_ROOT,
   serverBin: path.join(PROJECT_ROOT, 'target/release/ai-ledger'),
   serverDir: PROJECT_ROOT,
+  staticDir: path.join(PROJECT_ROOT, 'static'),
+  dataDir: path.join(PROJECT_ROOT, 'data'),
+  seedDir: path.join(PROJECT_ROOT, 'data'),
   serverUrl: 'http://127.0.0.1:8790',
+  serverPort: 8790,
   logFile: path.join(HOME, 'Library/Logs/ai-ledger-app/log.txt'),
 });
 
@@ -101,23 +108,174 @@ function intEnv(env, key) {
   return Number.isInteger(n) && n >= 0 && n <= 65535 ? n : undefined;
 }
 
-function resolveConfig(env = process.env) {
+function defaultUserDataPath() {
+  // 只有直接调用 resolveConfig 且没有注入 userDataPath 时才会走到；boot() 里始终传 app.getPath('userData')
+  return path.join(os.homedir(), 'Library', 'Application Support', 'ai-ledger-app');
+}
+
+/**
+ * 解析账房内核可执行文件。优先级：
+ *   LEDGER_SERVER_BIN env（调用方已处理）> 打包 resourcesPath/bin/ai-ledger > <repo>/target/release > <repo>/target/debug
+ * 都不存在时返回第一候选（打包版报资源缺失；开发版报 target/release 缺失）。
+ */
+function pickServerBin({ isPackaged, resourcesPath, projectRoot, exists }) {
+  const binName = process.platform === 'win32' ? 'ai-ledger.exe' : 'ai-ledger';
+  const candidates = [];
+  if (isPackaged && resourcesPath) candidates.push(path.join(resourcesPath, 'bin', binName));
+  candidates.push(path.join(projectRoot, 'target/release', binName));
+  candidates.push(path.join(projectRoot, 'target/debug', binName));
+  return candidates.find((candidate) => exists(candidate)) || candidates[0];
+}
+
+/** 静态前端目录：LEDGER_STATIC_DIR env > 打包 resourcesPath/static > <repo>/static。 */
+function pickStaticDir({ isPackaged, resourcesPath, projectRoot, exists }) {
+  if (isPackaged && resourcesPath) {
+    const packaged = path.join(resourcesPath, 'static');
+    if (exists(packaged)) return packaged;
+  }
+  return path.join(projectRoot, 'static');
+}
+
+/** 数据目录：LEDGER_DATA_DIR / AI_LEDGER_DATA_DIR env > 开发 <repo>/data > 打包 <userData>/data。 */
+function pickDataDir({ isPackaged, projectRoot, userDataPath }) {
+  if (isPackaged) return path.join(userDataPath || defaultUserDataPath(), 'data');
+  return path.join(projectRoot, 'data');
+}
+
+/**
+ * 种子数据目录（内核首次启动需要 seed_company.json / accounts_66.json / subaccounts.json /
+ * policies.json / seed_vouchers.json / seed_legacy_statuses.json）：打包 resourcesPath/data-seed > <repo>/data。
+ */
+function pickSeedDir({ isPackaged, resourcesPath, projectRoot, exists }) {
+  if (isPackaged && resourcesPath) {
+    const packaged = path.join(resourcesPath, 'data-seed');
+    if (exists(packaged)) return packaged;
+  }
+  return path.join(projectRoot, 'data');
+}
+
+/** 内核首次启动时从 data 目录读取的种子 JSON（不包含任何 DB / 用户数据）。 */
+const SEED_FILES = Object.freeze([
+  'seed_company.json',
+  'accounts_66.json',
+  'subaccounts.json',
+  'policies.json',
+  'seed_vouchers.json',
+  'seed_legacy_statuses.json',
+  'seed_payroll.json',
+]);
+
+/**
+ * 解析配置。
+ * @param env  环境变量（默认 process.env）
+ * @param deps 可注入：isPackaged/packaged、resourcesPath、userDataPath、projectRoot、exists（测试打包路径用）
+ */
+function resolveConfig(env = process.env, deps = {}) {
+  const isPackaged = deps.isPackaged !== undefined ? Boolean(deps.isPackaged) : Boolean(deps.packaged);
+  const exists = typeof deps.exists === 'function' ? deps.exists : (p) => fs.existsSync(p);
+  const projectRoot = deps.projectRoot || PROJECT_ROOT;
+  const resourcesPath = deps.resourcesPath || (isPackaged ? process.resourcesPath : '');
+  const userDataPath = deps.userDataPath || deps.userData || '';
+  const withDsh = env.LEDGER_WITH_DSH === '1' || env.LEDGER_WITH_DSH === 'true';
+
+  let serverUrl = (env.LEDGER_SERVER_URL || DEFAULTS.serverUrl).replace(/\/+$/, '');
+  let serverPort = DEFAULTS.serverPort;
+  try {
+    const parsed = new URL(serverUrl);
+    serverPort = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80);
+  } catch {
+    serverUrl = DEFAULTS.serverUrl;
+    serverPort = DEFAULTS.serverPort;
+  }
+
+  const serverBin = env.LEDGER_SERVER_BIN
+    || pickServerBin({ isPackaged, resourcesPath, projectRoot, exists });
+  const staticDir = env.LEDGER_STATIC_DIR
+    || pickStaticDir({ isPackaged, resourcesPath, projectRoot, exists });
+  const dataDir = env.LEDGER_DATA_DIR
+    || env.AI_LEDGER_DATA_DIR
+    || pickDataDir({ isPackaged, projectRoot, userDataPath });
+  const seedDir = deps.seedDir || pickSeedDir({ isPackaged, resourcesPath, projectRoot, exists });
+  const serverDir = env.LEDGER_SERVER_DIR
+    || (isPackaged ? (resourcesPath || path.dirname(serverBin)) : projectRoot);
+
   return {
+    mode: withDsh ? 'dsh' : 'standalone',
+    withDsh,
     node: env.LEDGER_DSH_NODE || DEFAULTS.node,
     bin: env.LEDGER_DSH_BIN || DEFAULTS.bin,
     profile: env.LEDGER_PROFILE || DEFAULTS.profile,
     port: intEnv(env, 'LEDGER_PORT') !== undefined ? intEnv(env, 'LEDGER_PORT') : DEFAULTS.port,
     cwd: env.LEDGER_DSH_CWD || DEFAULTS.cwd,
-    serverBin: env.LEDGER_SERVER_BIN || DEFAULTS.serverBin,
-    serverDir: env.LEDGER_SERVER_DIR || DEFAULTS.serverDir,
-    serverUrl: (env.LEDGER_SERVER_URL || DEFAULTS.serverUrl).replace(/\/+$/, ''),
+    serverBin,
+    serverDir,
+    staticDir,
+    dataDir,
+    seedDir,
+    serverUrl,
+    serverPort,
     logFile: env.LEDGER_LOG_FILE || DEFAULTS.logFile,
   };
 }
 
-/** 窗口加载的网站地址：就是账房服务本身。 */
+/** 窗口加载的网站地址：standalone 带 ?shell=standalone；旧 DSH 模式沿用原地址（由 DSH 网关决定对话）。 */
 function siteUrl(config) {
-  return `${config.serverUrl}/`;
+  return config.withDsh ? `${config.serverUrl}/` : `${config.serverUrl}/?shell=standalone`;
+}
+
+/**
+ * 拉起账房内核时传给它的环境变量：数据目录、静态目录、壳模式与端口都用绝对/明确值，
+ * 不依赖 cwd 或从 Finder 启动时继承到的 shell 环境。
+ */
+function serverEnv(config, base = process.env) {
+  const env = Object.assign({}, base);
+  env.AI_LEDGER_DATA_DIR = config.dataDir;
+  env.AI_LEDGER_STATIC_DIR = config.staticDir;
+  env.AI_LEDGER_SHELL = 'standalone';
+  env.AI_LEDGER_PORT = String(config.serverPort);
+  return env;
+}
+
+function serverSpawnSpec(config, base = process.env) {
+  return {
+    cmd: config.serverBin,
+    args: [],
+    options: {
+      cwd: config.serverDir,
+      detached: process.platform !== 'win32',
+      stdio: 'ignore',
+      env: serverEnv(config, base),
+    },
+  };
+}
+
+/**
+ * 数据目录与种子目录不同时（打包版 userData/data，或开发时用 LEDGER_DATA_DIR 指向新目录），
+ * 首次启动前把缺失的种子 JSON 复制过去；已有文件绝不覆盖，DB 不在复制范围内。
+ */
+function ensureDataDir(config, log, deps = {}) {
+  if (!config.seedDir) return { ok: true, copied: [] };
+  let same = false;
+  try { same = path.resolve(config.seedDir) === path.resolve(config.dataDir); } catch { same = false; }
+  if (same) return { ok: true, copied: [] };
+  const exists = deps.exists || fs.existsSync;
+  const copyFileSync = deps.copyFileSync || fs.copyFileSync;
+  const copied = [];
+  try {
+    fs.mkdirSync(config.dataDir, { recursive: true });
+    for (const name of SEED_FILES) {
+      const src = path.join(config.seedDir, name);
+      const dst = path.join(config.dataDir, name);
+      if (exists(src) && !exists(dst)) {
+        copyFileSync(src, dst);
+        copied.push(name);
+      }
+    }
+    if (copied.length && log) log.log('server', `首次启动：复制种子数据到 ${config.dataDir}（${copied.join(', ')}）`);
+    return { ok: true, copied };
+  } catch (err) {
+    return { ok: false, copied, error: `准备数据目录失败：${err.message}` };
+  }
 }
 
 /**
@@ -398,11 +556,17 @@ async function ensureServer(config, log, deps = {}) {
     log.log('server', error);
     return { ok: false, started: false, error };
   }
+  const prepared = ensureDataDir(config, log, deps);
+  if (!prepared.ok) {
+    log.log('server', prepared.error);
+    return { ok: false, started: false, error: prepared.error };
+  }
 
   log.log('server', `账房服务未运行，拉起：${config.serverBin}（cwd=${config.serverDir}）`);
+  const spec = serverSpawnSpec(config, deps.env || process.env);
   let child;
   try {
-    child = spawnFn(config.serverBin, [], { cwd: config.serverDir, detached: group, stdio: 'ignore' });
+    child = spawnFn(spec.cmd, spec.args, spec.options);
   } catch (err) {
     const error = `拉起账房服务失败：${err.message}`;
     log.log('server', error);
@@ -411,6 +575,8 @@ async function ensureServer(config, log, deps = {}) {
   // spawn 的异步错误（ENOENT 等）必须有人接，否则会以未处理的 error 事件崩掉主进程
   child.once('error', (err) => log.log('server', `账房服务进程错误：${err.message}`));
   const stop = () => terminate(child, timing.termGraceMs, group);
+  // 立刻把子进程句柄交给调用方托管：即使还在等健康检查时用户退出，也能被 stopServer 结束
+  if (typeof deps.onSpawn === 'function') deps.onSpawn(child, stop);
 
   const deadline = Date.now() + timing.serverWaitMs;
   do {
@@ -424,6 +590,38 @@ async function ensureServer(config, log, deps = {}) {
   const error = `账房服务在 ${Math.round(timing.serverWaitMs / 1000)} 秒内未就绪（${healthUrl}）`;
   log.log('server', error);
   return { ok: false, started: true, child, stop, error };
+}
+
+/**
+ * 后端启动编排（可测试）：
+ *   - standalone（默认）：只 ensureServer；绝不调用 launchDsh / handEntryToken。
+ *   - withDsh（LEDGER_WITH_DSH=1）：沿用旧路径 ensureServer → launchDsh → handEntryToken。
+ * 返回 { server, dsh, entryUrl, hand, cancelled }。
+ */
+async function launchBackend(config, log, deps = {}) {
+  const ensureServerFn = deps.ensureServer || ensureServer;
+  const server = await ensureServerFn(config, log, deps);
+  if (typeof deps.onServer === 'function') deps.onServer(server);
+  const result = { server, dsh: null, entryUrl: null, hand: null, cancelled: false };
+  if (!config.withDsh) return result;
+  if (typeof deps.isQuitting === 'function' && deps.isQuitting()) {
+    result.cancelled = true;
+    return result;
+  }
+
+  const launchDshFn = deps.launchDsh || launchDsh;
+  const launched = await launchDshFn(config, log, deps);
+  result.dsh = launched;
+  if (typeof deps.onDsh === 'function') deps.onDsh(launched);
+  result.entryUrl = await launched.ready;
+  if (typeof deps.isQuitting === 'function' && deps.isQuitting()) {
+    result.cancelled = true;
+    return result;
+  }
+
+  const handFn = deps.handEntryToken || handEntryToken;
+  result.hand = await handFn(config.serverUrl, result.entryUrl, deps, config.cwd);
+  return result;
 }
 
 // ─── DSH 子进程 ──────────────────────────────────────────────────────────────
@@ -613,20 +811,31 @@ function boot() {
   }
   const { app, BrowserWindow, shell, ipcMain, dialog, session, screen } = electron;
 
-  const config = resolveConfig(process.env);
+  const config = resolveConfig(process.env, {
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    userDataPath: app.getPath('userData'),
+  });
   process.env.APP_VERSION = process.env.APP_VERSION || app.getVersion();
   const log = createLogger(config.logFile);
   log.log('app', `${APP_NAME} 启动 · 版本 ${app.getVersion()} · electron ${process.versions.electron} · node ${process.versions.node}`);
   log.log('app', `配置：${JSON.stringify({
+    mode: config.mode,
+    withDsh: config.withDsh,
     profile: config.profile,
     port: config.port,
     node: config.node,
     bin: config.bin,
     cwd: config.cwd,
     serverUrl: config.serverUrl,
-  serverBin: config.serverBin,
-  logFile: config.logFile,
+    serverPort: config.serverPort,
+    serverBin: config.serverBin,
+    serverDir: config.serverDir,
+    staticDir: config.staticDir,
+    dataDir: config.dataDir,
+    logFile: config.logFile,
   })}`);
+  log.log('app', `壳模式：${config.withDsh ? '旧 DSH 模式（LEDGER_WITH_DSH=1）' : 'standalone（不依赖 DSH）'}`);
 
   if (!app.requestSingleInstanceLock()) {
     log.log('app', '已有实例在运行，本实例退出').then(() => app.quit());
@@ -784,27 +993,54 @@ function boot() {
     }));
   }
 
-  /** 探测/拉起账房服务 → 拉起 DSH → 解析入口地址 → 建窗口并加载。 */
+  /** 只托管我们自己拉起的账房内核（server.started === true）；复用已在跑的实例时不持有句柄、退出也不动它。 */
+  function wireServer(server) {
+    if (!server || !server.started || !server.child) return;
+    if (serverHandle && serverHandle.child === server.child) return;
+    const handle = { child: server.child, stop: server.stop };
+    serverHandle = handle;
+    if (typeof server.child.once === 'function') {
+      server.child.once('exit', () => {
+        if (serverHandle !== handle) return; // 已被 stopServer / restart 接管
+        serverHandle = null;
+        if (!quitting && !starting) {
+          showError(new LaunchError('账房服务意外退出，界面已断开连接。点击「重新启动」再试。', {
+            title: '账房服务已退出',
+            tail: log.tail(30),
+          }));
+        }
+      });
+    }
+  }
+
+  /**
+   * 默认 standalone：探测/拉起账房服务 → 建窗口并加载 /?shell=standalone（不启动 DSH、不调用 /api/dsh/connect）。
+   * LEDGER_WITH_DSH=1：旧路径，额外拉起 DSH、交接入口地址、监听 DSH 退出。
+   */
   async function start() {
     if (starting || quitting) return;
     starting = true;
     try {
-      const server = await ensureServer(config, log);
-      if (server.started && server.child) {
-        const handle = { child: server.child, stop: server.stop };
-        serverHandle = handle;
-        if (typeof server.child.once === 'function') {
-          server.child.once('exit', () => {
-            if (serverHandle === handle) serverHandle = null;
-          });
-        }
-      }
+      const backend = await launchBackend(config, log, {
+        onSpawn: (child, stop) => wireServer({ started: true, child, stop }),
+        onServer: (server) => wireServer(server),
+        onDsh: (launched) => { dsh = launched; },
+        isQuitting: () => quitting,
+      });
+      const server = backend.server;
       if (quitting) {
         await stopServer();
         return; // 等账房服务期间用户退出了应用
       }
       if (!server.ok) {
         log.log('server', `账房服务未就绪：${server.error}`);
+        if (!config.withDsh) {
+          await showError(new LaunchError(`账房服务未就绪：${server.error}`, {
+            title: '账房服务未就绪',
+            tail: log.tail(30),
+          }));
+          return;
+        }
         dialog.showMessageBox({
           type: 'warning',
           message: '账房服务未就绪',
@@ -813,28 +1049,27 @@ function boot() {
         });
       }
 
-      const launched = await launchDsh(config, log);
-      dsh = launched;
-      const url = await launched.ready;
-      if (quitting) return;
-      entryUrl = url;
-      // 把入口令牌交给账房服务做同源网关；失败不阻塞（网站设置页可手填重连）
-      const handed = await handEntryToken(config.serverUrl, url, {}, config.cwd);
-      if (!handed.ok) {
-        log.log('app', `把 DSH 入口交给账房服务失败：${handed.message || '未知错误'}（对话页将显示未接入 DSH）`);
-      } else {
-        log.log('app', `账房服务已接入 DSH（${handed.origin || ''}）`);
+      if (config.withDsh && backend.dsh) {
+        const launched = backend.dsh;
+        entryUrl = backend.entryUrl;
+        const handed = backend.hand || { ok: false, message: '未执行交接' };
+        if (!handed.ok) {
+          log.log('app', `把 DSH 入口交给账房服务失败：${handed.message || '未知错误'}（对话页将显示未接入 DSH）`);
+        } else {
+          log.log('app', `账房服务已接入 DSH（${handed.origin || ''}）`);
+        }
+        // 拿到地址之后进程再退出，才算「运行中退出」→ 错误页
+        launched.exited.then((info) => {
+          if (dsh !== launched) return; // 已被 stop()/restart 替换
+          dsh = null;
+          onDshExit(info);
+        });
       }
-      // 拿到地址之后进程再退出，才算「运行中退出」→ 错误页
-      launched.exited.then((info) => {
-        if (dsh !== launched) return; // 已被 stop()/restart 替换
-        dsh = null;
-        onDshExit(info);
-      });
 
       const win = ensureWindow();
-      await win.loadURL(siteUrl(config));
-      log.log('app', `已加载账房网站（${siteUrl(config)}）`);
+      const url = siteUrl(config);
+      await win.loadURL(url);
+      log.log('app', `已加载账房网站（${url}）`);
     } catch (err) {
       await showError(err);
     } finally {
@@ -859,7 +1094,7 @@ function boot() {
     if (quitting) return;
     event.preventDefault();
     quitting = true;
-    log.log('app', '退出：先结束 DSH 与账房服务子进程');
+    log.log('app', `退出：先结束${config.withDsh ? ' DSH 与' : ''}账房服务子进程`);
     Promise.all([stopDsh(), stopServer()]).finally(() => {
       log.flush().finally(() => app.quit());
     });
@@ -938,7 +1173,9 @@ function boot() {
       applicationName: APP_NAME,
       applicationVersion: app.getVersion(),
       copyright: `© ${new Date().getFullYear()} 研翎科技有限公司`,
-      credits: `桌面薄壳：拉起 DeepSeek Harness（profile：${config.profile}）并把它接入账房服务；窗口里只有账房网站。\n账房服务：${config.serverUrl}`,
+      credits: config.withDsh
+        ? `旧 DSH 模式：拉起 DeepSeek Harness（profile：${config.profile}）并把它接入账房服务；窗口里只有账房网站。\n账房服务：${config.serverUrl}`
+        : `AI 账房桌面版：内置账房内核（${config.serverUrl}），不依赖 DeepSeek Harness。`,
       iconPath,
     });
     return start();
@@ -952,6 +1189,14 @@ module.exports = {
   LaunchError,
   detectProjectRoot,
   resolveConfig,
+  pickServerBin,
+  pickStaticDir,
+  pickDataDir,
+  pickSeedDir,
+  SEED_FILES,
+  ensureDataDir,
+  serverEnv,
+  serverSpawnSpec,
   buildDshArgs,
   childEnv,
   dshSpawnSpec,
@@ -962,6 +1207,7 @@ module.exports = {
   createLogger,
   httpReachable,
   ensureServer,
+  launchBackend,
   isPortFree,
   killTree,
   terminate,

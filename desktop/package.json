@@ -1,7 +1,7 @@
 {
   "name": "ai-ledger-app",
   "version": "0.1.0",
-  "description": "AI 账房 · 桌面薄壳：拉起 DSH（profile ledger）并加载其 Web 界面",
+  "description": "AI 账房 · 独立桌面版：内置账房内核与 SPA，无需 DSH 即可使用（LEDGER_WITH_DSH=1 可回旧 DSH 模式）",
   "private": true,
   "main": "main.js",
   "scripts": {
@@ -23,6 +23,26 @@
       "preload.js",
       "error.html",
       "icon.png"
+    ],
+    "extraResources": [
+      {
+        "from": "../target/release/ai-ledger",
+        "to": "bin/ai-ledger"
+      },
+      {
+        "from": "../static",
+        "to": "static"
+      },
+      {
+        "from": "../data",
+        "to": "data-seed",
+        "filter": [
+          "seed_*.json",
+          "accounts_66.json",
+          "policies.json",
+          "subaccounts.json"
+        ]
+      }
     ],
     "mac": {
       "category": "public.app-category.finance",
