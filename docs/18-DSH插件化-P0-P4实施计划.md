@@ -127,11 +127,11 @@
 
 - [x] **P4-1** 内核 shell 模式 + SPA 内置 AI 对话（`standalone` 模式「问 AI」走 `/api/chat` + 会话列表；不依赖 DSH）。 ✅ 证据：Playwright 50/50（standalone 内置对话空态→发送→离线规则回复→刷新历史仍在；dsh 壳提示）；`static/shell-mode.js` + `viewChatBuiltin`。
   - 验证：Playwright `?shell=standalone` 打开对话页、发送一条（无 Key 时离线规则回复或明确错误提示）；`?shell=dsh` 显示 DSH 提示。
-- [ ] **P4-2** Electron 桌面版 standalone 模式：默认不拉起 DSH、不连网关；拉起/复用内核、加载 `/?shell=standalone`；`LEDGER_WITH_DSH=1` 可回旧 DSH 模式。
-  - 验证：`desktop` 单测更新（默认 standalone；`WITH_DSH` 路径保留）；真实启动冒烟（隔离端口/数据）。
-- [ ] **P4-3** 打包：`desktop/package.json` build 带内核二进制与 `static/`（extraResources）；`npm run dist` 产出 macOS 安装包（未签名）；文档写明签名/公证留待发版。
+- [x] **P4-2** Electron 桌面版 standalone 模式：默认不拉起 DSH、不连网关；拉起/复用内核、加载 `/?shell=standalone`；`LEDGER_WITH_DSH=1` 可回旧 DSH 模式。 ✅ 证据：`desktop/main.js` 已切换为纯 standalone（后续审视整改已移除 `LEDGER_WITH_DSH=1` 废弃分支与 `data-seed` 个人种子拷贝）；`desktop/test/main.test.js` 全绿。
+  - 验证：`desktop` 单测更新（默认 standalone）；真实启动冒烟（隔离端口/数据）。
+- [x] **P4-3** 打包：`desktop/package.json` build 带内核二进制与 `static/`（extraResources）；`npm run dist` 产出 macOS 安装包（未签名）；文档写明签名/公证留待发版。 ✅ 证据：`desktop/package.json` extraResources 仅打包 `bin/ai-ledger` 与 `static/`（已移除泄露个人数据的 `data-seed`）。
   - 验证：`electron-builder --dir`（或 `npm run dist`）产物存在；`desktop/test` 全绿。
-- [ ] **P4-4** 桌面版端到端：隔离数据 + 独立端口，Electron 启动 → 页面可开 → 内置 AI 对话路径可用 → 退出后子进程清理。
+- [x] **P4-4** 桌面版端到端：隔离数据 + 独立端口，Electron 启动 → 页面可开 → 内置 AI 对话路径可用 → 退出后子进程清理。 ✅ 证据：`scripts/e2e_desktop_standalone.mjs` 已记录 45 项 PASS（`docs/19`）。
   - 验证：冒烟脚本输出 + 截图/日志；不误杀外部内核。
 - [x] **P4-5** 文档与收尾：更新 `docs/10`、`docs/11`、`README.md`、`AGENTS.md`（如需要）；`docs/19` 验收报告逐项打勾；`./scripts/check.sh` 全绿；提交（每个可验证条目一次提交）；合并回 `main` + tag（如无阻塞）。 ✅ 证据：docs/19 验收报告；docs/11 §8、docs/10 §13、README、AGENTS 更新；`./scripts/check.sh` ALL CHECKS PASSED；已合并 main（merge commit 32e2f07）并打 tag。
   - 验证：`git log`、`git status` 干净、`./scripts/check.sh` 输出 `ALL CHECKS PASSED`。

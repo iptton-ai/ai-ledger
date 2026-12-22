@@ -8,14 +8,51 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::Path;
 
+const EMBEDDED_ACCOUNTS_66: &str = include_str!("../data/accounts_66.json");
+const EMBEDDED_SUBACCOUNTS: &str = include_str!("../data/subaccounts.json");
+const EMBEDDED_POLICIES: &str = include_str!("../data/policies.json");
+
 fn read_json(path: &Path) -> Result<Value> {
     let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
     Ok(serde_json::from_str(&text)?)
 }
 
+/// 读取通用静态字典：data_dir 下存在同名文件则优先读磁盘，否则回退编译期内嵌副本。
+fn read_dict_json(data_dir: &Path, filename: &str, embedded: &str) -> Result<Value> {
+    let path = data_dir.join(filename);
+    if path.is_file() {
+        return read_json(&path);
+    }
+    serde_json::from_str(embedded).with_context(|| format!("parse embedded {}", filename))
+}
+
 pub fn seed_all(conn: &mut Connection, data_dir: &Path) -> Result<()> {
     let count: i64 = conn.query_row("SELECT COUNT(*) FROM companies", [], |r| r.get(0))?;
     if count > 0 { ensure_subaccounts(conn, data_dir)?; return Ok(()); }
+
+    // 没有个人种子文件（如打包桌面版 / DSH 插件 / 外部用户空目录冷启动）时，
+    // 走空白公司初始化，仅使用内嵌通用字典，绝不灌入任何个人或演示账套数据。
+    if !data_dir.join("seed_company.json").is_file() {
+        return init_blank_company(
+            conn,
+            data_dir,
+            &crate::tenant::CreateCompanyInput {
+                name: "我的公司".into(),
+                short_name: Some("我的公司".into()),
+                tax_no: String::new(),
+                taxpayer_type: Some("small_scale".into()),
+                standard: Some("small_enterprise".into()),
+                region: Some("全国".into()),
+                district: None,
+                authority: None,
+                social_unit: None,
+                fiscal_year: None,
+                established_date: None,
+                bank_name: Some("基本户".into()),
+                color_tag: None,
+            },
+        );
+    }
 
     // 1) company
     let c = read_json(&data_dir.join("seed_company.json"))?;
@@ -23,7 +60,7 @@ pub fn seed_all(conn: &mut Connection, data_dir: &Path) -> Result<()> {
         params![c["name"].as_str().unwrap_or(""), c["tax_no"].as_str().unwrap_or(""), c["taxpayer_type"].as_str().unwrap_or("small_scale"), c["standard"].as_str().unwrap_or("small_enterprise"), c["region"].as_str().unwrap_or("深圳"), c["city"].as_str(), c["district"].as_str(), c["authority"].as_str(), c["social_unit"].as_str(), c["employee_count"].as_i64().unwrap_or(1), c["fiscal_year"].as_i64().unwrap_or(2026), c["accountant"].to_string()])?;
 
     // 2) accounts: 66 standard + 21 subaccounts
-    let std_accounts = read_json(&data_dir.join("accounts_66.json"))?;
+    let std_accounts = read_dict_json(data_dir, "accounts_66.json", EMBEDDED_ACCOUNTS_66)?;
     for a in std_accounts.as_array().unwrap_or(&vec![]) {
         conn.execute("INSERT INTO accounts (code, name, official_name, category, kind, normal_balance, is_standard, is_active, parent_code, report_line, aux_required, note) VALUES (?1,?2,?3,?4,?5,?6,1,?7,NULL,?8,?9,?10)",
             params![a["code"].as_str().unwrap_or(""), a["name"].as_str().unwrap_or(""), a["official_name"].as_str().unwrap_or(""), a["category"].as_str().unwrap_or(""), a["kind"].as_str().unwrap_or(""), a["normal_balance"].as_str().unwrap_or("debit"), if a["default_enabled"].as_bool().unwrap_or(false) { 1 } else { 0 }, a["report_line"].as_str(), a["aux_required"].as_str(), a["note"].as_str().unwrap_or("")])?;
@@ -31,7 +68,7 @@ pub fn seed_all(conn: &mut Connection, data_dir: &Path) -> Result<()> {
     ensure_subaccounts(conn, data_dir)?;
 
     // 3) policies
-    let policies = read_json(&data_dir.join("policies.json"))?;
+    let policies = read_dict_json(data_dir, "policies.json", EMBEDDED_POLICIES)?;
     for p in policies.as_array().unwrap_or(&vec![]) {
         conn.execute("INSERT INTO policies (id, topic, title, doc_no, url, effective_from, effective_to, region, taxpayer_type, article, summary, last_checked_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
             params![p["id"].as_str().unwrap_or(""), p["topic"].as_str().unwrap_or(""), p["title"].as_str().unwrap_or(""), p["doc_no"].as_str().unwrap_or(""), p["url"].as_str().unwrap_or(""), p["effective_from"].as_str().unwrap_or("2020-01-01"), p["effective_to"].as_str(), p["region"].as_str().unwrap_or("全国"), p["taxpayer_type"].as_str().unwrap_or("all"), p["article"].as_str().unwrap_or(""), p["summary"].as_str().unwrap_or(""), p["last_checked_at"].as_str().unwrap_or("2026-12-18")])?;
@@ -126,10 +163,11 @@ pub fn init_blank_company(conn: &mut Connection, data_dir: &Path, input: &crate:
     }
     let fiscal_year = input.fiscal_year.unwrap_or(2026);
     let region = input.region.as_deref().unwrap_or("深圳");
+    let city = if region == "深圳" { "深圳" } else { region };
     let accountant = json!({"name": "主办会计", "role": "bookkeeper"});
 
     conn.execute(
-        "INSERT INTO companies (id, name, tax_no, taxpayer_type, standard, region, city, district, authority, social_unit, employee_count, fiscal_year, accountant_json, created_at, established_date, bookkeeping_mode) VALUES (1,?1,?2,'small_scale','small_enterprise',?3,'深圳',?4,?5,?6,0,?7,?8,datetime('now'),?9,'self_managed')",
+        "INSERT INTO companies (id, name, tax_no, taxpayer_type, standard, region, city, district, authority, social_unit, employee_count, fiscal_year, accountant_json, created_at, established_date, bookkeeping_mode) VALUES (1,?1,?2,'small_scale','small_enterprise',?3,?10,?4,?5,?6,0,?7,?8,datetime('now'),?9,'self_managed')",
         params![
             input.name,
             input.tax_no,
@@ -139,12 +177,13 @@ pub fn init_blank_company(conn: &mut Connection, data_dir: &Path, input: &crate:
             input.social_unit,
             fiscal_year,
             accountant.to_string(),
-            input.established_date
+            input.established_date,
+            city
         ],
     )?;
 
     // 标准 66 科目 + 二级明细
-    let std_accounts = read_json(&data_dir.join("accounts_66.json"))?;
+    let std_accounts = read_dict_json(data_dir, "accounts_66.json", EMBEDDED_ACCOUNTS_66)?;
     for a in std_accounts.as_array().unwrap_or(&vec![]) {
         conn.execute(
             "INSERT INTO accounts (code, name, official_name, category, kind, normal_balance, is_standard, is_active, parent_code, report_line, aux_required, note) VALUES (?1,?2,?3,?4,?5,?6,1,?7,NULL,?8,?9,?10)",
@@ -165,7 +204,7 @@ pub fn init_blank_company(conn: &mut Connection, data_dir: &Path, input: &crate:
     ensure_subaccounts(conn, data_dir)?;
 
     // 政策库
-    let policies = read_json(&data_dir.join("policies.json"))?;
+    let policies = read_dict_json(data_dir, "policies.json", EMBEDDED_POLICIES)?;
     for p in policies.as_array().unwrap_or(&vec![]) {
         conn.execute(
             "INSERT INTO policies (id, topic, title, doc_no, url, effective_from, effective_to, region, taxpayer_type, article, summary, last_checked_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
@@ -231,7 +270,7 @@ pub fn init_blank_company(conn: &mut Connection, data_dir: &Path, input: &crate:
 
 /// 幂等补齐二级明细（新增的二级科目在已初始化过的账套也会补入，不改动已有科目）。
 pub fn ensure_subaccounts(conn: &Connection, data_dir: &Path) -> Result<()> {
-    let subs = read_json(&data_dir.join("subaccounts.json"))?;
+    let subs = read_dict_json(data_dir, "subaccounts.json", EMBEDDED_SUBACCOUNTS)?;
     for s in subs.as_array().unwrap_or(&vec![]) {
         let code = s["code"].as_str().unwrap_or("");
         if code.is_empty() { continue; }

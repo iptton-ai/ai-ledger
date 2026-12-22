@@ -260,7 +260,6 @@ pub fn submit_packet(conn: &mut Connection, packet_id: &str, actor: &str) -> Res
 }
 
 pub fn archive_receipt(conn: &mut Connection, packet_id: &str, input: ReceiptInput, actor: &str) -> Result<Value> {
-    ensure_schema(conn)?;
     let p = get_packet(conn, packet_id)?.ok_or_else(|| anyhow!("packet_not_found: 申报包不存在"))?;
     if p["status"].as_str() == Some("archived") { bail!("invalid_state: 该申报包已归档回执"); }
     let name = input.name.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| format!("{} 回执", p["title"].as_str().unwrap_or("")));
@@ -292,7 +291,6 @@ pub fn archive_receipt(conn: &mut Connection, packet_id: &str, input: ReceiptInp
 }
 
 pub fn get_receipt(conn: &Connection, id: &str) -> Result<Option<Value>> {
-    ensure_schema(conn)?;
     let mut stmt = conn.prepare("SELECT id, packet_id, obligation_id, name, receipt_no, amount_cents, paid_at, note, doc_id, sha256, filename, created_at, EXISTS(SELECT 1 FROM document_blobs b WHERE b.doc_id = receipts.doc_id) FROM receipts WHERE id = ?1")?;
     let mut rows = stmt.query_map(params![id], receipt_json)?;
     Ok(rows.next().and_then(|r| r.ok()))
@@ -309,7 +307,6 @@ fn receipt_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 }
 
 pub fn list_receipts(conn: &Connection, obligation_id: Option<&str>) -> Result<Vec<Value>> {
-    ensure_schema(conn)?;
     let mut out = Vec::new();
     let sql = match obligation_id {
         Some(_) => "SELECT id, packet_id, obligation_id, name, receipt_no, amount_cents, paid_at, note, doc_id, sha256, filename, created_at, EXISTS(SELECT 1 FROM document_blobs b WHERE b.doc_id = receipts.doc_id) FROM receipts WHERE obligation_id = ?1 ORDER BY created_at DESC",
@@ -404,7 +401,6 @@ fn cleanup_orphan_receipt_doc(conn: &Connection, doc_id: &str) -> Result<(bool, 
 
 /// 删除回执；文档/字节仅在没有其他回执引用且不是被发票共享时删除。不存在时幂等返回 Ok。
 pub fn delete_receipt(conn: &Connection, id: &str) -> Result<()> {
-    ensure_schema(conn)?;
     let Some(r) = get_receipt(conn, id)? else { return Ok(()); };
     let doc_id = r["doc_id"].as_str().map(|s| s.to_string());
     conn.execute("DELETE FROM receipts WHERE id = ?1", params![id])?;
@@ -421,7 +417,6 @@ pub fn delete_receipt(conn: &Connection, id: &str) -> Result<()> {
 /// 给回执上传/替换附件：sha256 去重 documents，写 document_blobs；≤8MB（8*1024*1024）。
 /// 返回更新后的回执 JSON（含 has_file）。
 pub fn set_receipt_file(conn: &Connection, id: &str, bytes: &[u8], filename: &str, mime: &str, actor: &str) -> Result<Value> {
-    ensure_schema(conn)?;
     let receipt = get_receipt(conn, id)?.ok_or_else(|| anyhow!("receipt_not_found: 回执不存在"))?;
     if bytes.is_empty() { bail!("invalid_arguments: 文件内容为空"); }
     if bytes.len() > MAX_RECEIPT_FILE_BYTES { bail!("invalid_arguments: 文件超过 8MB 上限"); }
@@ -445,7 +440,6 @@ pub fn set_receipt_file(conn: &Connection, id: &str, bytes: &[u8], filename: &st
 
 /// 读取回执附件字节：返回 (filename, mime, bytes)；回执不存在或没有附件时返回 None。
 pub fn get_receipt_file(conn: &Connection, id: &str) -> Result<Option<(String, String, Vec<u8>)>> {
-    ensure_schema(conn)?;
     let row: Option<(Option<String>, String, String, Vec<u8>)> = conn.query_row(
         "SELECT r.filename, d.filename, d.mime, b.bytes FROM receipts r JOIN documents d ON d.id = r.doc_id JOIN document_blobs b ON b.doc_id = r.doc_id WHERE r.id = ?1",
         params![id],

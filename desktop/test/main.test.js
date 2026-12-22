@@ -17,6 +17,7 @@ const http = require('node:http');
 const { EventEmitter } = require('events');
 
 const main = require('../main.js');
+const desktopPkg = require('../package.json');
 
 // ─── 假的子进程 ─────────────────────────────────────────────────────────────
 
@@ -110,20 +111,48 @@ test('parseEntryUrl：没有地址时返回 null', () => {
 
 // ─── 配置与参数 ─────────────────────────────────────────────────────────────
 
-test('resolveConfig：默认值与环境变量覆盖', () => {
+test('desktop/package.json：打包产物不得包含 data-seed 或任何个人 seed_*.json', () => {
+  const extra = (desktopPkg.build && desktopPkg.build.extraResources) || [];
+  const raw = JSON.stringify(extra);
+  assert.equal(raw.includes('data-seed'), false, 'extraResources 不得包含 data-seed');
+  assert.equal(raw.includes('seed_'), false, 'extraResources 不得包含 seed_*.json');
+  assert.equal(raw.includes('../data'), false, 'extraResources 不得拷贝 ../data');
+  assert.ok(extra.some((e) => e.to === 'bin/ai-ledger'), '应包含内核二进制');
+  assert.ok(extra.some((e) => e.to === 'static'), '应包含静态前端资源');
+});
+
+test('resolveConfig：默认值、LEDGER_WITH_DSH 显式开关与 auto 自动探测', () => {
   const repoRoot = path.resolve(__dirname, '../..');
-  const cfg = main.resolveConfig({});
-  assert.equal(cfg.mode, 'standalone');
-  assert.equal(cfg.withDsh, false);
-  assert.equal(cfg.port, 41790);
-  assert.equal(cfg.profile, 'ledger');
-  assert.equal(cfg.serverUrl, 'http://127.0.0.1:8790');
-  assert.equal(cfg.serverPort, 8790);
-  assert.equal(cfg.serverBin, path.join(repoRoot, 'target/release/ai-ledger'));
-  assert.equal(cfg.staticDir, path.join(repoRoot, 'static'));
-  assert.equal(cfg.dataDir, path.join(repoRoot, 'data'));
-  assert.equal(cfg.seedDir, path.join(repoRoot, 'data'));
-  assert.ok(cfg.node.endsWith('/bin/node'));
+  const cfgForceOff = main.resolveConfig({ LEDGER_WITH_DSH: '0' });
+  assert.equal(cfgForceOff.mode, 'standalone');
+  assert.equal(cfgForceOff.withDsh, false);
+  assert.equal(cfgForceOff.dshModeSource, 'env');
+  assert.equal(cfgForceOff.port, 41790);
+  assert.equal(cfgForceOff.profile, 'ledger');
+  assert.equal(cfgForceOff.serverUrl, 'http://127.0.0.1:8790');
+  assert.equal(cfgForceOff.serverPort, 8790);
+  assert.equal(cfgForceOff.serverBin, path.join(repoRoot, 'target/release/ai-ledger'));
+  assert.equal(cfgForceOff.staticDir, path.join(repoRoot, 'static'));
+  assert.equal(cfgForceOff.dataDir, path.join(repoRoot, 'data'));
+  assert.equal('seedDir' in cfgForceOff, false, '不再有 seedDir');
+  assert.ok(cfgForceOff.node.endsWith('/bin/node'));
+
+  // auto 自动探测：Node + DSH 入口都存在 → 启用 DSH Runtime；缺失任意一个 → 降级 standalone
+  const cfgAutoOn = main.resolveConfig(
+    { LEDGER_DSH_NODE: '/opt/node', LEDGER_DSH_BIN: '/opt/dsh/bin.js' },
+    { exists: (p) => p === '/opt/node' || p === '/opt/dsh/bin.js' },
+  );
+  assert.equal(cfgAutoOn.withDsh, true);
+  assert.equal(cfgAutoOn.mode, 'dsh');
+  assert.equal(cfgAutoOn.dshModeSource, 'auto');
+
+  const cfgAutoOff = main.resolveConfig(
+    { LEDGER_DSH_NODE: '/opt/node', LEDGER_DSH_BIN: '/opt/dsh/bin.js' },
+    { exists: (p) => p === '/opt/node' },
+  );
+  assert.equal(cfgAutoOff.withDsh, false);
+  assert.equal(cfgAutoOff.mode, 'standalone');
+  assert.equal(cfgAutoOff.dshModeSource, 'auto');
 
   const ovr = main.resolveConfig({
     LEDGER_PORT: '0',
@@ -147,11 +176,10 @@ test('resolveConfig：默认值与环境变量覆盖', () => {
   assert.equal(ovr.staticDir, '/tmp/static-x');
   assert.equal(ovr.withDsh, true);
   assert.equal(ovr.mode, 'dsh');
+  assert.equal(ovr.dshModeSource, 'env');
 
   assert.equal(main.resolveConfig({ LEDGER_PORT: 'abc' }).port, 41790, '非法端口回落到默认值');
-  // AI_LEDGER_DATA_DIR 也认（从已配置环境继承时）
   assert.equal(main.resolveConfig({ AI_LEDGER_DATA_DIR: '/tmp/inherited-data' }).dataDir, '/tmp/inherited-data');
-  // 非法 serverUrl 回落到默认地址与端口
   assert.equal(main.resolveConfig({ LEDGER_SERVER_URL: 'not a url' }).serverUrl, 'http://127.0.0.1:8790');
 });
 
@@ -161,16 +189,19 @@ test('detectProjectRoot：源码/worktree 使用当前仓库根，.asar 回退�
   assert.equal(main.DEFAULTS.serverBin, path.join(repoRoot, 'target/release/ai-ledger'));
   assert.equal(main.DEFAULTS.staticDir, path.join(repoRoot, 'static'));
   assert.equal(main.DEFAULTS.dataDir, path.join(repoRoot, 'data'));
-  assert.equal(main.DEFAULTS.seedDir, path.join(repoRoot, 'data'));
   assert.equal(
     main.detectProjectRoot('/Applications/AI 账房.app/Contents/Resources/app.asar'),
     '/Users/zxnap/研翎科技有限公司/ai-ledger',
   );
 });
 
-test('resolveConfig：打包后用 resourcesPath/bin、resourcesPath/static、userData/data（deps 注入模拟）', () => {
+test('resolveConfig：打包后优先识别 resourcesPath/dsh-runtime 与 skills，并隔离 DSH_HOME', () => {
   const resourcesPath = '/Applications/AI 账房.app/Contents/Resources';
   const userDataPath = '/Users/someone/Library/Application Support/AI 账房';
+  const exe = process.platform === 'win32' ? 'node.exe' : 'node';
+  const packagedNode = path.join(resourcesPath, 'dsh-runtime', exe);
+  const packagedDshBin = path.join(resourcesPath, 'dsh-runtime', 'dsh', 'lib', 'bin.js');
+  const packagedSkills = path.join(resourcesPath, 'skills');
   const existsCalls = [];
   const cfg = main.resolveConfig({}, {
     isPackaged: true,
@@ -181,17 +212,41 @@ test('resolveConfig：打包后用 resourcesPath/bin、resourcesPath/static、us
       existsCalls.push(p);
       return p === path.join(resourcesPath, 'bin/ai-ledger')
         || p === path.join(resourcesPath, 'static')
-        || p === path.join(resourcesPath, 'data-seed');
+        || p === path.join(resourcesPath, 'dsh-runtime')
+        || p === packagedNode
+        || p === packagedDshBin
+        || p === packagedSkills;
     },
   });
   assert.equal(cfg.serverBin, path.join(resourcesPath, 'bin/ai-ledger'));
   assert.equal(cfg.staticDir, path.join(resourcesPath, 'static'));
   assert.equal(cfg.dataDir, path.join(userDataPath, 'data'));
-  assert.equal(cfg.seedDir, path.join(resourcesPath, 'data-seed'));
   assert.equal(cfg.serverDir, resourcesPath);
   assert.equal(cfg.serverUrl, 'http://127.0.0.1:8790');
-  assert.equal(cfg.withDsh, false);
+  assert.equal(cfg.node, packagedNode);
+  assert.equal(cfg.bin, packagedDshBin);
+  assert.equal(cfg.dshHome, path.join(userDataPath, 'dsh'));
+  assert.equal(cfg.skillsDir, packagedSkills);
+  assert.equal(cfg.withDsh, true, '包内 dsh-runtime 存在时自动启用 DSH 模式');
+  assert.equal(cfg.mode, 'dsh');
   assert.ok(existsCalls.includes(path.join(resourcesPath, 'bin/ai-ledger')));
+
+  const env = main.childEnv(cfg, { PATH: '/usr/bin' });
+  assert.equal(env.DSH_HOME, path.join(userDataPath, 'dsh'));
+  assert.equal(env.AI_LEDGER_SKILLS_DIR, packagedSkills);
+
+  // 未随包携带 dsh-runtime 时自动降级 standalone
+  const noRuntime = main.resolveConfig({}, {
+    isPackaged: true,
+    resourcesPath,
+    userDataPath,
+    projectRoot: '/nonexistent/repo',
+    exists: (p) => p === path.join(resourcesPath, 'bin/ai-ledger') || p === path.join(resourcesPath, 'static'),
+  });
+  assert.equal(noRuntime.withDsh, false);
+  assert.equal(noRuntime.mode, 'standalone');
+  assert.equal(noRuntime.dshHome, '');
+  assert.equal(noRuntime.skillsDir, '');
 });
 
 test('resolveConfig：二进制/静态/数据目录优先级（env > packaged > repo release > repo debug）', () => {
@@ -240,39 +295,15 @@ test('resolveConfig：二进制/静态/数据目录优先级（env > packaged > 
   assert.equal(dev.serverBin, release);
   assert.equal(dev.staticDir, path.join(projectRoot, 'static'));
   assert.equal(dev.dataDir, path.join(projectRoot, 'data'));
-  assert.equal(dev.seedDir, path.join(projectRoot, 'data'));
 });
 
-test('ensureDataDir：数据目录与种子目录不同时只补缺失的种子 JSON，不覆盖已有文件', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-ledger-seed-test-'));
-  const seedDir = path.join(tmp, 'seed');
-  const dataDir = path.join(tmp, 'data');
-  fs.mkdirSync(seedDir, { recursive: true });
-  for (const name of main.SEED_FILES) fs.writeFileSync(path.join(seedDir, name), `seed:${name}`);
-  fs.writeFileSync(path.join(seedDir, 'ai-ledger.db'), 'MUST NOT COPY');
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(path.join(dataDir, 'policies.json'), 'user-modified');
-
-  const logFile = path.join(tmp, 'log.txt');
-  const log = main.createLogger(logFile, { ringSize: 10 });
-  const config = Object.assign({}, main.resolveConfig({}), { seedDir, dataDir });
-  const r = main.ensureDataDir(config, log);
+test('ensureDataDir：仅创建空目录，不复制任何种子文件', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-ledger-dir-test-'));
+  const dataDir = path.join(tmp, 'nested', 'data');
+  const r = main.ensureDataDir({ dataDir });
   assert.equal(r.ok, true);
-  assert.ok(!r.copied.includes('policies.json'), '已有文件不覆盖');
-  assert.ok(r.copied.includes('seed_company.json'));
-  assert.equal(fs.readFileSync(path.join(dataDir, 'policies.json'), 'utf8'), 'user-modified');
-  assert.equal(fs.readFileSync(path.join(dataDir, 'seed_company.json'), 'utf8'), 'seed:seed_company.json');
-  assert.equal(fs.existsSync(path.join(dataDir, 'ai-ledger.db')), false, '不复制 DB');
-
-  // 第二次运行：全部已存在，不再复制
-  const r2 = main.ensureDataDir(config, log);
-  assert.equal(r2.ok, true);
-  assert.deepEqual(r2.copied, []);
-
-  // seedDir 与 dataDir 相同（开发默认）：什么都不做
-  const r3 = main.ensureDataDir(Object.assign({}, config, { seedDir: dataDir }), log);
-  assert.deepEqual(r3, { ok: true, copied: [] });
-
+  assert.equal(fs.existsSync(dataDir), true);
+  assert.deepEqual(fs.readdirSync(dataDir), [], '空目录不应预填任何文件');
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -545,8 +576,8 @@ test('httpReachable / ensureServer：服务在跑就不拉起；拉起后轮询�
 
 // ─── 启动编排：默认 standalone vs LEDGER_WITH_DSH=1 ─────────────────────────
 
-test('launchBackend：默认 standalone 只 ensureServer，不调 launchDsh / handEntryToken，加载 ?shell=standalone', async () => {
-  const config = tempConfig({ LEDGER_SERVER_URL: 'http://127.0.0.1:9123' });
+test('launchBackend：LEDGER_WITH_DSH=0（standalone）只 ensureServer，不调 launchDsh / handEntryToken，加载 ?shell=standalone', async () => {
+  const config = tempConfig({ LEDGER_WITH_DSH: '0', LEDGER_SERVER_URL: 'http://127.0.0.1:9123' });
   assert.equal(config.withDsh, false);
   const log = main.createLogger(config.logFile, { ringSize: 10 });
   let dshCalls = 0;
@@ -572,7 +603,7 @@ test('launchBackend：默认 standalone 只 ensureServer，不调 launchDsh / ha
 });
 
 test('launchBackend：standalone 下内核未就绪也不启动 DSH（由 boot 显示错误页）', async () => {
-  const config = tempConfig();
+  const config = tempConfig({ LEDGER_WITH_DSH: '0' });
   const log = main.createLogger(config.logFile, { ringSize: 10 });
   let dshCalls = 0;
   const failed = { ok: false, started: false, error: '找不到账房服务可执行文件：/nope' };
@@ -654,7 +685,7 @@ test('handEntryToken / siteUrl：把 DSH 入口地址 POST 给账房服务 /api/
     assert.equal(bad.message, 'DSH 地址无效');
     const down = await main.handEntryToken('http://127.0.0.1:1', 'http://127.0.0.1:41790/?token=t');
     assert.equal(down.ok, false, '账房服务不在也必须 resolve 而不是 reject');
-    assert.equal(main.siteUrl(main.resolveConfig({})), 'http://127.0.0.1:8790/?shell=standalone');
+    assert.equal(main.siteUrl(main.resolveConfig({ LEDGER_WITH_DSH: '0' })), 'http://127.0.0.1:8790/?shell=standalone');
     assert.equal(main.siteUrl(main.resolveConfig({ LEDGER_WITH_DSH: '1' })), 'http://127.0.0.1:8790/');
   } finally {
     srv.close();

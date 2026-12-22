@@ -51,7 +51,6 @@ fn row_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 }
 
 pub fn get(conn: &Connection, id: &str) -> Result<Option<Value>> {
-    ensure_schema(conn)?;
     let sql = format!("SELECT {} FROM tax_reconciliations WHERE id = ?1", COLS);
     let mut stmt = conn.prepare(&sql)?;
     let mut rows = stmt.query_map(params![id], row_json)?;
@@ -60,7 +59,6 @@ pub fn get(conn: &Connection, id: &str) -> Result<Option<Value>> {
 
 /// 列表：可按 period（YYYY-MM）过滤；不过滤时按期间倒序 + 税种排序。
 pub fn list(conn: &Connection, period: Option<&str>) -> Result<Vec<Value>> {
-    ensure_schema(conn)?;
     let mut out = Vec::new();
     match period {
         Some(p) => {
@@ -94,7 +92,6 @@ fn cents_field(input: &Value, key: &str) -> Result<i64> {
 /// 按 (period, tax_type) upsert。body: `{period, tax_type, plugin_amount_cents, accountant_amount_cents, note?}`。
 /// note 缺省时：新增记空串；更新保留原备注（显式传 "" 才清空）。返回含 diff_cents 的记录。
 pub fn save(conn: &Connection, input: &Value, actor: &str) -> Result<Value> {
-    ensure_schema(conn)?;
     if !input.is_object() {
         bail!("invalid_arguments: 请求体必须为 JSON 对象");
     }
@@ -181,7 +178,6 @@ pub fn save(conn: &Connection, input: &Value, actor: &str) -> Result<Value> {
 
 /// 删除；不存在时幂等返回 Ok。写 events 审计。
 pub fn delete(conn: &Connection, id: &str) -> Result<()> {
-    ensure_schema(conn)?;
     let Some(existing) = get(conn, id)? else {
         return Ok(());
     };

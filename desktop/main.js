@@ -75,7 +75,6 @@ const DEFAULTS = Object.freeze({
   serverDir: PROJECT_ROOT,
   staticDir: path.join(PROJECT_ROOT, 'static'),
   dataDir: path.join(PROJECT_ROOT, 'data'),
-  seedDir: path.join(PROJECT_ROOT, 'data'),
   serverUrl: 'http://127.0.0.1:8790',
   serverPort: 8790,
   logFile: path.join(HOME, 'Library/Logs/ai-ledger-app/log.txt'),
@@ -143,32 +142,52 @@ function pickDataDir({ isPackaged, projectRoot, userDataPath }) {
 }
 
 /**
- * 种子数据目录（内核首次启动需要 seed_company.json / accounts_66.json / subaccounts.json /
- * policies.json / seed_vouchers.json / seed_legacy_statuses.json）：打包 resourcesPath/data-seed > <repo>/data。
+ * 解析便携 Node 可执行文件。优先级：
+ *   LEDGER_DSH_NODE env（调用方已处理）> 打包 resourcesPath/dsh-runtime/node 或 bin/node > 本机开发 DEFAULTS.node
  */
-function pickSeedDir({ isPackaged, resourcesPath, projectRoot, exists }) {
+function pickDshNode({ isPackaged, resourcesPath, exists }) {
+  const exe = process.platform === 'win32' ? 'node.exe' : 'node';
   if (isPackaged && resourcesPath) {
-    const packaged = path.join(resourcesPath, 'data-seed');
-    if (exists(packaged)) return packaged;
+    const candidates = [
+      path.join(resourcesPath, 'dsh-runtime', exe),
+      path.join(resourcesPath, 'dsh-runtime', 'bin', exe),
+    ];
+    const hit = candidates.find((candidate) => exists(candidate));
+    if (hit) return hit;
   }
-  return path.join(projectRoot, 'data');
+  return DEFAULTS.node;
 }
 
-/** 内核首次启动时从 data 目录读取的种子 JSON（不包含任何 DB / 用户数据）。 */
-const SEED_FILES = Object.freeze([
-  'seed_company.json',
-  'accounts_66.json',
-  'subaccounts.json',
-  'policies.json',
-  'seed_vouchers.json',
-  'seed_legacy_statuses.json',
-  'seed_payroll.json',
-]);
+/**
+ * 解析无头 DSH 入口脚本。优先级：
+ *   LEDGER_DSH_BIN env（调用方已处理）> 打包 resourcesPath/dsh-runtime/dsh/lib/bin.js > 本机开发 DEFAULTS.bin
+ */
+function pickDshBin({ isPackaged, resourcesPath, exists }) {
+  if (isPackaged && resourcesPath) {
+    const packaged = path.join(resourcesPath, 'dsh-runtime', 'dsh', 'lib', 'bin.js');
+    if (exists(packaged)) return packaged;
+  }
+  return DEFAULTS.bin;
+}
+
+/** 随包携带的 Skill 目录（可选）：resourcesPath/skills，不存在则返回空串。 */
+function pickSkillsDir({ isPackaged, resourcesPath, exists }) {
+  if (isPackaged && resourcesPath) {
+    const packaged = path.join(resourcesPath, 'skills');
+    if (exists(packaged)) return packaged;
+  }
+  return '';
+}
 
 /**
  * 解析配置。
+ * LEDGER_WITH_DSH:
+ *   - '1' / 'true'：强制启用无头 DSH Runtime（附件 / Skill / ego-browser）
+ *   - '0' / 'false'：强制 standalone（仅用内核自带 /api/chat）
+ *   - 缺省 / 'auto'：自动探测——本机或包内存在 Node + DSH 入口则启用 DSH Runtime，否则优雅降级 standalone
+ *
  * @param env  环境变量（默认 process.env）
- * @param deps 可注入：isPackaged/packaged、resourcesPath、userDataPath、projectRoot、exists（测试打包路径用）
+ * @param deps 可注入：isPackaged/packaged、resourcesPath、userDataPath、projectRoot、exists
  */
 function resolveConfig(env = process.env, deps = {}) {
   const isPackaged = deps.isPackaged !== undefined ? Boolean(deps.isPackaged) : Boolean(deps.packaged);
@@ -176,7 +195,29 @@ function resolveConfig(env = process.env, deps = {}) {
   const projectRoot = deps.projectRoot || PROJECT_ROOT;
   const resourcesPath = deps.resourcesPath || (isPackaged ? process.resourcesPath : '');
   const userDataPath = deps.userDataPath || deps.userData || '';
-  const withDsh = env.LEDGER_WITH_DSH === '1' || env.LEDGER_WITH_DSH === 'true';
+
+  const node = env.LEDGER_DSH_NODE || pickDshNode({ isPackaged, resourcesPath, exists });
+  const bin = env.LEDGER_DSH_BIN || pickDshBin({ isPackaged, resourcesPath, exists });
+  const skillsDir = env.AI_LEDGER_SKILLS_DIR || pickSkillsDir({ isPackaged, resourcesPath, exists });
+  const hasPackagedRuntime = Boolean(
+    isPackaged && resourcesPath && exists(path.join(resourcesPath, 'dsh-runtime')),
+  );
+  const dshHome = env.DSH_HOME
+    || (hasPackagedRuntime ? path.join(userDataPath || defaultUserDataPath(), 'dsh') : '');
+
+  const rawWithDsh = String(env.LEDGER_WITH_DSH === undefined ? '' : env.LEDGER_WITH_DSH).trim().toLowerCase();
+  let withDsh;
+  let dshModeSource;
+  if (rawWithDsh === '1' || rawWithDsh === 'true') {
+    withDsh = true;
+    dshModeSource = 'env';
+  } else if (rawWithDsh === '0' || rawWithDsh === 'false') {
+    withDsh = false;
+    dshModeSource = 'env';
+  } else {
+    withDsh = Boolean(exists(node) && exists(bin));
+    dshModeSource = 'auto';
+  }
 
   let serverUrl = (env.LEDGER_SERVER_URL || DEFAULTS.serverUrl).replace(/\/+$/, '');
   let serverPort = DEFAULTS.serverPort;
@@ -195,15 +236,17 @@ function resolveConfig(env = process.env, deps = {}) {
   const dataDir = env.LEDGER_DATA_DIR
     || env.AI_LEDGER_DATA_DIR
     || pickDataDir({ isPackaged, projectRoot, userDataPath });
-  const seedDir = deps.seedDir || pickSeedDir({ isPackaged, resourcesPath, projectRoot, exists });
   const serverDir = env.LEDGER_SERVER_DIR
     || (isPackaged ? (resourcesPath || path.dirname(serverBin)) : projectRoot);
 
   return {
     mode: withDsh ? 'dsh' : 'standalone',
     withDsh,
-    node: env.LEDGER_DSH_NODE || DEFAULTS.node,
-    bin: env.LEDGER_DSH_BIN || DEFAULTS.bin,
+    dshModeSource,
+    node,
+    bin,
+    dshHome,
+    skillsDir,
     profile: env.LEDGER_PROFILE || DEFAULTS.profile,
     port: intEnv(env, 'LEDGER_PORT') !== undefined ? intEnv(env, 'LEDGER_PORT') : DEFAULTS.port,
     cwd: env.LEDGER_DSH_CWD || DEFAULTS.cwd,
@@ -211,7 +254,6 @@ function resolveConfig(env = process.env, deps = {}) {
     serverDir,
     staticDir,
     dataDir,
-    seedDir,
     serverUrl,
     serverPort,
     logFile: env.LEDGER_LOG_FILE || DEFAULTS.logFile,
@@ -249,32 +291,13 @@ function serverSpawnSpec(config, base = process.env) {
   };
 }
 
-/**
- * 数据目录与种子目录不同时（打包版 userData/data，或开发时用 LEDGER_DATA_DIR 指向新目录），
- * 首次启动前把缺失的种子 JSON 复制过去；已有文件绝不覆盖，DB 不在复制范围内。
- */
-function ensureDataDir(config, log, deps = {}) {
-  if (!config.seedDir) return { ok: true, copied: [] };
-  let same = false;
-  try { same = path.resolve(config.seedDir) === path.resolve(config.dataDir); } catch { same = false; }
-  if (same) return { ok: true, copied: [] };
-  const exists = deps.exists || fs.existsSync;
-  const copyFileSync = deps.copyFileSync || fs.copyFileSync;
-  const copied = [];
+/** 仅确保数据目录存在；内核已内嵌通用字典，空目录冷启动会自动创建空白公司，绝不复制个人种子文件。 */
+function ensureDataDir(config) {
   try {
     fs.mkdirSync(config.dataDir, { recursive: true });
-    for (const name of SEED_FILES) {
-      const src = path.join(config.seedDir, name);
-      const dst = path.join(config.dataDir, name);
-      if (exists(src) && !exists(dst)) {
-        copyFileSync(src, dst);
-        copied.push(name);
-      }
-    }
-    if (copied.length && log) log.log('server', `首次启动：复制种子数据到 ${config.dataDir}（${copied.join(', ')}）`);
-    return { ok: true, copied };
+    return { ok: true };
   } catch (err) {
-    return { ok: false, copied, error: `准备数据目录失败：${err.message}` };
+    return { ok: false, error: `准备数据目录失败：${err.message}` };
   }
 }
 
@@ -351,6 +374,10 @@ function childEnv(config, base = process.env) {
   env.PATH = prepend.concat(env.PATH ? env.PATH.split(path.delimiter) : []).join(path.delimiter);
   // bundle 的 cordis.patch.yml 用 !!js process.env.DSH_PROFILE === 'ledger' 开关自己；CLI 启动不会自动导出它
   env.DSH_PROFILE = config.profile;
+  // 打包态自带 dsh-runtime 时隔离 DSH_HOME，避免污染宿主 ~/.dsh
+  if (config.dshHome && !env.DSH_HOME) env.DSH_HOME = config.dshHome;
+  // 随包携带的 skills 目录（供 skill 加载或提示）
+  if (config.skillsDir && !env.AI_LEDGER_SKILLS_DIR) env.AI_LEDGER_SKILLS_DIR = config.skillsDir;
   return env;
 }
 
@@ -835,7 +862,7 @@ function boot() {
     dataDir: config.dataDir,
     logFile: config.logFile,
   })}`);
-  log.log('app', `壳模式：${config.withDsh ? '旧 DSH 模式（LEDGER_WITH_DSH=1）' : 'standalone（不依赖 DSH）'}`);
+  log.log('app', `壳模式：${config.withDsh ? 'DSH Runtime' : 'standalone 降级'}（来源：${config.dshModeSource}）`);
 
   if (!app.requestSingleInstanceLock()) {
     log.log('app', '已有实例在运行，本实例退出').then(() => app.quit());
@@ -1192,8 +1219,9 @@ module.exports = {
   pickServerBin,
   pickStaticDir,
   pickDataDir,
-  pickSeedDir,
-  SEED_FILES,
+  pickDshNode,
+  pickDshBin,
+  pickSkillsDir,
   ensureDataDir,
   serverEnv,
   serverSpawnSpec,
