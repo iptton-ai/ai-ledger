@@ -91,19 +91,20 @@
     if (nBtn) nBtn.addEventListener('click', function () { window.closeModal(); openCreateModal(); });
   }
 
-  function openCreateModal(onDone) {
+  function openCreateModal(onDone, prefill) {
+    prefill = prefill || {};
     var selectedColor = COLORS[1];
     var html = '<h2>新建公司</h2>';
     html += '<p class="muted small" style="margin:6px 0 12px;">当前版本面向 <b>深圳市 · 增值税小规模纳税人 · 《小企业会计准则》</b>。新建后将获得干净的独立空白账套，不会混入任何演示数据。</p>';
     html += '<div class="form-grid" style="display:flex;flex-direction:column;gap:10px;">';
-    html += '<label class="small">公司全称 *<input id="nc-name" class="form-input" placeholder="例如：深圳示例科技有限公司" style="width:100%;margin-top:4px;"></label>';
-    html += '<label class="small">简称（用于顶栏显示，可留空）<input id="nc-short" class="form-input" placeholder="例如：示例科技" style="width:100%;margin-top:4px;"></label>';
-    html += '<label class="small">统一社会信用代码（税号）*<input id="nc-tax" class="form-input" placeholder="18 位信用代码" style="width:100%;margin-top:4px;"></label>';
+    html += '<label class="small">公司全称 *<input id="nc-name" class="form-input" value="' + E(prefill.name || '') + '" placeholder="例如：深圳示例科技有限公司" style="width:100%;margin-top:4px;"></label>';
+    html += '<label class="small">简称（用于顶栏显示，可留空）<input id="nc-short" class="form-input" value="' + E(prefill.short_name || '') + '" placeholder="例如：示例科技" style="width:100%;margin-top:4px;"></label>';
+    html += '<label class="small">统一社会信用代码（税号）*<input id="nc-tax" class="form-input" value="' + E(prefill.tax_no || '') + '" placeholder="18 位信用代码" style="width:100%;margin-top:4px;"></label>';
     html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">';
-    html += '<label class="small">所在区（深圳市）<input id="nc-district" class="form-input" placeholder="如：南山区 / 福田区" style="width:100%;margin-top:4px;"></label>';
+    html += '<label class="small">所在区（深圳市）<input id="nc-district" class="form-input" value="' + E(prefill.district || '') + '" placeholder="如：南山区 / 福田区" style="width:100%;margin-top:4px;"></label>';
     html += '<label class="small">账套年度<input id="nc-fy" type="number" class="form-input" value="2026" style="width:100%;margin-top:4px;"></label>';
     html += '</div>';
-    html += '<label class="small">主管税务机关（选填）<input id="nc-auth" class="form-input" placeholder="如：国家税务总局深圳市南山区税务局" style="width:100%;margin-top:4px;"></label>';
+    html += '<label class="small">主管税务机关（选填）<input id="nc-auth" class="form-input" value="' + E(prefill.authority || '') + '" placeholder="如：国家税务总局深圳市南山区税务局" style="width:100%;margin-top:4px;"></label>';
     html += '<label class="small">区分颜色<div class="color-swatches" id="nc-colors">' +
       COLORS.map(function (c, i) {
         return '<button type="button" class="color-swatch' + (i === 1 ? ' selected' : '') + '" data-color="' + c + '" style="background:' + c + '" aria-label="' + c + '"></button>';
@@ -286,11 +287,15 @@
     });
   }
 
-  // 全局 ⌘K / Ctrl+K 快捷键打开公司切换器
+  // 全局 ⌘K / Ctrl+K 快捷键打开全站命令面板（回退到公司切换器）
   document.addEventListener('keydown', function (e) {
     if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
       e.preventDefault();
-      openSwitcherModal();
+      if (window.QuickFlow && typeof window.QuickFlow.openPalette === 'function') {
+        window.QuickFlow.openPalette();
+      } else {
+        openSwitcherModal();
+      }
     }
   });
 

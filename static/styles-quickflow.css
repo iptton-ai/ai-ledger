@@ -1,0 +1,85 @@
+/* P2 快捷操作层：全窗口随手拖放遮罩 + ⌘K 全站命令面板 */
+.qf-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 320;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(18, 36, 29, 0.36);
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+}
+.qf-drop-overlay.hidden { display: none; }
+.qf-drop-box {
+  background: #fff;
+  border: 2px dashed var(--jade, #256b51);
+  border-radius: 16px;
+  padding: 36px 48px;
+  text-align: center;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.18);
+  max-width: 480px;
+}
+.qf-drop-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--jade, #256b51);
+  margin-bottom: 8px;
+}
+.qf-drop-sub {
+  font-size: 13px;
+  color: var(--muted, #667085);
+  line-height: 1.5;
+}
+
+/* ⌘K 命令面板 */
+.qf-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 360px;
+  overflow: auto;
+}
+.qf-group {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted, #667085);
+  padding: 8px 10px 2px;
+  letter-spacing: 0.02em;
+}
+.qf-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font-size: 13.5px;
+}
+.qf-item:hover,
+.qf-item.active {
+  background: rgba(37, 107, 81, 0.08);
+  border-color: rgba(37, 107, 81, 0.25);
+}
+.qf-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.qf-item-sub {
+  font-size: 11.5px;
+  color: var(--muted, #667085);
+}
+.qf-kbd {
+  font-size: 11px;
+  color: var(--muted, #667085);
+  border: 1px solid var(--line, #e2ddd1);
+  border-radius: 4px;
+  padding: 1px 6px;
+}

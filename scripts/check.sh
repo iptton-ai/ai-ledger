@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 echo "==> [1/5] 前端 JS 语法检查"
-node --check static/app.js static/dsh.js static/assistant.js static/glossary.js static/takeover.js static/companies.js static/agency.js static/guide.js static/onboarding.js
+node --check static/app.js static/dsh.js static/assistant.js static/glossary.js static/takeover.js static/companies.js static/agency.js static/guide.js static/onboarding.js static/quickflow.js
 
 echo "==> [2/5] 前端 DSH 单测"
 node --test scripts/test_dsh_client.test.mjs scripts/test_dsh_context.test.mjs
