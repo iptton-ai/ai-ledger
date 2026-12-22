@@ -373,14 +373,18 @@ fn record_tool(conn: &Connection, conversation_id: &str, name: &str, args: &Valu
 }
 
 pub fn call_tool(state: &AppState, conversation_id: &str, name: &str, args: Value) -> (String, Value, String) {
+    call_tool_on_db(&state.db, conversation_id, name, args)
+}
+
+pub fn call_tool_on_db(db: &Arc<std::sync::Mutex<Connection>>, conversation_id: &str, name: &str, args: Value) -> (String, Value, String) {
     let start = Instant::now();
     let (result, status) = {
-        let conn = state.db.lock().unwrap();
+        let conn = db.lock().unwrap_or_else(|e| e.into_inner());
         execute_tool(&conn, name, &args)
     };
     let ms = start.elapsed().as_millis() as i64;
     let record = {
-        let conn = state.db.lock().unwrap();
+        let conn = db.lock().unwrap_or_else(|e| e.into_inner());
         record_tool(&conn, conversation_id, name, &args, &result, &status, ms)
     };
     (purpose_for(name, &args), record, status)
@@ -389,13 +393,18 @@ pub fn call_tool(state: &AppState, conversation_id: &str, name: &str, args: Valu
 // ───────────────────────────── 对话入口 ─────────────────────────────
 
 pub async fn chat(state: &AppState, req: ChatRequest) -> Result<Value> {
+    let default_id = state.tenants.default_company_id().unwrap_or_else(|_| crate::tenant::DEFAULT_COMPANY_ID.to_string());
+    chat_for_company(state, &default_id, &state.db, req).await
+}
+
+pub async fn chat_for_company(state: &AppState, company_id: &str, db: &Arc<std::sync::Mutex<Connection>>, req: ChatRequest) -> Result<Value> {
     let message = req.message.trim().to_string();
     if message.is_empty() { anyhow::bail!("empty_message: 消息不能为空"); }
     let period = req.period.clone().filter(|s| s.len() == 7).unwrap_or_else(db::current_period);
 
     // 1) 会话与用户消息
-    let (conversation_id, history, company, pstatus) = {
-        let conn = state.db.lock().unwrap();
+    let (conversation_id, history, mut company, pstatus) = {
+        let conn = db.lock().unwrap_or_else(|e| e.into_inner());
         let conv_id = match req.conversation_id.clone() {
             Some(id) if conn.query_row("SELECT COUNT(*) FROM conversations WHERE id = ?1", rusqlite::params![id], |r| r.get::<_, i64>(0)).unwrap_or(0) > 0 => id,
             _ => {
@@ -415,24 +424,26 @@ pub async fn chat(state: &AppState, req: ChatRequest) -> Result<Value> {
         let pstatus = ledger::period_status(&conn, &period);
         (conv_id, hist, company, pstatus)
     };
+    company["id"] = json!(company_id);
 
     // 2) 运行 Agent
     let start = Instant::now();
     let ai_cfg = state.ai_config();
     // 取消标记：POST /api/conversations/{id}/stop 置位，run_llm 轮询后中断在途请求。
     let cancel = Arc::new(AtomicBool::new(false));
-    state.active_chats.lock().unwrap().insert(conversation_id.clone(), (cancel.clone(), Instant::now()));
+    let chat_key = AppState::chat_key(company_id, &conversation_id);
+    state.active_chats.lock().unwrap().insert(chat_key.clone(), (cancel.clone(), Instant::now()));
     let active_skill = req.skill.clone().or_else(|| {
         req.context.as_ref().and_then(|c| c["intent"].as_str()).filter(|s| *s == "handover_tax_verify").map(|s| s.to_string())
     });
     let outcome = if ai_cfg.enabled() {
-        run_llm(state, &ai_cfg, &conversation_id, &history, &message, &period, &company, &pstatus, active_skill.as_deref(), req.context.as_ref(), cancel.clone()).await
+        run_llm(db, &ai_cfg, &conversation_id, &history, &message, &period, &company, &pstatus, active_skill.as_deref(), req.context.as_ref(), cancel.clone()).await
     } else {
-        run_offline(state, &conversation_id, &message, &period, active_skill.as_deref(), req.context.as_ref())
+        run_offline(db, &conversation_id, &message, &period, active_skill.as_deref(), req.context.as_ref())
     };
     {
         let mut active = state.active_chats.lock().unwrap();
-        if active.get(&conversation_id).map(|f| Arc::ptr_eq(&f.0, &cancel)).unwrap_or(false) { active.remove(&conversation_id); }
+        if active.get(&chat_key).map(|f| Arc::ptr_eq(&f.0, &cancel)).unwrap_or(false) { active.remove(&chat_key); }
     }
     let stopped = cancel.load(Ordering::SeqCst);
     let latency = start.elapsed().as_millis() as i64;
@@ -441,7 +452,7 @@ pub async fn chat(state: &AppState, req: ChatRequest) -> Result<Value> {
     let warnings = outcome.warnings.clone();
     let proposals = outcome.proposals.clone();
     {
-        let conn = state.db.lock().unwrap();
+        let conn = db.lock().unwrap_or_else(|e| e.into_inner());
         let proposal_ids: Vec<Value> = proposals.iter().filter_map(|p| p["id"].as_str().map(|s| json!(s))).collect();
         let tool_call_ids: Vec<Value> = outcome.tool_calls.iter().filter_map(|t| t["id"].as_str().map(|s| json!(s))).collect();
         let mut meta = json!({"mode": outcome.mode, "model": outcome.model, "warnings": outcome.warnings, "proposal_ids": proposal_ids, "tool_call_ids": tool_call_ids, "tokens": outcome.tokens, "latency_ms": latency, "stopped": stopped});
@@ -462,21 +473,21 @@ pub async fn chat(state: &AppState, req: ChatRequest) -> Result<Value> {
 
 // ───────────────────────────── 离线规则引擎 ─────────────────────────────
 
-fn add_proposal_from_result(state: &AppState, result: &Value, out: &mut Vec<Value>) {
+fn add_proposal_from_result(db: &Arc<std::sync::Mutex<Connection>>, result: &Value, out: &mut Vec<Value>) {
     if let Some(pid) = result["proposal_id"].as_str() {
-        let conn = state.db.lock().unwrap();
+        let conn = db.lock().unwrap_or_else(|e| e.into_inner());
         if let Ok(Some(p)) = proposal::get(&conn, pid) { out.push(p); }
     }
 }
 
-fn run_offline(state: &AppState, conv_id: &str, message: &str, period: &str, skill: Option<&str>, context: Option<&Value>) -> AgentOutcome {
+fn run_offline(db: &Arc<std::sync::Mutex<Connection>>, conv_id: &str, message: &str, period: &str, skill: Option<&str>, context: Option<&Value>) -> AgentOutcome {
     let mut tool_calls: Vec<Value> = Vec::new();
     let mut proposals: Vec<Value> = Vec::new();
     let mut text = String::new();
     let msg = message.trim();
 
     let mut call = |name: &str, args: Value, tool_calls: &mut Vec<Value>| -> Value {
-        let (_p, rec, _s) = call_tool(state, conv_id, name, args);
+        let (_p, rec, _s) = call_tool_on_db(db, conv_id, name, args);
         let result = rec["result"].clone();
         tool_calls.push(rec);
         result
@@ -487,7 +498,7 @@ fn run_offline(state: &AppState, conv_id: &str, message: &str, period: &str, ski
         let ctx_val = match context {
             Some(c) => c.clone(),
             None => {
-                let conn = state.db.lock().unwrap();
+                let conn = db.lock().unwrap_or_else(|e| e.into_inner());
                 takeover::build_verification_context(&conn, vec![]).unwrap_or_else(|_| json!({}))
             }
         };
@@ -516,7 +527,7 @@ fn run_offline(state: &AppState, conv_id: &str, message: &str, period: &str, ski
     if msg.contains("华为云") || msg.contains("云服务") || (msg.contains("发票") && (msg.contains("记") || msg.contains("入账") || msg.contains("帮我"))) {
         let inv = call("invoice_lookup", json!({"invoice_no": "26327000000000000000"}), &mut tool_calls);
         let existing: Option<Value> = {
-            let conn = state.db.lock().unwrap();
+            let conn = db.lock().unwrap_or_else(|e| e.into_inner());
             proposal::list(&conn, None).ok().and_then(|list| list.into_iter().find(|p| p["payload"]["invoice_no"] == "26327000000000000000" && matches!(p["status"].as_str(), Some("ready") | Some("needs_info") | Some("risky"))))
         };
         if let Some(p) = existing {
@@ -538,7 +549,7 @@ fn run_offline(state: &AppState, conv_id: &str, message: &str, period: &str, ski
                 "confidence": "high", "explanation": "小规模纳税人进项税额不得抵扣，按价税合计 ¥100.00 计入管理费用—云服务；增值税影响为 0。",
                 "policy_refs": ["vat-small-2023-19", "vat-accounting-2016-22"], "invoice_no": "26327000000000000000"
             }), &mut tool_calls);
-            add_proposal_from_result(state, &res, &mut proposals);
+            add_proposal_from_result(db, &res, &mut proposals);
             if res["error"].is_null() { text = "读完了：华为云 12 月云服务费 ¥100.00。小规模纳税人进项不抵扣，按价税合计计入管理费用—云服务。确认后才会入账。".into(); }
             else { text = format!("这张发票暂时不能生成分录：{}", res["error"].as_str().unwrap_or("未知错误")); }
         }
@@ -555,7 +566,7 @@ fn run_offline(state: &AppState, conv_id: &str, message: &str, period: &str, ski
             let net = r["net_cents"].as_i64().unwrap_or(0);
             // 已有同期间工资提案则直接返回，避免重复
             let existing: Vec<Value> = {
-                let conn = state.db.lock().unwrap();
+                let conn = db.lock().unwrap_or_else(|e| e.into_inner());
                 proposal::list(&conn, None).unwrap_or_default().into_iter().filter(|p| matches!(p["status"].as_str(), Some("ready") | Some("needs_info") | Some("risky")) && p["payload"]["date"].as_str().map(|d| d.starts_with(period)).unwrap_or(false) && (p["title"].as_str().unwrap_or("").contains("工资") || p["title"].as_str().unwrap_or("").contains("社保"))).collect()
             };
             if !existing.is_empty() {
@@ -569,7 +580,7 @@ fn run_offline(state: &AppState, conv_id: &str, message: &str, period: &str, ski
                     "evidence": ["工资表（应发 5,000.00）", format!("社保参数：个人 {} / 单位 {}", service::yuan(personal), service::yuan(unit))],
                     "assumptions": ["应发工资 5,000.00，与 11 月一致"], "confidence": "high",
                     "explanation": "计提工资计入管理费用—工资，同时确认应付职工薪酬；发放时再冲减。", "policy_refs": ["iit-withholding-2018-61"]}), &mut tool_calls);
-                add_proposal_from_result(state, &a, &mut proposals);
+                add_proposal_from_result(db, &a, &mut proposals);
                 let mut pay_lines = vec![json!({"account": "2211.01", "debit_cents": gross, "credit_cents": 0})];
                 if personal > 0 { pay_lines.push(json!({"account": "2241.02", "debit_cents": 0, "credit_cents": personal, "memo": "代扣个人社保"})); }
                 if iit > 0 { pay_lines.push(json!({"account": "2221.03", "debit_cents": 0, "credit_cents": iit, "memo": "代扣个税"})); }
@@ -578,12 +589,12 @@ fn run_offline(state: &AppState, conv_id: &str, message: &str, period: &str, ski
                     "lines": pay_lines, "evidence": ["工资表（实发 4,413.78）", format!("个人社保 {}；个税 {}", service::yuan(personal), service::yuan(iit))],
                     "assumptions": ["通过微众银行代发"], "confidence": "high",
                     "explanation": "发放时冲减应付职工薪酬；个人社保从工资中代扣（不是公司费用），个税代扣后次月申报缴纳。", "policy_refs": ["iit-withholding-2018-61"]}), &mut tool_calls);
-                add_proposal_from_result(state, &b, &mut proposals);
+                add_proposal_from_result(db, &b, &mut proposals);
                 let c = call("proposal_create", json!({"title": format!("{} 单位社保（¥{}）", period, service::yuan(unit)), "date": day, "summary": format!("计提 {} 单位社保", period),
                     "lines": [{"account": "5602.06", "debit_cents": unit, "credit_cents": 0}, {"account": "2211.02", "debit_cents": 0, "credit_cents": unit}],
                     "evidence": ["深圳社保 2026-12 参数（缴费工资 5,000.00）"], "assumptions": ["深户；缴费工资 5,000.00"], "confidence": "high",
                     "explanation": "单位社保计入管理费用—社保；个人部分从工资中代扣。", "policy_refs": ["iit-withholding-2018-61"]}), &mut tool_calls);
-                add_proposal_from_result(state, &c, &mut proposals);
+                add_proposal_from_result(db, &c, &mut proposals);
                 text = format!("{} 工资按应发 ¥{} 算：个人社保 ¥{}、个税 ¥{}、实发 ¥{}；单位社保 ¥{}。已生成 {} 个提案，等你确认。", period, service::yuan(gross), service::yuan(personal), service::yuan(iit), service::yuan(net), service::yuan(unit), proposals.len());
             }
         } else { text = "工资计算失败：没有匹配的社保参数。请确认月份在 2026 年内。".into(); }
@@ -621,7 +632,7 @@ fn run_offline(state: &AppState, conv_id: &str, message: &str, period: &str, ski
     }
     // 5) 月结 / 结账
     else if msg.contains("结账") || msg.contains("月结") {
-        let conn = state.db.lock().unwrap();
+        let conn = db.lock().unwrap_or_else(|e| e.into_inner());
         match service::checklist(&conn, period) {
             Ok(c) => {
                 let items = c["items"].as_array().cloned().unwrap_or_default();
@@ -634,11 +645,11 @@ fn run_offline(state: &AppState, conv_id: &str, message: &str, period: &str, ski
     // 6) 改一句：修改最近一个待确认提案的科目
     else if msg.contains("差旅") || msg.contains("办公费") || msg.contains("算") && msg.contains("不是") {
         let latest: Option<String> = {
-            let conn = state.db.lock().unwrap();
+            let conn = db.lock().unwrap_or_else(|e| e.into_inner());
             proposal::list(&conn, None).ok().and_then(|l| l.into_iter().find(|p| matches!(p["status"].as_str(), Some("ready") | Some("needs_info") | Some("risky"))).and_then(|p| p["id"].as_str().map(|s| s.to_string())))
         };
         if let Some(pid) = latest {
-            let conn = state.db.lock().unwrap();
+            let conn = db.lock().unwrap_or_else(|e| e.into_inner());
             match revise_from_text(&conn, &pid, msg, "user") {
                 Ok(p) => { text = format!("已改为「{}」，仍是待确认提案，确认后才会入账。", p["title"].as_str().unwrap_or("")); proposals.push(p); }
                 Err(e) => text = format!("没改成：{}", e),
@@ -687,7 +698,7 @@ pub fn revise_from_text(conn: &Connection, proposal_id: &str, text: &str, actor:
 
 // ───────────────────────────── LLM（OpenAI 兼容 function calling） ─────────────────────────────
 
-async fn run_llm(state: &AppState, cfg: &AiConfig, conv_id: &str, history: &[(String, String)], user_msg: &str, period: &str, company: &Value, pstatus: &str, skill: Option<&str>, context: Option<&Value>, cancel: Arc<AtomicBool>) -> AgentOutcome {
+async fn run_llm(db: &Arc<std::sync::Mutex<Connection>>, cfg: &AiConfig, conv_id: &str, history: &[(String, String)], user_msg: &str, period: &str, company: &Value, pstatus: &str, skill: Option<&str>, context: Option<&Value>, cancel: Arc<AtomicBool>) -> AgentOutcome {
     let base = cfg.base_url.clone().unwrap_or_default();
     let api_key = cfg.api_key.clone().unwrap_or_default();
     let client = match reqwest::Client::builder().timeout(Duration::from_secs(90)).build() { Ok(c) => c, Err(e) => return AgentOutcome { text: format!("模型客户端初始化失败：{}", e), proposals: vec![], tool_calls: vec![], mode: "llm".into(), model: cfg.model.clone(), tokens: 0, latency_ms: 0, warnings: vec![] } };
@@ -747,11 +758,11 @@ async fn run_llm(state: &AppState, cfg: &AiConfig, conv_id: &str, history: &[(St
             for tc in tcs {
                 let name = tc["function"]["name"].as_str().unwrap_or("").to_string();
                 let args: Value = tc["function"]["arguments"].as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(json!({}));
-                let (purpose, rec, st) = call_tool(state, conv_id, &name, args.clone());
+                let (purpose, rec, st) = call_tool_on_db(db, conv_id, &name, args.clone());
                 let result = rec["result"].clone();
                 all_tool_text.push_str(&result.to_string());
                 tool_calls_out.push(rec.clone());
-                if name == "proposal_create" { add_proposal_from_result(state, &result, &mut proposals); }
+                if name == "proposal_create" { add_proposal_from_result(db, &result, &mut proposals); }
                 let _ = purpose; let _ = st;
                 messages.push(json!({"role": "tool", "tool_call_id": tc["id"], "content": result.to_string()}));
             }

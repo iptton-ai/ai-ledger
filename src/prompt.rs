@@ -151,13 +151,20 @@ pub const HANDOVER_TAX_VERIFY_SKILL: &str = r#"你当前已进入内置 Skill：
 
 /// 每轮注入的动态上下文（公司档案 / 当前期间 / 已启用科目 / 工具说明）。
 pub fn company_context(company: &serde_json::Value, period: &str, period_status: &str) -> String {
+    let cid = company["id"].as_str().unwrap_or("");
+    let cid_line = if cid.is_empty() {
+        String::new()
+    } else {
+        format!("\n公司ID：{}（严禁操作其他公司ID）", cid)
+    };
     format!(
-        "【本轮上下文】\n公司：{}（{}，{}，{}）\n统一社会信用代码：{}\n当前账套期间：{}（状态：{}）\n会计准则：《小企业会计准则》；纳税人身份：增值税小规模纳税人（按季申报）。\n可用科目以 accounts_list 工具为准；金额单位：分。\n请先调用工具，再回答；任何数字不得来自记忆或心算。",
+        "【本轮上下文】\n公司：{}（{}，{}，{}）\n统一社会信用代码：{}{}\n当前账套期间：{}（状态：{}）\n会计准则：《小企业会计准则》；纳税人身份：增值税小规模纳税人（按季申报）。\n防串账红线：当前对话与所有查询/提案严格锁定为上述单一公司（以公司全称与统一社会信用代码为准），严禁引用、推断或写入其他公司的任何数据。\n可用科目以 accounts_list 工具为准；金额单位：分。\n请先调用工具，再回答；任何数字不得来自记忆或心算。",
         company["name"].as_str().unwrap_or(""),
         company["region"].as_str().unwrap_or("深圳"),
         company["taxpayer_type"].as_str().unwrap_or("small_scale"),
         company["standard"].as_str().unwrap_or("small_enterprise"),
         company["tax_no"].as_str().unwrap_or(""),
+        cid_line,
         period, period_status
     )
 }

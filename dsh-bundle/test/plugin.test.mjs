@@ -10,6 +10,7 @@ import { DEFAULTS, makeHost } from './helpers/host.mjs'
 import * as plugin from '../lib/index.js'
 
 const EXPECTED_TOOLS = [
+  'ai_ledger_list_companies',
   'ai_ledger_status',
   'ai_ledger_statements',
   'ai_ledger_vouchers',
@@ -125,7 +126,7 @@ test('every tool has a Chinese description, an object parameter schema, a render
 
 test('write tools are the ones the contract lists, and each is marked as not posting', async () => {
   const { tools } = await makeHost()
-  const writes = EXPECTED_TOOLS.slice(11)
+  const writes = EXPECTED_TOOLS.slice(12)
   for (const name of writes) {
     const definition = tools.get(name)
     assert.match(definition.description, /不过账|不会入账|未入账/, `${name} should say it does not post`)
@@ -139,4 +140,12 @@ test('write tools are the ones the contract lists, and each is marked as not pos
     tools.get('ai_ledger_packets').parameters.properties.status.enum,
     ['ready', 'submitted', 'archived'],
   )
+})
+
+test('multi-company: ai_ledger_list_companies and company_id scoping', async () => {
+  const { tools } = await makeHost({ baseUrl: 'http://127.0.0.1:9' })
+  assert.ok(tools.has('ai_ledger_list_companies'))
+  assert.ok(tools.get('ai_ledger_status').parameters.properties.company_id)
+  assert.ok(tools.get('ai_ledger_proposal_create').parameters.properties.company_id)
+  assert.equal(tools.get('ai_ledger_list_companies').parameters.properties.company_id, undefined)
 })

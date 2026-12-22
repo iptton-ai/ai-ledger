@@ -514,20 +514,34 @@ const DshChat = (function(){
   }
   function currentCtx(){
     var s = (typeof S !== 'undefined' && S) ? S : {};
-    return normalizeCtx({ view: s.view, period: s.period, data_through: (s.dashboard ? s.dashboard.data_through : undefined) });
+    var co = (s.boot && s.boot.company) ? s.boot.company : null;
+    return normalizeCtx({
+      view: s.view,
+      period: s.period,
+      data_through: (s.dashboard ? s.dashboard.data_through : undefined),
+      company_id: s.companyId || (co && co.id) || '',
+      company_name: (co && co.name) || '',
+      company_tax_no: (co && co.tax_no) || ''
+    });
   }
   function buildContextPrefix(ctx){
     var c = normalizeCtx(ctx);
     var pl = cnPeriod(c.period);
     var dt = c.data_through ? String(c.data_through) : '未提供（以账房工具返回的 data_through 为准）';
     var focus = focusText(c.focus);
+    var s = (typeof S !== 'undefined' && S) ? S : {};
+    var co = (s.boot && s.boot.company) ? s.boot.company : {};
+    var cid = c.company_id || s.companyId || co.id || '';
+    var cname = c.company_name || co.name || '';
+    var ctax = c.company_tax_no || co.tax_no || '';
     var lines = [
       CTX_MARK,
       '以下是账房对话的上下文与回答规则，请严格遵守：',
+      (cid || cname ? ('当前公司：' + (cname || cid) + (cid ? '（company_id: ' + cid + '）' : '') + (ctax ? ' · 税号 ' + ctax : '')) : ''),
       '当前页面：' + viewName(c.view),
       '当前账套：' + (pl ? pl + '（' + c.period + '）' : '未指定'),
       '数据截至：' + dt + (c.data_through ? '（最新已过账凭证日）' : '')
-    ];
+    ].filter(Boolean);
     if (focus) lines.push('聚焦对象 / 数字：' + focus);
     lines.push('');
     lines.push('回答规则（必须遵守）：');
@@ -537,6 +551,7 @@ const DshChat = (function(){
     lines.push('4. 回答开头先回显「按 ' + (pl ? pl + '账套' : '当前账套') + '」。');
     lines.push('5. 只读问答不写账；要办理就生成任务 / 申报包，由用户在页面上确认。');
     lines.push('6. 查逾期义务时必须调用账房义务 API 的逾期数据（不随账期过滤），不要只看当前账期视图。');
+    if (cid) lines.push('7. 多公司防串账：调用任何账房工具时必须显式传入 company_id="' + cid + '"，严禁读取或写入其他公司数据。');
     lines.push('');
     lines.push(Q_MARK);
     return lines.join('\n') + '\n';

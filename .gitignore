@@ -10,3 +10,6 @@ node_modules/
 shots/
 data/backups/
 __pycache__/
+data/agency.db
+data/agency.db-*
+data/tenants/

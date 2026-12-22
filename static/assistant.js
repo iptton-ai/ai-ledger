@@ -10,7 +10,7 @@
   // 不覆盖 window 上已有的同名对象；重复加载本脚本直接返回。
   if (window.Assistant) return;
 
-  var VIEW_LABELS = { today: '今天', inbox: '资料收集', ledger: '账本', bank: '资料收集', reports: '报表', tax: '税务', assets: '资产', payroll: '资料收集', close: '月结', chat: '对话', settings: '设置' };
+  var VIEW_LABELS = { today: '今天', inbox: '资料收集', ledger: '账本', bank: '资料收集', reports: '报表', tax: '税务', assets: '资产', payroll: '资料收集', close: '月结', chat: '对话', companies: '公司管理', guide: '系统说明', settings: '设置' };
   var ACTION_HREF = { ledger: '#/ledger', proposals: '#/inbox', inbox: '#/inbox', tax: '#/tax', bank: '#/bank' };
   var WHY_TOPICS = { cash: 'cash', profit: 'profit', tax: 'tax', close: 'close', bank: 'bank', receipt: 'receipt' };
   var WHY_LABELS = {
@@ -95,7 +95,8 @@
   /* ───────────────────────── 路由 / 期间 / 上下文 ───────────────────────── */
   function hashView() {
     var h = (location.hash || '#/today').replace(/^#\/?/, '');
-    var seg = h.split('/');
+    var seg = h.split('/').filter(Boolean);
+    if (seg[0] === 'c' && seg[1]) return seg[2] || 'today';
     return seg[0] || 'today';
   }
   function pageView() {
@@ -2022,6 +2023,15 @@
     scanSoon();
   }
 
+  function resetForCompany() {
+    try { close(false); } catch (e) {}
+    state.boot = null;
+    if (state.cache && typeof state.cache === 'object') state.cache = {};
+    if (state.data && typeof state.data === 'object') state.data = {};
+    if (state.fetchErrors && typeof state.fetchErrors === 'object') state.fetchErrors = {};
+    state.lastAnswer = null;
+  }
+
   window.Assistant = {
     __aiLedgerAssistant: true,
     open: open,
@@ -2030,7 +2040,8 @@
     onRoute: onRoute,
     scan: scan,
     currentContext: currentContext,
-    showGuide: showGuide
+    showGuide: showGuide,
+    resetForCompany: resetForCompany
   };
 
   if (document.body) ensureInit();

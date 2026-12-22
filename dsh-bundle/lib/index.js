@@ -13,6 +13,7 @@
 // Plugin row config (all optional): { baseUrl, serverCommand, serverCwd, timeoutMs }.
 
 import { spawn } from 'node:child_process'
+import { AsyncLocalStorage } from 'node:async_hooks'
 
 export const inject = ['webServer', 'tools']
 
@@ -245,9 +246,19 @@ export function apply(ctx, config, deps = {}) {
    * network failures and the 30s deadline become `unreachable`/`timeout`.
    * The caller's `exec.signal` is forwarded so a cancelled tool call stops waiting.
    */
-  async function request(method, path, { query, body, signal } = {}) {
+  const companyScope = new AsyncLocalStorage()
+  async function request(method, path, { query, body, signal, companyId } = {}) {
     if (signal && signal.aborted) throw signal.reason
-    const url = `${baseUrl}${path}${queryString(query)}`
+    const cid = optString(companyId) || optString(companyScope.getStore())
+    let targetPath = path
+    if (cid && path.startsWith('/api/') && !path.startsWith('/api/agency/') && !path.startsWith('/api/c/') && path !== '/api/health') {
+      targetPath = `/api/c/${encodePath(cid)}/${path.slice('/api/'.length)}`
+    }
+    const url = `${baseUrl}${targetPath}${queryString(query)}`
+    const headers = {}
+    if (body !== undefined) headers['content-type'] = 'application/json'
+    if (cid && !path.startsWith('/api/agency/') && path !== '/api/health') headers['x-company-id'] = cid
+    const hasHeaders = Object.keys(headers).length > 0
     const controller = new AbortController()
     let timedOut = false
     const timer = setTimeout(() => {
@@ -265,16 +276,20 @@ export function apply(ctx, config, deps = {}) {
         res = await fetch(url, {
           method,
           signal: controller.signal,
-          headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+          headers: hasHeaders ? headers : undefined,
           body: body === undefined ? undefined : JSON.stringify(body),
         })
       } catch (error) {
         if (timedOut) {
           const budget = timeoutMs % 1000 === 0 ? `${timeoutMs / 1000} 秒` : `${timeoutMs} 毫秒`
-          throw new LedgerError('timeout', `请求账房服务超时（${budget}）：${method} ${path}`)
+          throw new LedgerError('timeout', `请求账房服务超时（${budget}）：${method} ${targetPath}`)
         }
         if (signal && signal.aborted) throw error
         throw new LedgerError('unreachable', `无法连接账房服务 ${baseUrl}（${causeCode(error)}）`)
+      }
+      const echoCid = res.headers && typeof res.headers.get === 'function' ? res.headers.get('x-company-id') : null
+      if (cid && echoCid && echoCid !== cid) {
+        throw new LedgerError('company_mismatch', `防串账拦截：请求公司 ${cid}，但服务响应公司 ${echoCid}`)
       }
       const raw = await res.text()
       let json = null
@@ -297,14 +312,29 @@ export function apply(ctx, config, deps = {}) {
 
   /** Wrap `run` so LedgerError becomes `{ ok: false, ... }`; anything else is a bug and rethrows. */
   function tool(name, description, parameters, run, output = {}) {
+    const finalParams = (name !== 'ai_ledger_list_companies' && parameters && parameters.type === 'object' && parameters.properties && !Object.hasOwn(parameters.properties, 'company_id'))
+      ? {
+          ...parameters,
+          properties: {
+            ...parameters.properties,
+            company_id: str('公司 ID（留空则操作默认公司；多公司场景请先调 ai_ledger_list_companies 确认，严禁传错公司）'),
+          },
+        }
+      : parameters
     return {
       name,
       description,
-      parameters,
+      parameters: finalParams,
       output: toolOutput(output),
       async execute(args, exec) {
         try {
-          return await run(args && typeof args === 'object' ? args : {}, { signal: exec && exec.signal })
+          const safeArgs = args && typeof args === 'object' ? args : {}
+          const scopedCid = name === 'ai_ledger_list_companies' ? undefined : optString(safeArgs.company_id)
+          const res = await companyScope.run(scopedCid, () => run(safeArgs, { signal: exec && exec.signal }))
+          if (scopedCid && res && res.ok && typeof res.text === 'string' && !res.text.includes(scopedCid)) {
+            res.text = `[公司 ${scopedCid}] ${res.text}`
+          }
+          return res
         } catch (error) {
           if (error instanceof LedgerError) return failure(error)
           throw error
@@ -1069,6 +1099,27 @@ export function apply(ctx, config, deps = {}) {
   )
 
   const tools = [
+    tool(
+      'ai_ledger_list_companies',
+      '列出账房中登记的全部公司（ID、全称、简称、统一社会信用代码、状态、是否默认）。多公司场景操作前必须先调用此工具确认目标 company_id，严禁猜测或传错公司。',
+      objectParams({}),
+      async (_args, { signal }) => {
+        const data = await request('GET', '/api/agency/companies', { signal })
+        const list = Array.isArray(data && data.companies) ? data.companies : []
+        const lines = list.map((c) => {
+          const tag = c.status === 'archived' ? '已归档(只读)' : (c.is_default ? '默认·活跃' : '活跃')
+          return `- ${c.id}｜${c.name}（税号 ${c.tax_no} · ${tag} · 凭证 ${c.voucher_count ?? 0} 张）`
+        })
+        const text = list.length
+          ? `共 ${list.length} 家公司：\n${lines.join('\n')}`
+          : '当前尚未登记任何公司。'
+        return success(text, { companies: list, default_company_id: data && data.default_company_id })
+      },
+      {
+        companies: any('公司目录数组（含 id / name / short_name / tax_no / status / is_default / voucher_count）'),
+        default_company_id: str('当前默认公司 ID'),
+      },
+    ),
     statusTool,
     statementsTool,
     vouchersTool,
