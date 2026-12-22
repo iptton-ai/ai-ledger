@@ -106,20 +106,37 @@ const ICONS = {
   ,guide: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 014.8.8c0 1.7-2.3 2-2.3 3.7M12 17h.01"/></svg>'
 };
 
-const NAV = [
-  {key:'agency', label:'全局工作台', href:'#/agency', icon:'agency'},
+const CORE_NAV = [
   {key:'today', label:'今天', href:'#/today', icon:'today'},
-  {key:'inbox', label:'资料收集', href:'#/inbox', icon:'inbox'},
-  {key:'ledger', label:'账本', href:'#/ledger', icon:'ledger'},
-  {key:'reports', label:'报表', href:'#/reports', icon:'reports'},
-  {key:'tax', label:'税务', href:'#/tax', icon:'tax'},
-  {key:'assets', label:'资产', href:'#/assets', icon:'assets'},
-  {key:'close', label:'月结', href:'#/close', icon:'close'},
-  {key:'chat', label:'对话', href:'#/chat', icon:'chat'},
-  {key:'companies', label:'公司管理', href:'#/companies', icon:'companies'},
-  {key:'guide', label:'系统说明', href:'#/guide', icon:'guide'},
+  {key:'inbox', label:'收资料与拍板', href:'#/inbox', icon:'inbox'},
+  {key:'ledger', label:'账与表', href:'#/ledger', icon:'ledger'},
+  {key:'tax', label:'报税与月结', href:'#/tax', icon:'tax'},
+  {key:'chat', label:'问 AI', href:'#/chat', icon:'chat'},
   {key:'settings', label:'设置', href:'#/settings', icon:'settings'}
 ];
+const AGENCY_NAV = [
+  {key:'agency', label:'全局工作台', href:'#/agency', icon:'agency'},
+  {key:'companies', label:'公司管理', href:'#/companies', icon:'companies'}
+];
+const NAV = [...AGENCY_NAV, ...CORE_NAV, {key:'guide', label:'系统说明', href:'#/guide', icon:'guide'}];
+function visibleNavItems(){
+  const multi = Array.isArray(S.companies) && S.companies.length > 1;
+  return multi ? [...AGENCY_NAV, ...CORE_NAV] : CORE_NAV;
+}
+function booksSubTabsHtml(active){
+  const cid = S.companyId ? '#/c/' + encodeURIComponent(S.companyId) : '#';
+  const tabs = [['ledger','账本'], ['reports','报表'], ['assets','资产与折旧']];
+  return '<div class="tabbar" style="margin:-4px 0 14px" role="tablist">' +
+    tabs.map(([k, lbl]) => '<a class="tab' + (active === k ? ' active' : '') + '" href="' + cid + '/' + k + '" role="tab">' + lbl + '</a>').join('') +
+  '</div>';
+}
+function taxCloseSubTabsHtml(active){
+  const cid = S.companyId ? '#/c/' + encodeURIComponent(S.companyId) : '#';
+  const tabs = [['tax','税务与申报'], ['close','月结锁定']];
+  return '<div class="tabbar" style="margin:-4px 0 14px" role="tablist">' +
+    tabs.map(([k, lbl]) => '<a class="tab' + (active === k ? ' active' : '') + '" href="' + cid + '/' + k + '" role="tab">' + lbl + '</a>').join('') +
+  '</div>';
+}
 
 const S = {
   boot: null, period: null, view: 'today', param: '',
@@ -206,15 +223,18 @@ function closeModal(){ $('#modal-root').innerHTML = ''; }
 
 /* ───────────────────────── boot / nav ───────────────────────── */
 function buildNav(){
-  $('#nav').innerHTML = NAV.map(n => {
+  const items = visibleNavItems();
+  const multi = Array.isArray(S.companies) && S.companies.length > 1;
+  $('#nav').innerHTML = items.map((n, idx) => {
     const href = (n.key === 'agency' || n.key === 'companies' || n.key === 'guide' || !S.companyId)
       ? n.href
       : '#/c/' + encodeURIComponent(S.companyId) + '/' + n.key;
-    return '<a class="nav-item" data-view="' + n.key + '" href="' + href + '">' + ICONS[n.icon] + '<span>' + n.label + '</span><span class="nav-badge hidden" data-badge="' + n.key + '"></span></a>';
+    const sep = (multi && idx === AGENCY_NAV.length) ? '<div style="height:1px;background:var(--line,#e2ddd1);margin:8px 10px;"></div>' : '';
+    return sep + '<a class="nav-item" data-view="' + n.key + '" href="' + href + '">' + ICONS[n.icon] + '<span>' + n.label + '</span><span class="nav-badge hidden" data-badge="' + n.key + '"></span></a>';
   }).join('');
 }
 function mobileNavHtml(){
-  return '<div class="pop-title">页面</div>' + NAV.map(n => '<a class="pop-item mobile-nav-item' + (n.key === S.view ? ' selected' : '') + '" href="' + n.href + '" role="menuitem" data-nav="' + n.key + '">' + ICONS[n.icon] + '<span class="grow">' + n.label + '</span>' + (n.key === S.view ? '<span class="check">' + ICONS.check + '</span>' : '') + '</a>').join('');
+  return '<div class="pop-title">页面</div>' + visibleNavItems().map(n => '<a class="pop-item mobile-nav-item' + (n.key === S.view ? ' selected' : '') + '" href="' + n.href + '" role="menuitem" data-nav="' + n.key + '">' + ICONS[n.icon] + '<span class="grow">' + n.label + '</span>' + (n.key === S.view ? '<span class="check">' + ICONS.check + '</span>' : '') + '</a>').join('');
 }
 function ensureMobileNavBtn(){
   if ($('#mobile-nav-btn')) return;
@@ -387,7 +407,12 @@ async function renderRoute(){
   } else if (view === 'payroll') {
     S.inboxTab = 'payroll';
     activeNav = 'inbox';
+  } else if (view === 'reports' || view === 'assets') {
+    activeNav = 'ledger';
+  } else if (view === 'close') {
+    activeNav = 'tax';
   }
+  buildNav();
   $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.view === activeNav));
   buildSideFoot();
   buildPeriodSelect();
@@ -582,7 +607,36 @@ async function viewToday(root){
   // P1-10 合规事项单独一块（不塞进税卡）；逾期项叫「最早逾期」
   const next = d.next_obligation;
   const nextTxt = next ? ((obOverdue(next) ? '最早逾期 ' : '下一笔 ') + esc(next.due_at) + ' · ' + esc(next.title)) : '暂无待办';
-  root.innerHTML = '<h1 class="h1">' + headline + '</h1>' + overdueHtml + onboardingHtml() +
+  const flowSteps = (() => {
+    const cid = S.companyId ? '#/c/' + encodeURIComponent(S.companyId) : '#';
+    const hasDocs = hasAct || (d.pending_count || 0) > 0;
+    const pendingN = d.pending_count || 0;
+    const odN = overdueCount || 0;
+    let ctaHref = cid + '/inbox', ctaLabel = '去上传本月资料 →', activeIdx = 0;
+    if (pendingN > 0) { activeIdx = 1; ctaHref = cid + '/inbox/proposals'; ctaLabel = '去拍板 ' + pendingN + ' 笔提案 →'; }
+    else if (hasAct && odN > 0) { activeIdx = 2; ctaHref = cid + '/tax'; ctaLabel = '去处理 ' + odN + ' 项税事 →'; }
+    else if (hasAct) { activeIdx = 3; ctaHref = cid + '/close'; ctaLabel = '去月结锁定 →'; }
+    const steps = [
+      { n: '1', label: '收资料', href: cid + '/inbox', done: hasDocs },
+      { n: '2', label: '拍板入账' + (pendingN > 0 ? ' (' + pendingN + ')' : ''), href: cid + '/inbox/proposals', done: hasAct && pendingN === 0 },
+      { n: '3', label: '核税报税', href: cid + '/tax', done: hasAct && pendingN === 0 && odN === 0 },
+      { n: '4', label: '月结锁定', href: cid + '/close', done: false }
+    ];
+    return '<div class="card mt12" id="monthly-flow-bar" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">' +
+      '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+        steps.map((st, i) => {
+          const isCur = i === activeIdx;
+          const style = isCur
+            ? 'font-weight:600;color:var(--jade,#256b51);background:rgba(37,107,81,.09);padding:4px 10px;border-radius:999px;text-decoration:none;'
+            : (st.done ? 'color:var(--jade,#256b51);padding:4px 8px;text-decoration:none;' : 'color:var(--muted,#667085);padding:4px 8px;text-decoration:none;');
+          const arrow = i < steps.length - 1 ? '<span class="muted tiny">→</span>' : '';
+          return '<a class="small" style="' + style + '" href="' + st.href + '">' + (st.done && !isCur ? '✓ ' : st.n + '. ') + esc(st.label) + '</a>' + arrow;
+        }).join('') +
+      '</div>' +
+      '<a class="btn sm primary" href="' + ctaHref + '">' + esc(ctaLabel) + '</a>' +
+    '</div>';
+  })();
+  root.innerHTML = '<h1 class="h1">' + headline + '</h1>' + flowSteps + overdueHtml + onboardingHtml() +
     '<div class="quick-wrap mt12"><input id="quick-input" placeholder="说一句话，问账房…" autocomplete="off"><button class="send-btn" id="quick-send" title="发送">↑</button></div>' +
     '<div class="chips">' + (function(){ const _cm = Number(String(S.period || '').slice(5, 7)) || 12; return ['华为云 ' + _cm + ' 月发票，帮我记一下','这个月要交什么税？','帮我月结', _cm + ' 月工资还是 5000'].map(t => '<button class="chip" data-act="quick" data-text="' + esc(t) + '">' + esc(t) + '</button>').join(''); })() + '</div>' +
     '<div class="stat-grid">' +
@@ -1107,7 +1161,7 @@ async function viewLedger(root){
     const compact = raw.replace(/[,\s¥￥]/g, '');
     return tokens.every(t => raw.indexOf(t) >= 0 || compact.indexOf(t.replace(/[,\s¥￥]/g, '')) >= 0);
   };
-  root.innerHTML = '<h1 class="h1">账本</h1>' +
+  root.innerHTML = '<h1 class="h1">账与表</h1>' + booksSubTabsHtml('ledger') +
     '<div class="row between" style="margin-bottom:12px"><div class="row">' +
       (allPeriods ? '<a class="chip" href="#/ledger">只看本期</a>' : '<a class="chip" href="#/ledger/all">全部期间</a>') +
       '<button class="chip ' + (filter === 'all' ? 'active' : '') + '" data-act="ledger-filter" data-filter="all">全部 ' + all.length + '</button>' +
@@ -1204,7 +1258,7 @@ async function viewReports(root){
   const explainHtml = hasActivity
     ? '<div class="small"><span class="badge jade">AI 解释</span> <span class="muted">' + esc(explain) + '</span>' + (explainExtra ? ' <span class="muted">' + esc(explainExtra) + '</span>' : '') + '</div>'
     : '<div class="small report-empty"><span class="badge amber">本月提示</span> <span>' + esc(monthTxt) + '还没有凭证，本月报表暂无数据。</span><div class="tiny mt8">本月净利润和各项费用暂为 ¥0.00；记一笔凭证或导入流水后，这里会自动更新。' + (prev ? '上月报表仅作历史对比，不代表本月发生额。' : '') + '</div></div>';
-  root.innerHTML = '<h1 class="h1">报表</h1>' +
+  root.innerHTML = '<h1 class="h1">账与表</h1>' + booksSubTabsHtml('reports') +
     '<div class="card"><div class="row between"><div><div class="tiny">' + periodLabel(S.period) + ' · 小企业会计准则</div><div style="font-size:21px;font-weight:700;margin-top:4px">本月净利润 ' + fmt(is.net_profit_cents) + '</div></div><div class="right"><div class="tiny">本年累计净利润</div><div class="strong num" style="font-size:18px">' + fmt(st.ytd_net_profit_cents) + '</div></div></div><div class="divider"></div>' + explainHtml + '</div>' +
     '<div class="tabbar">' + tabs + '</div><div class="panel">' + panel + '</div>' + budgetHtml(budget);
 }
@@ -1293,8 +1347,9 @@ async function viewTax(root){
   const pols = t.policies || [];
   const allNotes = Array.isArray(t.notes) ? t.notes : [];
   const vatNotes = (vat.notes || []).filter(n => !allNotes.includes(n));
-  root.innerHTML = '<div class="tk-tax-head"><div><h1 class="h1">税务</h1><div class="sub" style="margin:-8px 0 14px">' + esc(S.boot.company.region) + ' · 小规模纳税人 · ' + periodLabel(S.period) + ' · 按季申报</div></div>' +
+  root.innerHTML = '<div class="tk-tax-head"><div><h1 class="h1">报税与月结</h1><div class="sub" style="margin:-8px 0 14px">' + esc(S.boot.company.region) + ' · 小规模纳税人 · ' + periodLabel(S.period) + ' · 按季申报</div></div>' +
     '<div class="tk-head-actions"><button type="button" class="btn sm" data-act="tk-open-wizard">接管设置</button><button type="button" class="btn sm" data-act="tk-bulk-agency">批量处理历史逾期</button></div></div>' +
+    taxCloseSubTabsHtml('tax') +
     verifyBannerHtml +
     (overdueCount > 0 ? '<div class="alert-red" id="tax-overdue-banner"><b>' + overdueCount + ' 项已逾期</b><span>已置顶展示前 5 条，其余历史逾期可展开查看。</span></div>' : '') +
     '<div class="grid-2"><div>' +
@@ -1341,7 +1396,11 @@ function checkRow(it){
   const st = checkState(it);
   const ico = st === 'ok' ? '<span class="check-ico ok">✓</span>' : (st === 'fail' ? '<span class="check-ico bad">!</span>' : '<span class="check-ico na">—</span>');
   const href = checkActionHref(it);
-  const act = href ? '<a class="check-action" href="' + href + '">去处理 →</a>' : '';
+  let inlineAct = '';
+  if (st === 'fail' && it.code === 'proposals') {
+    inlineAct = '<button type="button" class="btn sm primary" data-act="close-fix-proposals" style="margin-right:6px;">原地确认绿灯提案</button>';
+  }
+  const act = inlineAct + (href ? '<a class="check-action" href="' + href + '">去处理 →</a>' : '');
   return '<div class="check-row ' + st + '">' + ico + '<div class="check-main"><div class="check-title">' + esc(it.title) + '</div><div class="check-detail">' + esc(it.detail) + '</div></div>' + act + '</div>';
 }
 async function viewClose(root){
@@ -1359,8 +1418,12 @@ async function viewClose(root){
       return '<div class="blocker-row"><span>· ' + esc(it.title) + (it.detail ? '：' + esc(it.detail) : '') + '</span>' + (href ? '<a href="' + href + '">去处理 →</a>' : '') + '</div>';
     }).join('') + '</div>' : '';
   const onlyVouchersMissing = !closed && blockers.length === 1 && blockers[0].code === 'vouchers';
-  root.innerHTML = '<h1 class="h1">月结</h1><div class="sub" style="margin:-8px 0 14px">' + periodLabel(S.period) + ' · ' + (closed ? '已结账' : '待结账') + '</div>' +
-    '<div class="grid-2"><div class="card"><h3 class="h3">结账检查清单</h3>' + blockersHtml + items.map(checkRow).join('') + '<div class="divider"></div>' +
+  const quickFixBar = !closed
+    ? '<div class="row" style="gap:8px;flex-wrap:wrap;margin:10px 0;"><button type="button" class="btn sm" data-act="asset-depreciation">一键计提折旧提案</button><button type="button" class="btn sm" data-act="prepaid-amortize">一键摊销费用提案</button></div>'
+    : '';
+  root.innerHTML = '<h1 class="h1">报税与月结</h1><div class="sub" style="margin:-8px 0 14px">' + periodLabel(S.period) + ' · ' + (closed ? '已结账' : '待结账') + '</div>' +
+    taxCloseSubTabsHtml('close') +
+    '<div class="grid-2"><div class="card"><h3 class="h3">结账检查清单</h3>' + blockersHtml + items.map(checkRow).join('') + quickFixBar + '<div class="divider"></div>' +
       '<div class="row between"><div class="tiny">结账后期间锁定，不能过账；重开需填写原因并留痕。' + (!closed && !canClose ? '<br>先处理上面未完成项，按钮才能点。' : '') + '</div><div class="row">' + (closed ? '<button class="btn" data-act="reopen-period">重开期间</button>' : ((onlyVouchersMissing ? '<button class="btn" data-act="close-zero-period">本月无业务 · 零业务结账</button>' : '') + '<button class="btn primary" data-act="close-period" ' + (canClose ? '' : 'disabled') + '>一键结账</button>')) + '</div></div></div>' +
     '<div class="card"><h3 class="h3">月结后数字</h3>' +
       '<div class="kv"><span>本月净利润</span><span class="v">' + fmt(is.net_profit_cents) + '</span></div>' +
@@ -2310,6 +2373,14 @@ document.addEventListener('click', async (e) => {
     else if (act === 'onboarding-close') { try { localStorage.setItem('ai-ledger-onboarding-v1', '1'); } catch(err) {} const card = document.getElementById('onboarding-card'); if (card) card.remove(); }
     else if (act === 'mobile-nav') { popOpen(el, mobileNavHtml(), 'mobile-nav-pop'); }
     else if (act === 'tax-recalc') { doTaxRecalc(); }
+    else if (act === 'close-fix-proposals') {
+      try {
+        const pr = await api('/api/proposals');
+        const ready = (pr.proposals || []).filter(p => p.status === 'ready');
+        if (!ready.length) { toast('没有可直接确认的绿灯提案，请去资料收集人工复核', 'err'); return; }
+        openConfirmAllReadyModal(ready.map(p => p.id).join(','), ready.reduce((s, p) => s + proposalTotalCents(p), 0));
+      } catch(e) { toast(e.message, 'err'); }
+    }
     else if (act === 'close-period') { await openCloseModal(); }
     else if (act === 'close-confirm') { await doClose(false); }
     else if (act === 'close-zero-period') { openZeroCloseModal(); }
@@ -2442,66 +2513,7 @@ document.addEventListener('change', (e) => {
 boot();
 
 
-/* ───────────────────────── V1.1：银行 ───────────────────────── */
-async function viewBank(root){
-  const accts = await api('/api/bank/accounts');
-  const accounts = accts.accounts || [];
-  if (!S.bankAccount || !accounts.some(a => a.id === S.bankAccount)) S.bankAccount = accounts.length ? accounts[0].id : null;
-  const acc = accounts.find(a => a.id === S.bankAccount);
-  if (!acc) { root.innerHTML = '<h1 class="h1">银行</h1><div class="card empty">还没有银行账户。</div>'; return; }
-  const txns = (await api('/api/bank/transactions?account_id=' + encodeURIComponent(acc.id) + '&period=' + S.period)).transactions || [];
-  let rec = null;
-  try { rec = await api('/api/bank/reconciliation?account_id=' + encodeURIComponent(acc.id) + '&period=' + S.period + '&saved=1'); } catch(e) { rec = null; }
-  const chips = accounts.map(a => '<button class="chip ' + (a.id === acc.id ? 'active' : '') + '" data-act="bank-account" data-id="' + esc(a.id) + '">' + esc(a.name) + ' · ' + esc(a.ledger_code) + '</button>').join('');
-  const rows = txns.length ? txns.map(t => {
-    const dir = t.direction === 'in' ? '<span class="badge jade">收入</span>' : '<span class="badge">支出</span>';
-    let st, ops;
-    if (t.match_status === 'matched') {
-      st = '<span class="badge jade">已匹配</span>';
-      ops = (t.voucher_id ? '<a class="btn sm" href="#/ledger/' + esc(t.voucher_id) + '">' + esc(t.voucher_no || '看凭证') + '</a>' : '') + '<button class="btn sm ghost" data-act="bank-unmatch" data-id="' + esc(t.id) + '">取消匹配</button>';
-    } else if (t.match_status === 'ignored') {
-      st = '<span class="badge">已忽略</span>'; ops = '<button class="btn sm" data-act="bank-unmatch" data-id="' + esc(t.id) + '">恢复</button>';
-    } else {
-      st = '<span class="badge amber">待匹配</span>';
-      ops = '<button class="btn sm" data-act="bank-candidates" data-id="' + esc(t.id) + '">找候选</button><button class="btn sm ghost" data-act="bank-ignore" data-id="' + esc(t.id) + '">忽略</button>';
-    }
-    return '<tr><td class="num">' + esc(t.txn_date) + '</td><td>' + dir + ' <b class="num">' + fmt(t.amount_cents) + '</b></td><td>' + esc(t.counterparty || '') + '<div class="tiny">' + esc(t.memo || '') + '</div></td><td class="num">' + (t.balance_cents == null ? '—' : fmt(t.balance_cents)) + '</td><td>' + st + '</td><td>' + ops + '</td></tr>';
-  }).join('') : '<tr><td colspan="6" class="empty">本期还没有导入银行流水。</td></tr>';
-  const recHtml = rec ? (
-    '<div class="card"><h3 class="h3">余额调节表 · ' + esc(S.period) + ' <span class="badge ' + (rec.reconciled ? 'jade' : 'red') + '">' + (rec.reconciled ? '调节后相等' : '仍有差异') + '</span></h3>' +
-    '<div class="grid-2" style="grid-template-columns:1fr 1fr"><div>' +
-      '<div class="kv"><span>银行对账单余额</span><span class="v">' + fmt(rec.statement_balance_cents) + '</span></div>' +
-      '<div class="kv"><span>加：企业已收、银行未收</span><span class="v">' + fmt((rec.book_side || []).filter(x => x.direction === 'in').reduce((s,x) => s + x.amount_cents, 0)) + '</span></div>' +
-      '<div class="kv"><span>减：企业已付、银行未付</span><span class="v">' + fmt((rec.book_side || []).filter(x => x.direction === 'out').reduce((s,x) => s + x.amount_cents, 0)) + '</span></div>' +
-      '<div class="kv"><span>调节后银行余额</span><span class="v">' + fmt(rec.adjusted_bank_cents) + '</span></div>' +
-    '</div><div>' +
-      '<div class="kv"><span>企业账面余额</span><span class="v">' + fmt(rec.ledger_balance_cents) + '</span></div>' +
-      '<div class="kv"><span>加：银行已收、企业未收</span><span class="v">' + fmt((rec.bank_side || []).filter(x => x.direction === 'in').reduce((s,x) => s + x.amount_cents, 0)) + '</span></div>' +
-      '<div class="kv"><span>减：银行已付、企业未付</span><span class="v">' + fmt((rec.bank_side || []).filter(x => x.direction === 'out').reduce((s,x) => s + x.amount_cents, 0)) + '</span></div>' +
-      '<div class="kv"><span>调节后账面余额</span><span class="v">' + fmt(rec.adjusted_book_cents) + '</span></div>' +
-    '</div></div>' +
-    '<div class="tiny mt8">差异 ' + fmt(rec.difference_cents) + ' · 银行已记企业未记 ' + (rec.bank_side || []).length + ' 笔 · 企业已记银行未记 ' + (rec.book_side || []).length + ' 笔</div></div>'
-  ) : '<div class="card empty">还没有生成余额调节表。导入流水后点「生成余额调节表」。</div>';
-  root.innerHTML = '<h1 class="h1">银行</h1>' +
-    '<div class="row" style="margin-bottom:10px">' + chips + '<button class="chip" data-act="bank-add-account">＋ 新增账户</button></div>' +
-    '<div class="card"><div class="row between"><div><div class="strong">' + esc(acc.name) + ' <span class="tiny">→ 科目 ' + esc(acc.ledger_code) + '</span></div><div class="tiny">账面余额 ' + fmt(acc.ledger_balance_cents || 0) + ' · 未匹配 ' + (acc.unmatched_count || 0) + ' 笔</div></div>' +
-      '<div class="row"><label class="btn primary" style="display:inline-block;cursor:pointer">导入流水（CSV / JSON / XLSX）<input id="bank-file" type="file" accept=".csv,.json,.xlsx,.xls" style="display:none"></label><button class="btn" data-act="bank-auto">自动匹配</button></div></div>' +
-      '<div class="tiny mt8">CSV 列名支持：交易日期 / 摘要 / 对方户名 / 交易金额 / 收支方向 / 余额 / 流水号（同义词自动识别）；导入文件按 SHA-256 归档去重。</div></div>' +
-    '<div class="section-row"><h2>流水</h2><span class="tiny">' + txns.length + ' 笔</span></div>' +
-    '<div class="table-wrap"><table class="table"><thead><tr><th>日期</th><th>方向 / 金额</th><th>对方 / 摘要</th><th class="right">余额</th><th>匹配</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-    '<div class="section-row"><h2>余额调节</h2><div class="row"><input id="bank-stmt-balance" class="form-input" style="width:170px" type="number" step="0.01" placeholder="对账单余额（元）" value="' + (rec ? (rec.statement_balance_cents / 100).toFixed(2) : (typeof S.lastBankBalanceCents === 'number' ? (S.lastBankBalanceCents / 100).toFixed(2) : (txns.length && txns[txns.length - 1].balance_cents != null ? (txns[txns.length - 1].balance_cents / 100).toFixed(2) : ''))) + '"><button class="btn" data-act="bank-reconcile">生成余额调节表</button></div></div>' + recHtml;
-  const f = $('#bank-file');
-  if (f) f.addEventListener('change', async () => {
-    const file = f.files && f.files[0]; if (!file) return;
-    try {
-      toast('正在导入 ' + file.name + ' …');
-      const b64 = await readFileBase64(file);
-      const r = await api('/api/bank/import', { method:'POST', body:{ account_id: acc.id, filename:file.name, mime:file.type || '', content_base64:b64 } });
-      toast('导入完成：新增 ' + r.imported + ' 笔，重复 ' + (r.duplicates || 0) + ' 笔');
-      await renderRoute();
-    } catch(e) { toast(e.message, 'err'); }
-  });
-}
+/* ───────────────────────── V1.1：银行账户弹窗与对账辅助（原独立 viewBank 已合并入资料收集） ───────────────────────── */
 function openBankAccountModal(){
   openModal('<h3>新增银行账户</h3><div class="form-row"><input id="ba-name" class="form-input" placeholder="账户名（如 微众银行）"></div><div class="form-row"><input id="ba-bank" class="form-input" placeholder="银行名称"></div><div class="form-row"><input id="ba-no" class="form-input" placeholder="账号（可选）"></div><div class="form-row"><input id="ba-open" class="form-input" type="number" step="0.01" placeholder="期初余额（元，可选）"><select id="ba-ledger" class="form-input"><option value="1002.01">1002.01 银行存款—微众银行</option><option value="1002.02">1002.02 银行存款—平安银行</option></select></div><div class="form-row"><button class="btn primary" data-act="bank-add-account-confirm">保存</button><button class="btn" data-act="close-modal">取消</button></div>');
 }
@@ -2536,7 +2548,7 @@ async function viewAssets(root){
   const aRows = assets.length ? assets.map(a => '<tr><td><b>' + esc(a.name) + '</b><div class="tiny">' + esc(a.category || '') + ' · ' + esc(a.purchase_date) + '</div></td><td class="num">' + fmt(a.original_cost_cents) + '</td><td class="num">' + fmt(a.monthly_depreciation_cents) + '</td><td class="num">' + fmt(a.accumulated_cents) + '</td><td class="num">' + fmt(a.remaining_cents) + '</td><td>' + (a.status === 'depreciated' ? '<span class="badge">已提完</span>' : '<span class="badge jade">使用中</span>') + '</td><td><button class="btn sm" data-act="asset-schedule" data-id="' + esc(a.id) + '">折旧计划</button></td></tr>').join('') : '<tr><td colspan="7" class="empty">还没有固定资产卡片。点击「新增资产」。</td></tr>';
   const pRows = prepaid.length ? prepaid.map(p => '<tr><td><b>' + esc(p.name) + '</b><div class="tiny">' + esc(p.start_period) + ' 起 · ' + p.months + ' 个月 · 借 ' + esc(p.expense_account) + ' / 贷 ' + esc(p.asset_account) + '</div></td><td class="num">' + fmt(p.total_cents) + '</td><td class="num">' + fmt(p.monthly_cents) + '</td><td class="num">' + fmt(p.amortized_cents) + '</td><td class="num">' + fmt(p.remaining_cents) + '</td><td>' + p.posted_months + '/' + p.months + ' 期</td></tr>').join('') : '<tr><td colspan="6" class="empty">没有待摊费用项目。</td></tr>';
   const rdEntries = (rd.entries || []).length ? rd.entries.map(e => '<div class="kv"><span class="tiny">' + esc(e.date) + ' · ' + esc(e.no) + ' · ' + esc(e.summary) + ' · ' + esc(e.account_name) + '</span><span class="v">' + fmt(e.amount_cents) + '</span></div>').join('') : '<div class="tiny">本期没有研发支出。</div>';
-  root.innerHTML = '<h1 class="h1">资产</h1>' +
+  root.innerHTML = '<h1 class="h1">账与表</h1>' + booksSubTabsHtml('assets') +
     '<div class="card"><div class="row between"><div><h3 class="h3">固定资产卡片</h3><div class="tiny">直线法 · 当月增加次月起计提 · 最后一个月补差</div></div><div class="row"><button class="btn" data-act="asset-add">＋ 新增资产</button><button class="btn primary" data-act="asset-depreciation">生成本期折旧提案</button></div></div>' +
     '<div class="table-wrap mt12"><table class="table"><thead><tr><th>资产</th><th class="right">原值</th><th class="right">月折旧</th><th class="right">累计折旧</th><th class="right">净值</th><th>状态</th><th></th></tr></thead><tbody>' + aRows + '</tbody></table></div></div>' +
     '<div class="card"><div class="row between"><div><h3 class="h3">待摊费用</h3><div class="tiny">按受益期平均摊销，确认提案后过账</div></div><div class="row"><button class="btn" data-act="prepaid-add">＋ 新增待摊</button><button class="btn primary" data-act="prepaid-amortize">生成本期摊销提案</button></div></div>' +
@@ -2576,38 +2588,7 @@ async function submitPrepaid(){
   } catch(e) { toast(e.message, 'err'); }
 }
 
-/* ───────────────────────── V1.1：工资 ───────────────────────── */
-async function viewPayroll(root){
-  const [rr, ee] = await Promise.all([api('/api/payroll/runs?period=' + S.period), api('/api/employees')]);
-  const runs = rr.runs || []; const emps = ee.employees || [];
-  const rows = runs.length ? runs.map(r => {
-    let ops = '';
-    if (r.status === 'draft') ops = '<button class="btn sm primary" data-act="payroll-propose" data-id="' + esc(r.id) + '">生成 3 张提案</button>';
-    else if (r.status === 'proposed') ops = '<button class="btn sm primary" data-act="payroll-confirm" data-id="' + esc(r.id) + '">一键确认整组</button>';
-    else ops = '<span class="badge jade">已入账</span>';
-    return '<tr><td><b>' + esc(r.employee_name) + '</b><div class="tiny">' + esc(r.period) + '</div></td><td class="num">' + fmt(r.gross_cents) + '</td><td class="num">' + fmt(r.personal_social_cents) + '</td><td class="num">' + fmt(r.unit_social_cents) + '</td><td class="num">' + fmt(r.iit_cents) + '</td><td class="num"><b>' + fmt(r.net_cents) + '</b></td><td>' + ops + '</td></tr>';
-  }).join('') : '<tr><td colspan="7" class="empty">本期还没有工资表。导入 CSV 后自动计算社保与累计预扣个税。</td></tr>';
-  const empRows = emps.map(e => '<tr><td>' + esc(e.name) + '</td><td>' + esc(e.position || '') + '</td><td class="num">' + fmt(e.gross_cents) + '</td><td class="num">' + fmt(e.declared_wage_cents) + '</td><td class="num">' + fmt(e.special_deduction_cents) + '</td><td>' + (e.deep_hukou ? '深户' : '非深户') + '</td></tr>').join('');
-  root.innerHTML = '<h1 class="h1">工资</h1>' +
-    '<div class="card"><div class="row between"><div><h3 class="h3">导入工资表</h3><div class="tiny">CSV / JSON：姓名, 应发工资, 社保缴费工资, 专项附加扣除, 深户（金额单位元）。选好文件先预览，确认后才导入。</div></div><div class="row payroll-upload-actions"><button type="button" class="btn" onclick="window.payrollDownloadTemplate(false)">下载模板</button><button type="button" class="btn" onclick="window.payrollDownloadTemplate(true)">下载示例</button><label class="btn primary" style="display:inline-block;cursor:pointer">选择工资表文件<input id="payroll-file" type="file" accept=".csv,.json" style="display:none"></label></div></div></div>' +
-    '<div class="section-row"><h2>' + esc(S.period) + ' 工资运行</h2><span class="tiny">每个员工 3 张凭证：计提工资 / 发放工资 / 单位社保 · 可整组确认</span></div>' +
-    '<div class="table-wrap"><table class="table"><thead><tr><th>员工</th><th class="right">应发</th><th class="right">个人社保</th><th class="right">单位社保</th><th class="right">个税</th><th class="right">实发</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-    '<div class="section-row"><h2>员工</h2><span class="tiny">' + emps.length + ' 人</span></div>' +
-    '<div class="table-wrap"><table class="table"><thead><tr><th>姓名</th><th>岗位</th><th class="right">应发工资</th><th class="right">社保缴费工资</th><th class="right">专项附加扣除</th><th>户籍</th></tr></thead><tbody>' + empRows + '</tbody></table></div>';
-  const f = $('#payroll-file');
-  if (f) f.addEventListener('change', async () => {
-    const file = f.files && f.files[0]; if (!file) return;
-    try {
-      const b64 = await readFileBase64(file);
-      const parsed = payrollParsePreview(file.name, b64);
-      S.payrollPending = { name: file.name, b64: b64, period: S.period, parsed: parsed };
-      openModal(payrollPreviewModalHtml(parsed, file.name, S.period), true);
-    } catch(e) { toast(e.message, 'err'); }
-    f.value = '';
-  });
-}
-
-/* ───────────────────────── V1.1：发票查验 / 申报包 ───────────────────────── */
+/* ───────────────────────── V1.1：发票查验 / 申报包（原独立 viewPayroll 已合并入资料收集） ───────────────────────── */
 async function openInvoiceVerify(id){
   try {
     const t = await api('/api/invoices/' + id + '/verification-task');
