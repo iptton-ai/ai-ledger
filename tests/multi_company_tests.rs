@@ -312,3 +312,55 @@ async fn cross_company_isolation_mismatch_and_archive_readonly() {
         .unwrap();
     assert_eq!(audit["ok"], true);
 }
+
+#[tokio::test]
+async fn blank_company_has_no_overdue_historical_obligations_and_no_hardcoded_demo_copy() {
+    let (base, _tmp) = spawn_app().await;
+    let client = reqwest::Client::new();
+
+    let created: Value = client
+        .post(format!("{}/api/agency/companies", base))
+        .json(&json!({
+            "name": "深圳新设立测试有限公司",
+            "tax_no": "91440300MA5NEW0001",
+            "district": "南山区"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let cid = created["company"]["id"].as_str().unwrap().to_string();
+
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let period = &today[0..7];
+    let dash: Value = client
+        .get(format!("{}/api/c/{}/dashboard?period={}", base, cid, period))
+        .header("X-Company-Id", &cid)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(dash["overdue_count"], 0, "新建空白公司不应自带建账前逾期事项");
+
+    let obs: Value = client
+        .get(format!("{}/api/c/{}/obligations", base, cid))
+        .header("X-Company-Id", &cid)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let list = obs["obligations"].as_array().unwrap();
+    assert!(!list.is_empty(), "应生成未来的法定办税事项");
+    for item in list {
+        let due_at = item["due_at"].as_str().unwrap_or("");
+        assert!(due_at >= today.as_str(), "不应包含早于今天的待办事项: {} ({})", item["id"], due_at);
+        let detail = item["detail"].as_str().unwrap_or("");
+        assert!(!detail.contains("1,425.83"), "模板文案不应残留单公司硬编码数字: {}", detail);
+    }
+}

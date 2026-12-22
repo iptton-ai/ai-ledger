@@ -341,9 +341,18 @@ pub fn build_obligations(from: &str, to: &str) -> Vec<Obligation> {
     let end_month = to[0..7].to_string();
     while month <= end_month {
         let prev = prev_month(&month);
-        items.push(obligation(&format!("iit:{}", month), "iit", "monthly", &format!("个税申报（{} 月）", prev), &format!("申报 {} 月工资个税；单人、工资 5,000 时本期通常为 0 元。", prev), &month, &monthly_deadline(&month), "自然人电子税务局（扣缴端）", "申报回执", "P0"));
-        items.push(obligation(&format!("social:{}", month), "social", "monthly", &format!("社保缴费（{} 月）", month), &format!("申报并缴纳 {} 月社保；缴费工资 5,000 时单位 1,425.83、个人 586.22。", month), &month, &format!("{}-25", month), "电子税务局 · 社保费", "缴费凭证", "P0"));
-        items.push(obligation(&format!("books:{}", month), "books", "monthly", &format!("记账与归档（{} 月）", prev), &format!("银行流水、工资表、社保凭证、发票、完税凭证归档并出月报（{} 月）。", prev), &month, &format!("{}-10", month), "本地", "凭证、科目余额表、利润表", "P1"));
+        let iit_due = monthly_deadline(&month);
+        if within(&iit_due, from, to) {
+            items.push(obligation(&format!("iit:{}", month), "iit", "monthly", &format!("个税申报（{} 月）", prev), &format!("申报 {} 月工资薪金个税；按累计预扣法申报，当期应纳税额为 0 也需按月零申报。", prev), &month, &iit_due, "自然人电子税务局（扣缴端）", "申报回执", "P0"));
+        }
+        let social_due = format!("{}-25", month);
+        if within(&social_due, from, to) {
+            items.push(obligation(&format!("social:{}", month), "social", "monthly", &format!("社保缴费（{} 月）", month), &format!("申报并缴纳 {} 月社保费；按在职员工当月实际参保基数核算并申报缴纳。", month), &month, &social_due, "电子税务局 · 社保费", "缴费凭证", "P0"));
+        }
+        let books_due = format!("{}-10", month);
+        if within(&books_due, from, to) {
+            items.push(obligation(&format!("books:{}", month), "books", "monthly", &format!("记账与归档（{} 月）", prev), &format!("银行流水、工资表、社保凭证、发票、完税凭证归档并出月报（{} 月）。", prev), &month, &books_due, "本地", "凭证、科目余额表、利润表", "P1"));
+        }
         month = add_months(&month, 1);
     }
     let start_year: i32 = from[0..4].parse().unwrap_or(2026);

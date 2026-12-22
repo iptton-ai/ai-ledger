@@ -192,12 +192,19 @@ pub fn init_blank_company(conn: &mut Connection, data_dir: &Path, input: &crate:
         conn.execute("INSERT INTO periods (period, status) VALUES (?1, 'open')", params![p])?;
     }
 
-    // 初始化当年税务义务日历
-    service::seed_obligations(
-        conn,
-        &format!("{:04}-01-01", fiscal_year),
-        &format!("{:04}-12-31", fiscal_year),
-    )?;
+    // 初始化税务义务日历：未填成立日期则从今天起算，避免新建空白公司自带历史逾期
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let ob_from = input
+        .established_date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.len() == 10 && s.as_bytes().get(4) == Some(&b'-') && s.as_bytes().get(7) == Some(&b'-'))
+        .map(str::to_string)
+        .unwrap_or_else(|| today.clone());
+    let today_year: i64 = today[0..4].parse().unwrap_or(fiscal_year);
+    let ob_end_year = std::cmp::max(fiscal_year, today_year) + 1;
+    let ob_to = format!("{:04}-06-30", ob_end_year);
+    service::seed_obligations(conn, &ob_from, &ob_to)?;
 
     // 默认银行账户（不灌入任何流水或余额）
     let bank_name = input

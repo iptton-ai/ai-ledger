@@ -129,6 +129,16 @@ test('resolveConfig：默认值与环境变量覆盖', () => {
   assert.equal(main.resolveConfig({ LEDGER_PORT: 'abc' }).port, 41790, '非法端口回落到默认值');
 });
 
+test('detectProjectRoot：源码/worktree 使用当前仓库根，.asar 回退主仓库', () => {
+  const repoRoot = path.resolve(__dirname, '../..');
+  assert.equal(main.DEFAULTS.serverDir, repoRoot);
+  assert.equal(main.DEFAULTS.serverBin, path.join(repoRoot, 'target/release/ai-ledger'));
+  assert.equal(
+    main.detectProjectRoot('/Applications/AI 账房.app/Contents/Resources/app.asar'),
+    '/Users/zxnap/研翎科技有限公司/ai-ledger',
+  );
+});
+
 test('buildDshArgs：不能出现 web 位置参数（会被展开成第二个 --profile 而报错）', () => {
   const args = main.buildDshArgs(tempConfig());
   assert.deepEqual(args, ['--profile', 'ledger', '--no-open', '--port', '41790']);
