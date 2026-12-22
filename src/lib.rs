@@ -6,6 +6,7 @@ pub mod backup;
 pub mod bank;
 pub mod chatops;
 pub mod db;
+pub mod dsh;
 pub mod eval;
 pub mod invoice;
 pub mod ledger;
@@ -26,6 +27,7 @@ pub mod taxpacket;
 pub mod tenant;
 
 use ai::AiConfig;
+use dsh::DshGateway;
 use rusqlite::Connection;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -48,6 +50,8 @@ pub struct AppState {
     /// 带开始时间是为了兜底：异常路径漏清理时，超过 TTL 的条目自动视为不活跃，
     /// 不然前端会永远显示「正在思考」（判例：Greeting 会话卡 21 分钟）。
     pub active_chats: Arc<Mutex<HashMap<String, (Arc<AtomicBool>, std::time::Instant)>>>,
+    /// DSH 服务契约网关（同源代理；见 src/dsh.rs 与 docs/11）。
+    pub dsh: Arc<DshGateway>,
 }
 
 impl AppState {
@@ -69,6 +73,7 @@ impl AppState {
             ai: AiConfig::from_env(),
             ai_saved: Arc::new(RwLock::new(saved)),
             active_chats: Arc::new(Mutex::new(HashMap::new())),
+            dsh: Arc::new(DshGateway::from_env()),
         })
     }
 

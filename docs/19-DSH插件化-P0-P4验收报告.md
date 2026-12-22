@@ -152,7 +152,8 @@ node scripts/import_opc_tax_state.mjs --base-url http://127.0.0.1:8791 --state ~
 3. **去除热路径 DDL**：移除 `reconcile.rs`、`settlement.rs`、`taxpacket.rs` 每次读写请求中重复执行的 `ensure_schema(conn)?`（统一由启动时 `db::migrate` 建表）。
 4. **跨境结算会计口径与找平修复**：`src/settlement.rs` 境外平台代扣税由 `5403 税金及附加` 改为 `5801 所得税费用`；`|diff_minor| > 2` 的未核对差额不再伪装为 `5603.01` 汇率折算舍入差，单独挂 `1221 其他应收款` / `2241 其他应付款`（待核查）。
 5. **去除个人/深圳硬编码**：`src/guides.rs` 移除 `5,000`、`shenzhen`、`深圳` 等硬编码，统一使用全国电子税务局入口 `https://etax.chinatax.gov.cn` 与通用 `etax-*` `system_id`。
-6. **大瘦身**：
+6. **清理一次性迁移包袱 & 恢复 DSH Runtime 完整链路**：
    - 删除已完成的一次性迁移脚本 `scripts/import_opc_tax_state.mjs`、`scripts/test_import_opc_tax_state.mjs` 及 3 个旁路导入端点（`POST /api/obligations/import-missing`、`POST /api/tax/packets/import`、`POST /api/receipts`）。
-   - 彻底拆除废弃的 DSH 反向网关：`src/dsh.rs`、`static/dsh.js`、`scripts/test_dsh_client.test.mjs`、`scripts/test_dsh_context.test.mjs`、`/api/dsh/*` 5 条路由、`#dsh-gate` 遮罩及 `desktop/main.js` 的 `LEDGER_WITH_DSH=1` 分支；`static/assistant.js` 保留「问账房」抽屉并剥离 `DshChat`/`/api/dsh/status` 耦合。
+   - **恢复 DSH Runtime 完整链路**：因业务强依赖会话附件与 Skill（尤其是 `ego-browser` 报税流程），保留 `src/dsh.rs`、`static/dsh.js`、`/api/dsh/*` 与 `static/assistant.js` 的 DSH 接入；同时升级 `desktop/main.js` 支持 `LEDGER_WITH_DSH=auto`（有本机或包内 `dsh-runtime` 自动启用完整 Runtime，缺失时优雅降级 `standalone`）及隔离 `DSH_HOME` / `AI_LEDGER_SKILLS_DIR`。
+   - 跨设备部署方案（含 `dsh-runtime/`、`skills/` 随附与 `ego-lite` 独立安装引导）见 [docs/20-独立桌面App跨设备部署方案.md](20-独立桌面App跨设备部署方案.md)。
 7. **文档对齐**：勾选 `docs/18` 中遗漏的 `P4-2`、`P4-3`、`P4-4`。

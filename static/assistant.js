@@ -57,6 +57,8 @@
     return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
   }
   function getS() { try { return (typeof S !== 'undefined') ? S : (window.S || null); } catch (e) { return window.S || null; } }
+  function getDsh() { try { return (typeof Dsh !== 'undefined') ? Dsh : (window.Dsh || null); } catch (e) { return window.Dsh || null; } }
+  function getDshChat() { try { return (typeof DshChat !== 'undefined') ? DshChat : (window.DshChat || null); } catch (e) { return window.DshChat || null; } }
   function toastMsg(msg, kind) {
     if (typeof window.toast === 'function') { try { window.toast(msg, kind); return; } catch (e) {} }
     if (window.console && console.warn) console.warn('[assistant] ' + msg);
@@ -122,11 +124,12 @@
     return { view: v, period: p, focus: focus, data_through: state.data_through != null ? state.data_through : null };
   }
   function isDshConnected() {
-    var S = getS();
-    return !(S && S.shell === 'dsh');
+    try { var D = getDsh(); if (D && typeof D.connected === 'boolean') return D.connected; } catch (e) {}
+    return false;
   }
   function checkDshConnected() {
-    return Promise.resolve(isDshConnected());
+    if (isDshConnected()) return Promise.resolve(true);
+    return safeJ('/api/dsh/status').then(function (r) { return !!(r.ok && r.data && r.data.connected); });
   }
 
   /* ───────────────────────── 状态 ───────────────────────── */
@@ -950,39 +953,36 @@
   };
 
   B['settings-dsh'] = function (data, meta) {
-    var S = getS();
-    var inDshShell = !!(S && S.shell === 'dsh');
-    var conclusion = inDshShell
-      ? '当前页面运行在 DSH 插件内，AI 对话由 DSH 原生会话完成；本抽屉的确定性解释直接读取内核 API。'
-      : '当前为独立运行模式，对话页使用内核自带 AI（/api/chat），不依赖 DSH。';
-    var basis = '<ul class="ans-list">' + li('壳模式：' + (inDshShell ? 'dsh' : 'standalone') + '。') + li('对话页的 AI 只读问答，不直接写账；入账、结账仍需你在页面上确认。') + '</ul>';
+    var connected = isDshConnected();
+    var conclusion = 'DSH 操作员是账房的 AI 对话代理（可以多轮追问、查政策、调用账房工具）；本抽屉的确定性解释不依赖它。' + (connected ? '当前已连接。' : '当前未连接；未连接时「继续问 AI」会提示暂不可用，但这里仍可看确定性解释与政策原文。');
+    var basis = '<ul class="ans-list">' + li('连接状态：Dsh.connected = ' + connected + '（也可看 /api/dsh/status）。') + li('对话页的 AI 只读问答，不直接写账；入账、结账仍需你在页面上确认。') + '</ul>';
     return {
       conclusion: conclusion, basis: basis,
       next: linkBtn('#/chat', '去对话页 →') + linkBtn('#/settings', '去设置页 →'),
-      sources: '壳模式：window.S.shell；内核 /api/chat',
-      aiQuestion: '内置 AI 对话和「问账房」有什么区别？'
+      sources: '/api/dsh/status（connected）；static/dsh.js（Dsh.connected）',
+      aiQuestion: 'DSH 操作员是什么？它和「问账房」有什么区别？'
     };
   };
 
   B['chat-diff'] = function (data, meta) {
-    var conclusion = '「问账房」是随页解释层：先用确定性 API 的数字把这一页讲清楚，不跳页、不调模型；「对话」页支持多轮追问、查政策和生成待确认提案。';
-    var basis = '<ul class="ans-list">' + li('当前上下文：view=' + E(meta.view) + '，period=' + E(meta.period) + '，data_through=' + E(state.data_through || '—') + '。') + li('回答规则要求数字只来自 API、合计以 tax_due_cents 为准、不得把有销售额的免税说成零申报。') + '</ul>';
+    var conclusion = '「问账房」是随页解释层：先用确定性 API 的数字把这一页讲清楚，不跳页、不调模型；「对话」页是 DSH 操作员，可以多轮追问、查政策、调用账房工具。复杂问题点「继续问 AI」，会带着当前页 / 期间 / 数据截至日跳到对话页。';
+    var basis = '<ul class="ans-list">' + li('当前上下文：view=' + E(meta.view) + '，period=' + E(meta.period) + '，data_through=' + E(state.data_through || '—') + '。') + li('「继续问 AI」把 {view, period, focus, data_through} 传给 DSH；回答规则要求数字只来自 API、合计以 tax_due_cents 为准、不得把有销售额的免税说成零申报。') + '</ul>';
     return {
       conclusion: conclusion, basis: basis,
       next: linkBtn('#/chat', '去对话页 →', true),
-      sources: '当前上下文：Assistant.currentContext()',
+      sources: '当前上下文：Assistant.currentContext()；/api/dsh/status；static/dsh.js（DshChat）',
       aiQuestion: '「问账房」和对话页有什么区别？我什么时候该点「继续问 AI」？'
     };
   };
 
   B['chat-context'] = function (data, meta) {
     var ctx = currentContext();
-    var conclusion = '会。点「继续问 AI」时会把当前上下文带入提问：页面 ' + (VIEW_LABELS[ctx.view] || ctx.view) + '、账套期间 ' + ctx.period + '（' + periodLabel(ctx.period) + '）、数据截至 ' + (ctx.data_through || '—') + '。';
+    var conclusion = '会。点「继续问 AI」时会把当前上下文传给 DSH：页面 ' + (VIEW_LABELS[ctx.view] || ctx.view) + '、账套期间 ' + ctx.period + '（' + periodLabel(ctx.period) + '）、数据截至 ' + (ctx.data_through || '—') + '。';
     var basis = '<ul class="ans-list">' + li('ctx = { view: "' + E(ctx.view) + '", period: "' + E(ctx.period) + '", focus: ' + E(ctx.focus && ctx.focus.label ? ctx.focus.label : '') + ', data_through: ' + (ctx.data_through ? '"' + E(ctx.data_through) + '"' : 'null') + ' }。') + li('回答规则（写进 prompt）：数字只来自账房工具 API；合计以 tax_due_cents 为准；有销售额不得称「零申报」；先结论后依据（政策文号）再下一步；只读不写账。') + '</ul>';
     return {
       conclusion: conclusion, basis: basis,
       next: linkBtn('#/chat', '去对话页 →'),
-      sources: 'Assistant.currentContext()（view / period / focus / data_through）',
+      sources: 'Assistant.currentContext()（view / period / focus / data_through）；DshChat.askWithContext 的上下文前缀',
       aiQuestion: '现在问 AI 会带 ' + periodLabel(meta.period) + ' 的账期吗？'
     };
   };
@@ -1311,25 +1311,28 @@
   function continueAskAI(question, focusOverride) {
     var q = String(question || '').trim();
     if (!q) return Promise.resolve();
-    var S = getS();
-    if (S && S.shell === 'dsh') {
-      toastMsg('请在 DSH 原生会话里提问');
-      close(false);
-      return Promise.resolve(null);
-    }
-    var ctx = currentContext();
-    if (focusOverride) ctx.focus = focusOverride;
-    var prompt = buildContextPrompt(q, ctx);
-    hideBubble(false);
-    close(false);
-    if (typeof window.quickSend === 'function') {
-      return Promise.resolve(window.quickSend(prompt)).catch(function (e) {
-        toastMsg((e && e.message) ? e.message : AI_UNAVAILABLE);
-        return null;
-      });
-    }
-    try { location.hash = '#/chat'; } catch (e) {}
-    return Promise.resolve(null);
+    return checkDshConnected().then(function (connected) {
+      var DC = getDshChat();
+      if (!connected || !DC) { toastMsg(AI_UNAVAILABLE); return null; }
+      var ctx = currentContext();
+      if (focusOverride) ctx.focus = focusOverride;
+      hideBubble(false);
+      try {
+        if (typeof DC.askWithContext === 'function') {
+          close(false);
+          return Promise.resolve(DC.askWithContext(q, ctx)).then(function (res) {
+            if (res && !/^#\/chat/.test(location.hash || '')) { try { location.hash = '#/chat'; } catch (e) {} }
+            return res || null;
+          }, function (e) { toastMsg((e && e.message) ? e.message : AI_UNAVAILABLE); return null; });
+        }
+        var prompt = buildContextPrompt(q, ctx);
+        close(false);
+        return Promise.resolve(DC.newSession()).then(function (id) {
+          if (!id) return null;
+          return Promise.resolve(DC.sendPrompt(prompt)).then(function () { return true; });
+        }, function (e) { toastMsg((e && e.message) ? e.message : AI_UNAVAILABLE); return null; });
+      } catch (e) { toastMsg((e && e.message) ? e.message : AI_UNAVAILABLE); return null; }
+    });
   }
 
   var DISCLAIMER = '估算，不等于申报表。';

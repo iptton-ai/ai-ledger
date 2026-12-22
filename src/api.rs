@@ -9,6 +9,7 @@ use crate::payroll::{self, EmployeeInput};
 use crate::plan::{self, BudgetInput, ScenarioChange};
 use crate::taxpacket::{self, FlowInput, ReceiptInput};
 use crate::db;
+use crate::dsh;
 use crate::ledger;
 use crate::models::*;
 use crate::policy;
@@ -107,11 +108,13 @@ where
     }
 }
 
-/// 是否为不随公司切换的全局 API 路径（健康检查、全局公司目录、共享 AI 配置、离线评测）。
+/// 是否为不随公司切换的全局 API 路径（健康检查、全局公司目录、DSH 网关、共享 AI 配置、离线评测）。
 fn is_global_api_path(path: &str) -> bool {
     path == "/api/health"
         || path == "/api/agency"
         || path.starts_with("/api/agency/")
+        || path == "/api/dsh"
+        || path.starts_with("/api/dsh/")
         || path == "/api/settings/ai"
         || path.starts_with("/api/settings/ai/")
         || path == "/api/eval"
@@ -360,6 +363,12 @@ fn build_inner_router(state: AppState) -> Router {
         .route("/api/export", get(export_data))
         .route("/api/eval", get(eval_run))
         .route("/api/eval/llm", post(eval_llm_run))
+        // ── DSH 服务契约网关（同源代理）：connect / status / rpc / mux / file ──
+        .route("/api/dsh/connect", post(dsh::connect))
+        .route("/api/dsh/status", get(dsh::status))
+        .route("/api/dsh/rpc", post(dsh::rpc))
+        .route("/api/dsh/mux", get(dsh::mux))
+        .route("/api/dsh/file", get(dsh::file))
         .route("/api/settings/ai", get(ai_settings_get).post(ai_settings_save))
         .route("/api/settings/ai/test", post(ai_settings_test))
         .route("/api/bank/accounts", get(bank_accounts).post(bank_account_add))

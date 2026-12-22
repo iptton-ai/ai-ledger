@@ -127,7 +127,7 @@ function baseEnv() {
   delete env.AI_LEDGER_HOME;
   delete env.AI_LEDGER_SHELL;
   delete env.ELECTRON_RUN_AS_NODE;
-  delete env.LEDGER_WITH_DSH;
+  env.LEDGER_WITH_DSH = '0';
   return env;
 }
 
