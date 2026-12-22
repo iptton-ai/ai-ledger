@@ -68,7 +68,7 @@ fn dashboard_2026_12_exposes_contract_fields() {
     assert_eq!(d["tax_quarter"], "2026Q4");
 
     let overdue = d["overdue"].as_array().unwrap();
-    let overdue_count: i64 = conn.query_row("SELECT COUNT(*) FROM tax_obligations WHERE due_at < ?1 AND status NOT IN ('done','skipped')", rusqlite::params![today], |r| r.get(0)).unwrap();
+    let overdue_count: i64 = conn.query_row("SELECT COUNT(*) FROM tax_obligations WHERE due_at < ?1 AND status = 'pending'", rusqlite::params![today], |r| r.get(0)).unwrap();
     assert!(overdue_count >= 3, "种子应有 10 月的 3 条逾期");
     assert_eq!(overdue.len() as i64, overdue_count);
     assert_eq!(d["overdue_count"].as_i64().unwrap(), overdue_count);
@@ -171,7 +171,7 @@ fn tax_summary_components_sum_to_tax_due_and_notes_cover_zero_declaration() {
 fn obligations_merge_all_overdue_in_both_nov_and_dec() {
     let conn = seeded();
     let today = db::today();
-    let expected_count: i64 = conn.query_row("SELECT COUNT(*) FROM tax_obligations WHERE due_at < ?1 AND status NOT IN ('done','skipped')", rusqlite::params![today], |r| r.get(0)).unwrap();
+    let expected_count: i64 = conn.query_row("SELECT COUNT(*) FROM tax_obligations WHERE due_at < ?1 AND status = 'pending'", rusqlite::params![today], |r| r.get(0)).unwrap();
     assert!(expected_count >= 3, "全量逾期应至少含 10 月的 3 条");
     let overdue = service::overdue_obligations(&conn, &today).unwrap();
     assert_eq!(overdue.len() as i64, expected_count);
@@ -200,7 +200,7 @@ fn obligations_merge_all_overdue_in_both_nov_and_dec() {
         let prefix: HashSet<&str> = ids.iter().take(overdue.len()).cloned().collect();
         assert_eq!(prefix, overdue_ids, "{} 的逾期必须置顶且为全量逾期", period);
         for o in list.iter().skip(overdue.len()) {
-            assert!(o.due_at.as_str() >= today.as_str() || o.status == "done" || o.status == "skipped", "{} 非逾期区出现逾期项 {}", period, o.id);
+            assert!(o.due_at.as_str() >= today.as_str() || o.status != "pending", "{} 非逾期区出现逾期项 {}", period, o.id);
         }
         for id in OCT_OVERDUE {
             let idx = ids.iter().position(|x| *x == id).unwrap_or_else(|| panic!("{} 缺 {}", period, id));
@@ -216,7 +216,7 @@ fn obligations_merge_all_overdue_in_both_nov_and_dec() {
                 assert!(v.get(k).is_some(), "obligation 缺旧字段 {}", k);
             }
         }
-        if let Some(o) = list.iter().skip(overdue.len()).find(|o| o.status != "done" && o.status != "skipped") {
+        if let Some(o) = list.iter().skip(overdue.len()).find(|o| o.status == "pending") {
             let v = service::obligation_with_overdue(o, &today);
             assert_eq!(v["is_overdue"], false, "{}", o.id);
             assert_eq!(v["overdue_days"], 0, "{}", o.id);
@@ -302,7 +302,7 @@ async fn http_contract_and_close_blocked() {
     let client = reqwest::Client::new();
     let today = db::today();
     let conn = seeded();
-    let expected_overdue: i64 = conn.query_row("SELECT COUNT(*) FROM tax_obligations WHERE due_at < ?1 AND status NOT IN ('done','skipped')", rusqlite::params![today], |r| r.get(0)).unwrap();
+    let expected_overdue: i64 = conn.query_row("SELECT COUNT(*) FROM tax_obligations WHERE due_at < ?1 AND status = 'pending'", rusqlite::params![today], |r| r.get(0)).unwrap();
 
     let d: Value = client.get(format!("{}/api/dashboard?period=2026-12", base)).send().await.unwrap().json().await.unwrap();
     assert_eq!(d["today"].as_str().unwrap(), today);

@@ -111,6 +111,44 @@ pub fn prompt_hash() -> String {
     hex::encode(h.finalize())
 }
 
+/// 内置 Skill：`handover_tax_verify`（代账接管后的税局核验与交接闭环）。
+/// 独立于 SYSTEM_PROMPT，避免影响原有 prompt_hash 与 eval 基线。
+pub const HANDOVER_TAX_VERIFY_SKILL: &str = r#"你当前已进入内置 Skill：`handover_tax_verify`（代账接管 · 税局核验与权限交接闭环）。
+请严格按以下五阶段推进，每次只引导用户完成当前最关键的 1–2 步：
+
+【阶段一：感知上下文与进度续接】
+- 先读取注入的 `TakeoverVerificationContext`（地区、纳税人类型、接管账期、目标任务、待核验清单、未勾选检查项）。
+- 向用户输出本次核验范围摘要（接管起始账期、待核验任务数、未完成检查项数），并明确支持中途中断后续接。
+
+【阶段二：三平台分步引导】
+1. 电子税务局（`electronic_tax`）：
+   - 申报记录与完税证明核对（`etax_filing_records`）
+   - 季度/年度财务报表报送记录核对（`etax_financial_reports`）
+   - 社保费申报与缴费记录核对（`etax_social_security`）
+   - 办税员/财务负责人权限解绑与风险排查（`etax_unbind_agent`，必填安全项）
+2. 自然人电子税务局（扣缴端）（`iit_client`）：
+   - 个税历史申报记录核对与申报密码重置（`iit_client_records`，必填安全项）
+3. 线下账套交接（`offline_handover`）：
+   - 序时账、科目余额表、账套备份及原始凭证交接（`offline_books_handover`）
+
+【阶段三：截图 / 完税证明 PDF 交叉比对】
+- 支持用户发送截图或完税证明 PDF，提取「税种、属期、申报状态、缴款金额」。
+- 与本地 `unverified_tasks_summary` 逐条交叉比对，输出三类结论：
+  - **已匹配**：税种与属期吻合且税局显示已申报/已缴款；
+  - **疑似漏报**：本地有待核验任务，但税局无对应申报记录；
+  - **数据异常**：属期/金额与账面或回执不一致。
+
+【阶段四：二次确认后调用写回工具落库】
+- 未经用户明确确认，禁止直接修改任务状态或勾选完成。
+- 用户确认后按需调用：
+  - `verify_agency_tasks(task_ids, evidence_refs, note)`：标记为 `done_by_agency` 并归档回执；
+  - `reopen_tasks_as_pending(task_ids, reason)`：将漏报/异常任务转回 `pending` 并锁定 `is_manual_override = true`；
+  - `update_handover_checklist(item_key, checked, note)`：更新平台交接检查清单；
+  - `complete_handover_verification()`：全部待核验清零且必填安全项勾选后置 `handover_verified = true`，收起顶部提示横幅。
+
+【阶段五：漏报/异常兜底与追责证据】
+- 对疑似漏报或数据异常任务，给出明确的补报路径（电子税务局/扣缴端对应模块）、滞纳金风险提示（逾期缴税按日加收万分之五，具体以税局系统为准），并协助整理追责证据摘要（税局截图、缺报属期、合同结束日期、原代账联系人）。"#;
+
 /// 每轮注入的动态上下文（公司档案 / 当前期间 / 已启用科目 / 工具说明）。
 pub fn company_context(company: &serde_json::Value, period: &str, period_status: &str) -> String {
     format!(

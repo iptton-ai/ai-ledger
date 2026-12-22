@@ -1643,6 +1643,29 @@ const DshChat = (function(){
       return null;
     }
   }
+  /* 显式路由到指定内置 Skill 并注入结构化上下文（如 handover_tax_verify） */
+  async function askWithSkill(skillName, question, extraCtx){
+    if (!Dsh.connected) { try { toast('AI 暂不可用：操作员还没连接，请稍后再试', 'err'); } catch (e) {} return null; }
+    var q = String(question == null ? '' : question).trim();
+    if (!q) return null;
+    var c = normalizeCtx(extraCtx || currentCtx());
+    c.skill = skillName;
+    c.takeoverContext = extraCtx || null;
+    var skillPrefix = '/' + skillName + ' ' + q + (extraCtx ? ('\n\nTakeoverVerificationContext:\n' + JSON.stringify(extraCtx, null, 2)) : '');
+    try {
+      var id = await Dsh.createSession(V.pendingPreset); V.pendingPreset = null;
+      V.pendingCtx = c;
+      history.pushState(null, '', '#/chat/' + id);
+      if (typeof renderRoute === 'function') await renderRoute();
+      else { V.sessionId = id; V.tr = new DshTranscript(id); }
+      await sendPrompt(skillPrefix);
+      return id;
+    } catch (e) {
+      V.pendingCtx = null;
+      try { toast(e.message || String(e), 'err'); } catch (e2) {}
+      return null;
+    }
+  }
   async function stop(){
     if (!V.sessionId) return;
     var b = document.querySelector('[data-act="dsh-stop"]'); if (b) { b.disabled = true; b.textContent = '正在停止…'; }
@@ -1706,7 +1729,7 @@ const DshChat = (function(){
 
   return {
     view: view, unmount: teardown, newSession: newSession, sendPrompt: sendPrompt, stop: stop, settingsCard: settingsCard, connectFromSettings: connectFromSettings,
-    askWithContext: askWithContext, buildContextPrefix: buildContextPrefix, buildPeriodReminder: buildPeriodReminder, stripPromptContext: stripPromptContext,
+    askWithContext: askWithContext, askWithSkill: askWithSkill, buildContextPrefix: buildContextPrefix, buildPeriodReminder: buildPeriodReminder, stripPromptContext: stripPromptContext,
     answer: function(eventId, outcome){ return Dsh.answer(eventId, outcome); },
     listPopHtml: function(){
       var s = Dsh.visibleSessions(); if (!s.length) return '<div class="pop-empty">还没有对话</div>';

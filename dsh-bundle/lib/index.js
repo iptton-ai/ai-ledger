@@ -23,7 +23,7 @@ const REQUEST_TIMEOUT_MS = 30_000
 const PROBE_TIMEOUT_MS = 3_000
 const ROUTE_ROOT = '/ai-ledger'
 const MAX_TABLE_ROWS = 30
-const OBLIGATION_STATUSES = ['pending', 'doing', 'done', 'skipped']
+const OBLIGATION_STATUSES = ['pending', 'doing', 'done', 'done_self', 'done_by_agency', 'agency_unverified', 'skipped']
 const PACKET_STATUSES = ['ready', 'submitted', 'archived']
 const CONFIDENCE_LEVELS = ['high', 'medium', 'low']
 
@@ -214,6 +214,8 @@ function any(description) {
 }
 
 const str = (description) => ({ type: 'string', description })
+const bool = (description) => ({ type: 'boolean', description })
+const int = (description) => ({ type: 'integer', description })
 const periodParam = () => ({ type: 'string', description: '期间 YYYY-MM（可选；省略为当前期间）' })
 const listing = (field) => ({
   count: { type: 'integer', description: '条数' },
@@ -929,7 +931,15 @@ export function apply(ctx, config, deps = {}) {
         throw new LedgerError('note_required', '标记完成必须填写回执编号或办理说明（如：未见回执，待核验）')
       }
       await request('POST', `/api/obligations/${encodePath(id)}`, { body: { status, note: note ?? '' }, signal })
-      const label = { pending: '待办', doing: '进行中', done: '已完成', skipped: '已跳过' }[status]
+      const label = {
+        pending: '待办',
+        doing: '进行中',
+        done: '已完成',
+        done_self: '已完成（自记账）',
+        done_by_agency: '已办结（原代账）',
+        agency_unverified: '待核验（原代账）',
+        skipped: '已跳过',
+      }[status]
       return success(`义务 ${id} 已标记为 ${status}（${label}）${note ? `，备注：${note}` : ''}`, { id, status })
     },
     { id: str('义务 id'), status: { type: 'string', enum: [...OBLIGATION_STATUSES], description: '更新后的状态' } },
@@ -979,6 +989,85 @@ export function apply(ctx, config, deps = {}) {
     { system: str('系统标识') },
   )
 
+  const verifyAgencyTasksTool = tool(
+    'ai_ledger_verify_agency_tasks',
+    '将核验通过的原代账历史期任务标记为 done_by_agency，并关联完税证明/回执引用。须经用户二次确认后调用。不过账。',
+    objectParams(
+      {
+        task_ids: { type: 'array', items: str('义务 id'), description: '待核验的义务 id 列表' },
+        evidence_refs: { type: 'array', items: any('回执/完税证明引用对象'), description: '可选证据引用列表' },
+        note: str('核验备注'),
+      },
+      ['task_ids'],
+    ),
+    async (a, { signal }) => {
+      const body = prune({
+        task_ids: Array.isArray(a.task_ids) ? a.task_ids : [],
+        evidence_refs: Array.isArray(a.evidence_refs) ? a.evidence_refs : [],
+        note: optString(a.note) ?? '',
+      })
+      const data = await request('POST', '/api/takeover/verify-tasks', { body, signal })
+      return success(`已确认核验 ${data.updated_count ?? 0} 项代账历史期任务为 done_by_agency。`, data)
+    },
+    { ok: bool('是否成功'), updated_count: int('更新条数'), updated_ids: any('更新的任务 id 列表') },
+  )
+
+  const reopenTasksTool = tool(
+    'ai_ledger_restore_agency_tasks',
+    '将疑似漏报或数据异常的历史任务转回 pending 并锁定 is_manual_override=true。须经用户二次确认后调用。不过账。',
+    objectParams(
+      {
+        task_ids: { type: 'array', items: str('义务 id'), description: '需要转回待办的任务 id 列表' },
+        reason: str('转回待办原因（必填）'),
+      },
+      ['task_ids', 'reason'],
+    ),
+    async (a, { signal }) => {
+      const reason = needString(a.reason, 'reason')
+      const body = { task_ids: Array.isArray(a.task_ids) ? a.task_ids : [], reason }
+      const data = await request('POST', '/api/takeover/reopen-tasks', { body, signal })
+      return success(`已将 ${data.updated_count ?? 0} 项任务转回 pending 并锁定人工覆盖。`, data)
+    },
+    { ok: bool('是否成功'), updated_count: int('更新条数'), updated_ids: any('更新的任务 id 列表') },
+  )
+
+  const updateChecklistTool = tool(
+    'ai_ledger_update_handover_checklist',
+    '更新代账交接检查清单状态（电子税务局/扣缴端/线下交接）。不过账。',
+    objectParams(
+      {
+        item_key: str('检查项 key，如 etax_unbind_agent / iit_client_records'),
+        checked: bool('是否已完成'),
+        note: str('备注'),
+      },
+      ['item_key', 'checked'],
+    ),
+    async (a, { signal }) => {
+      const body = {
+        item_key: needString(a.item_key, 'item_key'),
+        checked: Boolean(a.checked),
+        note: optString(a.note) ?? '',
+      }
+      const data = await request('POST', '/api/takeover/checklist', { body, signal })
+      return success(`交接检查项 ${body.item_key} 已更新为 ${body.checked ? '已完成' : '未完成'}。`, data)
+    },
+    { ok: bool('是否成功'), item_key: str('检查项 key'), checked: bool('是否已完成'), checklist: any('最新检查清单') },
+  )
+
+  const completeHandoverTool = tool(
+    'ai_ledger_complete_handover',
+    '全部 agency_unverified 清零且必填安全项完成后，置 handover_verified=true 并收起顶部核验横幅。不过账。',
+    objectParams({}, []),
+    async (_a, { signal }) => {
+      const data = await request('POST', '/api/takeover/complete', { body: {}, signal })
+      const text = data.handover_verified
+        ? '代账接管税局核验已全部完成，顶部提示横幅已收起。'
+        : `暂不能完成核验：还有 ${(data.blockers || []).length} 项阻塞。`
+      return success(text, data)
+    },
+    { ok: bool('是否成功'), handover_verified: bool('是否已全部核验'), blockers: any('阻塞项列表') },
+  )
+
   const tools = [
     statusTool,
     statementsTool,
@@ -999,6 +1088,10 @@ export function apply(ctx, config, deps = {}) {
     obligationMarkTool,
     flowSaveTool,
     flowDeleteTool,
+    verifyAgencyTasksTool,
+    reopenTasksTool,
+    updateChecklistTool,
+    completeHandoverTool,
   ]
 
   // ---- Service lifecycle for the Client shell -----------------------------

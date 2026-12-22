@@ -57,7 +57,7 @@ async fn spawn_mock(final_text: &str) -> (String, Arc<Mutex<i64>>) {
 async fn llm_loop_executes_tools_and_accepts_numbers_from_tool_results() {
     let (base, calls) = spawn_mock("按工具结果：本季销售额未超过 30 万元，增值税及附加为 ¥0.00。依据：财政部 税务总局公告2023年第19号。").await;
     let st = test_state(base);
-    let r = ai::chat(&st, ChatRequest { conversation_id: None, message: "这个月要交什么税？".into(), period: Some("2026-12".into()) }).await.unwrap();
+    let r = ai::chat(&st, ChatRequest { conversation_id: None, message: "这个月要交什么税？".into(), period: Some("2026-12".into()), ..Default::default() }).await.unwrap();
     assert_eq!(r["mode"], "llm");
     assert_eq!(r["reply"]["content"].as_str().unwrap(), "按工具结果：本季销售额未超过 30 万元，增值税及附加为 ¥0.00。依据：财政部 税务总局公告2023年第19号。");
     let names: Vec<String> = r["tool_calls"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
@@ -79,7 +79,7 @@ async fn llm_loop_executes_tools_and_accepts_numbers_from_tool_results() {
 async fn llm_loop_flags_numbers_not_found_in_tool_results() {
     let (base, _) = spawn_mock("这个月要交 ¥999.00 的税。").await;
     let st = test_state(base);
-    let r = ai::chat(&st, ChatRequest { conversation_id: None, message: "这个月要交什么税？".into(), period: Some("2026-12".into()) }).await.unwrap();
+    let r = ai::chat(&st, ChatRequest { conversation_id: None, message: "这个月要交什么税？".into(), period: Some("2026-12".into()), ..Default::default() }).await.unwrap();
     let warnings = r["reply"]["meta"]["warnings"].as_array().unwrap();
     assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("999.00")), "{:?}", warnings);
 }
@@ -100,7 +100,7 @@ async fn llm_request_includes_current_user_message() {
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
     let st = test_state(format!("http://{}/v1", addr));
-    let r = ai::chat(&st, ChatRequest { conversation_id: None, message: "这个月要交什么税？".into(), period: Some("2026-12".into()) }).await.unwrap();
+    let r = ai::chat(&st, ChatRequest { conversation_id: None, message: "这个月要交什么税？".into(), period: Some("2026-12".into()), ..Default::default() }).await.unwrap();
     assert_eq!(r["mode"], "llm");
     let seen = seen.lock().unwrap();
     let msgs = seen[0]["messages"].as_array().unwrap();
@@ -119,7 +119,7 @@ async fn llm_http_error_surfaces_provider_detail() {
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
     let st = test_state(format!("http://{}/v1", addr));
-    let r = ai::chat(&st, ChatRequest { conversation_id: None, message: "这个月要交什么税？".into(), period: Some("2026-12".into()) }).await.unwrap();
+    let r = ai::chat(&st, ChatRequest { conversation_id: None, message: "这个月要交什么税？".into(), period: Some("2026-12".into()), ..Default::default() }).await.unwrap();
     let text = r["reply"]["content"].as_str().unwrap();
     assert!(text.contains("HTTP 400"), "{}", text);
     assert!(text.contains("messages is empty"), "{}", text);
@@ -140,7 +140,7 @@ async fn chat_stop_interrupts_inflight_request() {
     let st = test_state(format!("http://{}/v1", addr));
     let st2 = st.clone();
     let h = tokio::spawn(async move {
-        ai::chat(&st2, ChatRequest { conversation_id: None, message: "慢问题".into(), period: Some("2026-12".into()) }).await.unwrap()
+        ai::chat(&st2, ChatRequest { conversation_id: None, message: "慢问题".into(), period: Some("2026-12".into()), ..Default::default() }).await.unwrap()
     });
     let mut flag = None;
     for _ in 0..100 {

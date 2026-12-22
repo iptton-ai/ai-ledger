@@ -554,7 +554,7 @@ test('ai_ledger_obligation_mark posts status/note to the encoded id path', async
     const before = http.calls.length
     const bad = await tools.get('ai_ledger_obligation_mark').execute({ id: 'x', status: 'finished' })
     assert.equal(bad.ok, false)
-    assert.match(bad.message, /status 必须是 pending \/ doing \/ done \/ skipped 之一/)
+    assert.match(bad.message, /status 必须是 pending \/ doing \/ done \/ done_self \/ done_by_agency \/ agency_unverified \/ skipped 之一/)
 
     const noNote = await tools.get('ai_ledger_obligation_mark').execute({ id: 'x:2026-01', status: 'done' })
     assert.equal(noNote.ok, false)

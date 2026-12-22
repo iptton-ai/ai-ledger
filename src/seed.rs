@@ -80,7 +80,8 @@ pub fn seed_all(conn: &mut Connection, data_dir: &Path) -> Result<()> {
     let statuses = read_json(&data_dir.join("seed_legacy_statuses.json"))?;
     if let Some(obj) = statuses.as_object() {
         for (id, val) in obj {
-            let st = val["status"].as_str().unwrap_or("pending");
+            let st_raw = val["status"].as_str().unwrap_or("pending");
+            let st = if st_raw == "done" { "done_self" } else { st_raw };
             let note = val["note"].as_str().unwrap_or("");
             conn.execute("UPDATE tax_obligations SET status = ?1, note = ?2 WHERE id = ?3", params![st, note, id]).ok();
         }

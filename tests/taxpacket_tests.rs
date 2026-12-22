@@ -42,7 +42,7 @@ fn submit_then_archive_receipt_completes_obligation() {
     assert!(r["receipt"]["sha256"].as_str().is_some());
     assert_eq!(r["packet"]["status"], "archived");
     let status: String = conn.query_row("SELECT status FROM tax_obligations WHERE id = 'vat:2026Q4'", [], |r| r.get(0)).unwrap();
-    assert_eq!(status, "done");
+    assert_eq!(status, "done_self");
     let docs: i64 = conn.query_row("SELECT COUNT(*) FROM documents WHERE kind = 'receipt'", [], |r| r.get(0)).unwrap();
     assert_eq!(docs, 1);
     // 已归档不可重复归档

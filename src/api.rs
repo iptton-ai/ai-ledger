@@ -16,6 +16,7 @@ use crate::prompt;
 use crate::proposal;
 use crate::proposal::NewProposalInput;
 use crate::service;
+use crate::takeover;
 use crate::tax;
 use crate::AppState;
 use axum::extract::{Path, Query, State};
@@ -229,6 +230,15 @@ pub fn router(state: AppState) -> Router {
         .route("/api/budget", get(budget_list).post(budget_set))
         .route("/api/scenario", post(scenario_run))
         .route("/api/reimburse", post(reimburse_create))
+        // ── 代账接管与税局核验闭环 ──
+        .route("/api/company/takeover", get(takeover_get).post(takeover_apply))
+        .route("/api/company/takeover/preview", post(takeover_preview))
+        .route("/api/obligations/batch-agency", post(obligations_batch_agency))
+        .route("/api/obligations/{id}/evidence", post(obligation_attach_evidence))
+        .route("/api/takeover/verify-tasks", post(takeover_verify_tasks))
+        .route("/api/takeover/reopen-tasks", post(takeover_reopen_tasks))
+        .route("/api/takeover/checklist", post(takeover_checklist_update))
+        .route("/api/takeover/complete", post(takeover_complete))
         .layer(DefaultBodyLimit::max(25 * 1024 * 1024))
         .layer(cors_layer())
         // 静态资源是「无构建链」直接读盘的 SPA：改了文件必须立刻生效，所以一律 Cache-Control: no-cache
@@ -250,12 +260,21 @@ async fn bootstrap(State(st): State<AppState>, Query(q): Query<HashMap<String, S
     let conn = lock_db(&st);
     let period = require_period(qp(&q, "period"))?;
     let ai = st.ai_config();
+    let tk = takeover::get_config(&conn)?;
+    let tk_checklist = takeover::get_checklist(&conn)?;
     let company = conn.query_row("SELECT name, tax_no, taxpayer_type, standard, region, city, district, authority, social_unit, employee_count, fiscal_year, accountant_json FROM companies WHERE id = 1", [], |r| Ok(json!({
         "name": r.get::<_, String>(0)?, "tax_no": r.get::<_, String>(1)?, "taxpayer_type": r.get::<_, String>(2)?,
         "standard": r.get::<_, String>(3)?, "region": r.get::<_, String>(4)?, "city": r.get::<_, Option<String>>(5)?,
         "district": r.get::<_, Option<String>>(6)?, "authority": r.get::<_, Option<String>>(7)?,
         "social_unit": r.get::<_, Option<String>>(8)?, "employee_count": r.get::<_, Option<i64>>(9)?,
-        "fiscal_year": r.get::<_, i64>(10)?, "accountant": serde_json::from_str::<Value>(&r.get::<_, Option<String>>(11)?.unwrap_or_else(|| "null".into())).unwrap_or(Value::Null)
+        "fiscal_year": r.get::<_, i64>(10)?, "accountant": serde_json::from_str::<Value>(&r.get::<_, Option<String>>(11)?.unwrap_or_else(|| "null".into())).unwrap_or(Value::Null),
+        "established_date": tk.established_date,
+        "bookkeeping_mode": tk.bookkeeping_mode,
+        "takeover_period": tk.takeover_period,
+        "takeover_date": tk.takeover_date,
+        "boundary_policy": tk.boundary_policy,
+        "handover_verified": tk.handover_verified,
+        "handover_checklist": tk_checklist,
     })))?;
     Ok(Json(json!({
         "company": company, "period": period, "periods": ledger::list_periods(&conn)?,
@@ -450,23 +469,41 @@ async fn obligations(State(st): State<AppState>, Query(q): Query<HashMap<String,
     let obligations = service::obligations_for(&conn, &period, &qk)?;
     let overdue = service::overdue_obligations(&conn, &today)?;
     let overdue_count = service::overdue_count(&conn, &today)?;
+    let unverified = service::agency_unverified_obligations(&conn)?;
+    let tk_cfg = takeover::get_config(&conn)?;
+    let tk_checklist = takeover::get_checklist(&conn)?;
     let obligations: Vec<Value> = obligations.iter().map(|o| service::obligation_with_overdue(o, &today)).collect();
     let overdue: Vec<Value> = overdue.iter().map(|o| service::obligation_with_overdue(o, &today)).collect();
-    Ok(Json(json!({"period": period, "today": today, "obligations": obligations, "overdue": overdue, "overdue_count": overdue_count})))
+    let agency_unverified: Vec<Value> = unverified.iter().map(|o| service::obligation_with_overdue(o, &today)).collect();
+    Ok(Json(json!({
+        "period": period, "today": today,
+        "obligations": obligations, "overdue": overdue, "overdue_count": overdue_count,
+        "agency_unverified": agency_unverified, "agency_unverified_count": agency_unverified.len(),
+        "takeover": tk_cfg, "handover_checklist": tk_checklist,
+    })))
 }
 
 async fn update_obligation(State(st): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let conn = lock_db(&st);
-    let status = body["status"].as_str().unwrap_or("pending");
-    if !["pending", "doing", "done", "skipped"].contains(&status) { return Err(ApiError::bad("invalid_state", "无效状态")); }
+    let raw_status = body["status"].as_str().unwrap_or("pending");
+    if !takeover::is_valid_status(raw_status) { return Err(ApiError::bad("invalid_state", "无效状态")); }
+    let status = takeover::normalize_status(raw_status);
     let note = body["note"].as_str().unwrap_or("");
-    if status == "done" && note.trim().is_empty() {
+    if status == "done_self" && note.trim().is_empty() {
         return Err(ApiError::bad("note_required", "标记完成必须填写回执编号或办理说明（如：未见回执，待核验）"));
     }
-    let n = conn.execute("UPDATE tax_obligations SET status = ?1, note = ?2, updated_at = ?3 WHERE id = ?4", rusqlite::params![status, note, db::now(), id])?;
+    let manual = if body["is_manual_override"].is_boolean() {
+        if body["is_manual_override"].as_bool().unwrap_or(true) { 1 } else { 0 }
+    } else {
+        1
+    };
+    let n = conn.execute(
+        "UPDATE tax_obligations SET status = ?1, note = ?2, is_manual_override = ?3, requires_boundary_confirm = 0, updated_at = ?4 WHERE id = ?5",
+        rusqlite::params![status, note, manual, db::now(), id],
+    )?;
     if n == 0 { return Err(ApiError::not_found("not_found", "义务不存在")); }
-    db::append_event(&conn, "user", "obligation.update", "obligation", &id, &json!({"status": status, "note": note}))?;
-    Ok(Json(json!({"ok": true})))
+    db::append_event(&conn, "user", "obligation.update", "obligation", &id, &json!({"status": status, "note": note, "is_manual_override": manual == 1}))?;
+    Ok(Json(json!({"ok": true, "status": status, "is_manual_override": manual == 1})))
 }
 
 async fn conversations(State(st): State<AppState>) -> ApiResult<Json<Value>> {
@@ -1011,4 +1048,113 @@ async fn reimburse_create(State(st): State<AppState>, Json(body): Json<Value>) -
     let mut conn = lock_db(&st);
     let p = proposal::create(&mut conn, input, "reimburse", None)?;
     Ok(Json(json!({"ok": true, "proposal": p})))
+}
+
+// ───────────────────────────── 代账接管与税局核验 ─────────────────────────────
+
+fn parse_takeover_config(body: &Value, base: &takeover::TakeoverConfig) -> takeover::TakeoverConfig {
+    let pick_opt_str = |key: &str, fallback: &Option<String>| -> Option<String> {
+        match body.get(key) {
+            Some(Value::Null) => None,
+            Some(Value::String(s)) => {
+                let t = s.trim();
+                if t.is_empty() { None } else { Some(t.to_string()) }
+            }
+            _ => fallback.clone(),
+        }
+    };
+    takeover::TakeoverConfig {
+        established_date: pick_opt_str("established_date", &base.established_date),
+        bookkeeping_mode: body["bookkeeping_mode"].as_str().map(|s| s.to_string()).unwrap_or_else(|| base.bookkeeping_mode.clone()),
+        takeover_period: pick_opt_str("takeover_period", &base.takeover_period),
+        takeover_date: pick_opt_str("takeover_date", &base.takeover_date),
+        boundary_policy: body["boundary_policy"].as_str().map(|s| s.to_string()).unwrap_or_else(|| base.boundary_policy.clone()),
+        handover_verified: body["handover_verified"].as_bool().unwrap_or(base.handover_verified),
+    }
+}
+
+async fn takeover_get(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
+    let conn = lock_db(&st);
+    let cfg = takeover::get_config(&conn)?;
+    let checklist = takeover::get_checklist(&conn)?;
+    let unverified = service::agency_unverified_obligations(&conn)?;
+    let target_ids: Vec<String> = qp(&q, "target_task_ids")
+        .map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+        .unwrap_or_default();
+    let verification_context = takeover::build_verification_context(&conn, target_ids)?;
+    Ok(Json(json!({
+        "config": cfg,
+        "checklist": checklist,
+        "agency_unverified_count": unverified.len(),
+        "verification_context": verification_context,
+    })))
+}
+
+async fn takeover_preview(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let conn = lock_db(&st);
+    let base = takeover::get_config(&conn)?;
+    let cfg = parse_takeover_config(&body, &base);
+    let default_status = body["default_agency_status"].as_str().unwrap_or(takeover::STATUS_AGENCY_UNVERIFIED);
+    Ok(Json(takeover::preview_takeover(&conn, cfg, default_status)?))
+}
+
+async fn takeover_apply(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let conn = lock_db(&st);
+    let base = takeover::get_config(&conn)?;
+    let cfg = parse_takeover_config(&body, &base);
+    let default_status = body["default_agency_status"].as_str().unwrap_or(takeover::STATUS_AGENCY_UNVERIFIED);
+    let mut overrides: HashMap<String, String> = HashMap::new();
+    if let Some(obj) = body.get("boundary_overrides").and_then(|v| v.as_object()) {
+        for (k, v) in obj {
+            if let Some(s) = v.as_str() { overrides.insert(k.clone(), s.to_string()); }
+        }
+    }
+    Ok(Json(takeover::apply_takeover(&conn, cfg, default_status, &overrides, "user")?))
+}
+
+async fn obligations_batch_agency(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let conn = lock_db(&st);
+    let cutoff = body["cutoff_period"].as_str().or_else(|| body["takeover_period"].as_str()).unwrap_or("");
+    let status = body["agency_status"].as_str().unwrap_or(takeover::STATUS_AGENCY_UNVERIFIED);
+    Ok(Json(takeover::batch_mark_historical_agency(&conn, cutoff, status, "user")?))
+}
+
+async fn obligation_attach_evidence(State(st): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let filename = body["filename"].as_str().unwrap_or("evidence.bin").to_string();
+    let mime = body["mime"].as_str().unwrap_or("application/octet-stream").to_string();
+    let bytes = b64_field(&body, "content_base64")?;
+    let conn = lock_db(&st);
+    Ok(Json(takeover::attach_obligation_evidence(&conn, &id, &filename, &mime, &bytes, "user")?))
+}
+
+async fn takeover_verify_tasks(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let conn = lock_db(&st);
+    let task_ids: Vec<String> = body["task_ids"].as_array()
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+        .unwrap_or_default();
+    let evidence_refs: Vec<Value> = body["evidence_refs"].as_array().cloned().unwrap_or_default();
+    let note = body["note"].as_str().unwrap_or("");
+    Ok(Json(takeover::verify_agency_tasks(&conn, &task_ids, &evidence_refs, note, "ai")?))
+}
+
+async fn takeover_reopen_tasks(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let conn = lock_db(&st);
+    let task_ids: Vec<String> = body["task_ids"].as_array()
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+        .unwrap_or_default();
+    let reason = body["reason"].as_str().unwrap_or("");
+    Ok(Json(takeover::reopen_tasks_as_pending(&conn, &task_ids, reason, "ai")?))
+}
+
+async fn takeover_checklist_update(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let conn = lock_db(&st);
+    let key = body["item_key"].as_str().unwrap_or("");
+    let checked = body["checked"].as_bool().unwrap_or(false);
+    let note = body["note"].as_str().unwrap_or("");
+    Ok(Json(takeover::update_handover_checklist(&conn, key, checked, note, "ai")?))
+}
+
+async fn takeover_complete(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+    let conn = lock_db(&st);
+    Ok(Json(takeover::complete_handover_verification(&conn, "ai")?))
 }

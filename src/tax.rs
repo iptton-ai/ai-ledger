@@ -268,8 +268,70 @@ fn quarter_deadline(year: i32, quarter: i32) -> String {
 
 fn within(date: &str, from: &str, to: &str) -> bool { date >= from && date <= to }
 
+/// 按义务类型推导所属期起止月 `(period_start_month, period_end_month)`（均为 `YYYY-MM`）。
+pub fn derive_period_months(id: &str, code: &str, kind: &str, period: &str, due_at: &str) -> (String, String) {
+    let suffix = id.split_once(':').map(|(_, s)| s).unwrap_or("");
+    if code == "iit" || code == "books" {
+        let base = if suffix.len() == 7 { suffix } else { period };
+        if base.len() == 7 && base.as_bytes().get(4) == Some(&b'-') {
+            let pm = prev_month(base);
+            return (pm.clone(), pm);
+        }
+    }
+    if code == "social" {
+        let base = if suffix.len() == 7 { suffix } else { period };
+        if base.len() == 7 && base.as_bytes().get(4) == Some(&b'-') {
+            return (base.to_string(), base.to_string());
+        }
+    }
+    if kind == "quarterly" {
+        let qstr = if suffix.len() == 6 && suffix.as_bytes().get(4) == Some(&b'Q') { suffix } else { period };
+        if qstr.len() == 6 && qstr.as_bytes().get(4) == Some(&b'Q') {
+            if let (Ok(y), Ok(q)) = (qstr[0..4].parse::<i32>(), qstr[5..6].parse::<i32>()) {
+                let (sm, em) = match q {
+                    1 => (1, 3),
+                    2 => (4, 6),
+                    3 => (7, 9),
+                    _ => (10, 12),
+                };
+                return (format!("{:04}-{:02}", y, sm), format!("{:04}-{:02}", y, em));
+            }
+        }
+    }
+    if code == "social-declare" {
+        let y = if suffix.len() == 4 && suffix.chars().all(|c| c.is_ascii_digit()) {
+            suffix
+        } else {
+            period.get(0..4).unwrap_or("2026")
+        };
+        let m = format!("{}-01", y);
+        return (m.clone(), m);
+    }
+    if kind == "annual" {
+        let y = if suffix.len() == 4 && suffix.chars().all(|c| c.is_ascii_digit()) {
+            suffix
+        } else {
+            period.get(0..4).unwrap_or("2026")
+        };
+        return (format!("{}-01", y), format!("{}-12", y));
+    }
+    if period.len() == 7 && period.as_bytes().get(4) == Some(&b'-') {
+        return (period.to_string(), period.to_string());
+    }
+    let fallback = due_at.get(0..7).unwrap_or("2026-01").to_string();
+    (fallback.clone(), fallback)
+}
+
 fn obligation(id: &str, code: &str, kind: &str, title: &str, detail: &str, period: &str, due_at: &str, system: &str, evidence: &str, priority: &str) -> Obligation {
-    Obligation { id: id.into(), code: code.into(), kind: kind.into(), title: title.into(), detail: detail.into(), period: period.into(), due_at: due_at.into(), system: system.into(), evidence: evidence.into(), priority: priority.into(), status: "pending".into(), note: String::new() }
+    let (period_start_month, period_end_month) = derive_period_months(id, code, kind, period, due_at);
+    Obligation {
+        id: id.into(), code: code.into(), kind: kind.into(), title: title.into(), detail: detail.into(),
+        period: period.into(), due_at: due_at.into(), system: system.into(), evidence: evidence.into(),
+        priority: priority.into(), status: "pending".into(), note: String::new(),
+        period_start_month, period_end_month,
+        is_manual_override: false, need_agency_data_merge: false,
+        requires_boundary_confirm: false, evidence_refs: Vec::new(),
+    }
 }
 
 /// 生成 due_at 落在 [from, to] 内的全部义务（对齐 dsh-opc-tax calendar.js 口径）。

@@ -1028,9 +1028,11 @@ function obligationIsFiling(o){
   return ['vat', 'cit', 'iit', 'social', 'fs', 'stamp'].includes(code);
 }
 function obligationBadge(o){
-  if (o.status === 'done') return obligationPendingVerify(o)
+  if (o.status === 'done' || o.status === 'done_self') return obligationPendingVerify(o)
     ? '<span class="badge amber">已标记完成 · 待核验</span>'
     : '<span class="badge jade">已完成</span>';
+  if (o.status === 'done_by_agency') return '<span class="badge jade">原代账已办结</span>';
+  if (o.status === 'agency_unverified') return '<span class="badge amber">代账未核验</span>';
   if (o.status === 'skipped') return '<span class="badge">已跳过</span>';
   if (obOverdue(o)) return '<span class="badge red">已逾期 ' + obOverdueDays(o) + ' 天</span>';
   if (o.status === 'doing') return '<span class="badge blue">进行中</span>';
@@ -1046,11 +1048,13 @@ function sortObligations(list){
 
 function obligationRow(o){
   const od = obOverdue(o);
-  const btn = o.status === 'done'
+  const doneLike = o.status === 'done' || o.status === 'done_self';
+  const btn = doneLike
     ? '<button class="btn sm" data-act="obligation" data-id="' + esc(o.id) + '" data-status="pending">重新打开</button>'
     : '<button class="btn sm" data-act="obligation" data-id="' + esc(o.id) + '" data-status="done">标记完成</button>';
   const packetLabel = obligationIsFiling(o) ? '申报包' : '办理清单';
-  return '<div class="ob-row' + (od ? ' overdue' : '') + '"' + (od ? ' data-overdue="1"' : '') + '><div class="decide-main"><div class="ob-title">' + esc(o.title) + ' ' + obligationBadge(o) + '</div><div class="ob-detail">截止 ' + esc(o.due_at) + ' · ' + esc(o.system || '') + ' · ' + esc(o.detail || '') + (o.note ? ' · ' + esc(o.note.slice(0, 80)) : '') + '</div></div><div class="row"><button class="btn sm" data-act="packet" data-obligation="' + esc(o.id) + '">' + packetLabel + '</button>' + btn + '</div></div>';
+  const mergeTip = (window.Takeover && window.Takeover.mergeTipHtml) ? window.Takeover.mergeTipHtml(o) : '';
+  return '<div class="ob-row' + (od ? ' overdue' : '') + '"' + (od ? ' data-overdue="1"' : '') + '><div class="decide-main"><div class="ob-title">' + esc(o.title) + ' ' + obligationBadge(o) + '</div><div class="ob-detail">截止 ' + esc(o.due_at) + ' · ' + esc(o.system || '') + ' · ' + esc(o.detail || '') + (o.note ? ' · ' + esc(o.note.slice(0, 80)) : '') + '</div>' + mergeTip + '</div><div class="row"><button class="btn sm" data-act="packet" data-obligation="' + esc(o.id) + '">' + packetLabel + '</button>' + btn + '</div></div>';
 }
 async function viewTax(root){
   let q = '/api/tax/summary?period=' + S.period;
@@ -1075,11 +1079,13 @@ async function viewTax(root){
       (chips ? '<div class="tax-comp-notes">' + chips + '</div>' : '') + '</div>';
   }).join('');
   const ob = t.obligations || [];
-  const current = sortObligations(ob.filter(o => !['done','skipped'].includes(o.status)));
+  // 严格限定 status = 'pending' 进入逾期统计与主待办列表；默认隐藏 done_by_agency 与 skipped
+  const current = sortObligations(ob.filter(o => o.status === 'pending'));
   const overdueItems = current.filter(obOverdue);
   const periodItems = current.filter(o => !obOverdue(o));
-  const past = ob.filter(o => ['done','skipped'].includes(o.status));
-  const overdueList = Array.isArray(t.overdue) ? t.overdue : ob.filter(obOverdue);
+  const past = ob.filter(o => o.status === 'done' || o.status === 'done_self');
+  const agencyUnverified = Array.isArray(t.agency_unverified) ? t.agency_unverified : ob.filter(o => o.status === 'agency_unverified');
+  const overdueList = Array.isArray(t.overdue) ? t.overdue.filter(o => o.status === 'pending') : overdueItems;
   const overdueCount = typeof t.overdue_count === 'number' ? t.overdue_count : overdueList.length;
   const next = current[0];
   const nextTxt = next ? ((obOverdue(next) ? '最早逾期：' : '下一笔：') + esc(next.title) + ' · 截止 ' + esc(next.due_at)) : '暂无待办';
@@ -1089,10 +1095,14 @@ async function viewTax(root){
         ? '<details class="fold mt8 overdue-more"><summary>展开其余 ' + (overdueItems.length - 5) + ' 项历史逾期（共 ' + overdueItems.length + ' 项）</summary><div class="ob-list mt8">' + overdueItems.slice(5).map(obligationRow).join('') + '</div></details>'
         : '') + '</div>'
     : '';
+  const verifyBannerHtml = (window.Takeover && window.Takeover.verifyBannerHtml) ? window.Takeover.verifyBannerHtml(t) : '';
+  const agencyFoldHtml = (window.Takeover && window.Takeover.agencyFoldHtml) ? window.Takeover.agencyFoldHtml(agencyUnverified) : '';
   const pols = t.policies || [];
   const allNotes = Array.isArray(t.notes) ? t.notes : [];
   const vatNotes = (vat.notes || []).filter(n => !allNotes.includes(n));
-  root.innerHTML = '<h1 class="h1">税务</h1><div class="sub" style="margin:-8px 0 14px">' + esc(S.boot.company.region) + ' · 小规模纳税人 · ' + periodLabel(S.period) + ' · 按季申报</div>' +
+  root.innerHTML = '<div class="tk-tax-head"><div><h1 class="h1">税务</h1><div class="sub" style="margin:-8px 0 14px">' + esc(S.boot.company.region) + ' · 小规模纳税人 · ' + periodLabel(S.period) + ' · 按季申报</div></div>' +
+    '<div class="tk-head-actions"><button type="button" class="btn sm" data-act="tk-open-wizard">接管设置</button><button type="button" class="btn sm" data-act="tk-bulk-agency">批量处理历史逾期</button></div></div>' +
+    verifyBannerHtml +
     (overdueCount > 0 ? '<div class="alert-red" id="tax-overdue-banner"><b>' + overdueCount + ' 项已逾期</b><span>已置顶展示前 5 条，其余历史逾期可展开查看。</span></div>' : '') +
     '<div class="grid-2"><div>' +
       '<div class="card tax-big"><div class="tiny">本季估算应缴（' + esc(t.quarter || quarterOf(S.period)) + '）</div><div class="num">' + fmt(taxDue) + '</div><div class="small muted">按已录入数据估算 · 估算，不等于申报表</div>' +
@@ -1101,6 +1111,7 @@ async function viewTax(root){
       '</div>' +
       (overdueSectionHtml ? '<div class="section-row"><h2>已逾期事项</h2><span class="tiny">' + overdueItems.length + ' 项待处理</span></div>' + overdueSectionHtml : '') +
       '<div class="section-row"><h2>本月要做的事</h2><span class="tiny">' + nextTxt + '</span></div><div class="ob-list">' + (periodItems.length ? periodItems.map(obligationRow).join('') : '<div class="empty">本月没有未逾期的待办义务。</div>') + '</div>' +
+      agencyFoldHtml +
       '<h2 class="h2">上期回执</h2><div class="ob-list">' + (past.length ? past.map(obligationRow).join('') : '<div class="empty">暂无已完成记录。</div>') + '</div>' +
     '</div><div>' +
       '<div class="card"><h3 class="h3">已核定税种</h3>' +
@@ -1812,6 +1823,7 @@ async function viewSettings(root){
       '<div class="kv"><span>社保单位编号</span><span class="v">' + esc(c.social_unit || '—') + '</span></div>' +
       '<div class="kv"><span>从业人数 / 会计年度</span><span class="v">' + (c.employee_count || 1) + ' 人 · ' + c.fiscal_year + '</span></div>' +
     '</div>' +
+    ((window.Takeover && window.Takeover.settingsCardHtml) ? window.Takeover.settingsCardHtml(c) : '') +
     aiCard +
   '</div><div>' +
     '<div class="card"><h3 class="h3">政策库（' + (pol.policies || []).length + ' 条）</h3>' + (pol.policies || []).map(p => '<div class="policy-item"><div class="p-title">' + esc(p.doc_no) + '</div><div class="p-body">' + esc(p.title) + '<br>' + esc(p.summary) + '<br><span class="tiny">生效 ' + esc(p.effective_from) + ' → ' + esc(p.effective_to || '长期') + ' · 最后核对 ' + esc(p.last_checked_at) + ' · <a href="' + esc(p.url) + '" target="_blank" rel="noreferrer">官方原文 ↗</a></span></div></div>').join('') + '</div>' +
@@ -2162,6 +2174,7 @@ document.addEventListener('click', async (e) => {
       popOpen(el, '<div class="pop-title">对话操作</div>' + popItem('conv-rename', '重命名', { ico: ICONS.pencil, attrs: ' data-id="' + esc(id) + '"' }) + popItem('conv-archive', '删除', { ico: ICONS.trash, cls: 'danger', attrs: ' data-id="' + esc(id) + '"' }), 'chat-pop');
     }
     else if (act === 'conv-list-pop') { popOpen(el, convListPopHtml(), 'conv-pop'); }
+    else if (act.startsWith('tk-') && window.Takeover && await window.Takeover.handleAction(act, el)) { /* handled */ }
   } catch(err) { toast(err.message || String(err), 'err'); }
 });
 

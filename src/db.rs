@@ -9,7 +9,14 @@ CREATE TABLE IF NOT EXISTS companies (
   name TEXT NOT NULL, tax_no TEXT NOT NULL, taxpayer_type TEXT NOT NULL,
   standard TEXT NOT NULL, region TEXT NOT NULL, city TEXT, district TEXT,
   authority TEXT, social_unit TEXT, employee_count INTEGER,
-  fiscal_year INTEGER NOT NULL, accountant_json TEXT, created_at TEXT NOT NULL
+  fiscal_year INTEGER NOT NULL, accountant_json TEXT, created_at TEXT NOT NULL,
+  established_date TEXT,
+  bookkeeping_mode TEXT NOT NULL DEFAULT 'self_managed',
+  takeover_period TEXT,
+  takeover_date TEXT,
+  boundary_policy TEXT NOT NULL DEFAULT 'by_period',
+  handover_verified INTEGER NOT NULL DEFAULT 0,
+  handover_checklist_json TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE IF NOT EXISTS accounts (
@@ -96,7 +103,13 @@ CREATE TABLE IF NOT EXISTS tax_obligations (
   detail TEXT NOT NULL DEFAULT '', period TEXT NOT NULL, due_at TEXT NOT NULL,
   system TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '',
   priority TEXT NOT NULL DEFAULT 'P1', status TEXT NOT NULL DEFAULT 'pending',
-  note TEXT NOT NULL DEFAULT '', updated_at TEXT
+  note TEXT NOT NULL DEFAULT '', updated_at TEXT,
+  period_start_month TEXT NOT NULL DEFAULT '',
+  period_end_month TEXT NOT NULL DEFAULT '',
+  is_manual_override INTEGER NOT NULL DEFAULT 0,
+  need_agency_data_merge INTEGER NOT NULL DEFAULT 0,
+  requires_boundary_confirm INTEGER NOT NULL DEFAULT 0,
+  evidence_refs TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS conversations (
@@ -226,6 +239,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "busy_timeout", 5000)?;
     conn.execute_batch(SCHEMA).context("apply schema")?;
+    migrate(&conn).context("run migrations")?;
     Ok(conn)
 }
 
@@ -233,7 +247,68 @@ pub fn in_memory() -> Result<Connection> {
     let conn = Connection::open_in_memory()?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.execute_batch(SCHEMA)?;
+    migrate(&conn)?;
     Ok(conn)
+}
+
+fn table_columns(conn: &Connection, table: &str) -> Result<std::collections::HashSet<String>> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({})", table))?;
+    let cols = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(cols)
+}
+
+/// 幂等数据库迁移：为存量 DB 补充代账接管字段、规范化 done -> done_self、回填属期起止月。
+pub fn migrate(conn: &Connection) -> Result<()> {
+    let c_cols = table_columns(conn, "companies")?;
+    for (col, ddl) in [
+        ("established_date", "ALTER TABLE companies ADD COLUMN established_date TEXT"),
+        ("bookkeeping_mode", "ALTER TABLE companies ADD COLUMN bookkeeping_mode TEXT NOT NULL DEFAULT 'self_managed'"),
+        ("takeover_period", "ALTER TABLE companies ADD COLUMN takeover_period TEXT"),
+        ("takeover_date", "ALTER TABLE companies ADD COLUMN takeover_date TEXT"),
+        ("boundary_policy", "ALTER TABLE companies ADD COLUMN boundary_policy TEXT NOT NULL DEFAULT 'by_period'"),
+        ("handover_verified", "ALTER TABLE companies ADD COLUMN handover_verified INTEGER NOT NULL DEFAULT 0"),
+        ("handover_checklist_json", "ALTER TABLE companies ADD COLUMN handover_checklist_json TEXT NOT NULL DEFAULT '{}'"),
+    ] {
+        if !c_cols.contains(col) {
+            conn.execute_batch(ddl)?;
+        }
+    }
+
+    let o_cols = table_columns(conn, "tax_obligations")?;
+    for (col, ddl) in [
+        ("period_start_month", "ALTER TABLE tax_obligations ADD COLUMN period_start_month TEXT NOT NULL DEFAULT ''"),
+        ("period_end_month", "ALTER TABLE tax_obligations ADD COLUMN period_end_month TEXT NOT NULL DEFAULT ''"),
+        ("is_manual_override", "ALTER TABLE tax_obligations ADD COLUMN is_manual_override INTEGER NOT NULL DEFAULT 0"),
+        ("need_agency_data_merge", "ALTER TABLE tax_obligations ADD COLUMN need_agency_data_merge INTEGER NOT NULL DEFAULT 0"),
+        ("requires_boundary_confirm", "ALTER TABLE tax_obligations ADD COLUMN requires_boundary_confirm INTEGER NOT NULL DEFAULT 0"),
+        ("evidence_refs", "ALTER TABLE tax_obligations ADD COLUMN evidence_refs TEXT NOT NULL DEFAULT '[]'"),
+    ] {
+        if !o_cols.contains(col) {
+            conn.execute_batch(ddl)?;
+        }
+    }
+
+    // 兼容旧状态：done -> done_self
+    conn.execute("UPDATE tax_obligations SET status = 'done_self' WHERE status = 'done'", [])?;
+
+    // 回填存量任务的属期起止月
+    let mut stmt = conn.prepare("SELECT id, code, kind, period, due_at FROM tax_obligations WHERE period_start_month = '' OR period_end_month = ''")?;
+    let rows: Vec<(String, String, String, String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .filter_map(|r| r.ok())
+        .collect();
+    for (id, code, kind, period, due_at) in rows {
+        let (ps, pe) = crate::tax::derive_period_months(&id, &code, &kind, &period, &due_at);
+        conn.execute(
+            "UPDATE tax_obligations SET period_start_month = ?1, period_end_month = ?2 WHERE id = ?3",
+            rusqlite::params![ps, pe, id],
+        )?;
+    }
+
+    Ok(())
 }
 
 // A small helper to append an audit event to the hash chain.

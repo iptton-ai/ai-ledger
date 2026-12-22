@@ -29,6 +29,10 @@ const EXPECTED_TOOLS = [
   'ai_ledger_obligation_mark',
   'ai_ledger_flow_save',
   'ai_ledger_flow_delete',
+  'ai_ledger_verify_agency_tasks',
+  'ai_ledger_restore_agency_tasks',
+  'ai_ledger_update_handover_checklist',
+  'ai_ledger_complete_handover',
 ]
 
 const SCHEMA_KEYWORDS = new Set([
@@ -129,7 +133,7 @@ test('write tools are the ones the contract lists, and each is marked as not pos
   assert.match(tools.get('ai_ledger_proposal_create').description, /用户必须在网站上确认后才过账/)
   assert.deepEqual(
     tools.get('ai_ledger_obligation_mark').parameters.properties.status.enum,
-    ['pending', 'doing', 'done', 'skipped'],
+    ['pending', 'doing', 'done', 'done_self', 'done_by_agency', 'agency_unverified', 'skipped'],
   )
   assert.deepEqual(
     tools.get('ai_ledger_packets').parameters.properties.status.enum,

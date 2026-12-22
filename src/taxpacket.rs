@@ -255,7 +255,7 @@ pub fn archive_receipt(conn: &mut Connection, packet_id: &str, input: ReceiptInp
     conn.execute("UPDATE tax_packets SET status = 'archived', updated_at = ?1 WHERE id = ?2", params![ts, packet_id])?;
     if let Some(oid) = p["obligation_id"].as_str() {
         let note = format!("已归档回执：{}（{}）", name, input.receipt_no.clone().unwrap_or_default());
-        conn.execute("UPDATE tax_obligations SET status = 'done', note = ?1, updated_at = ?2 WHERE id = ?3", params![note, ts, oid])?;
+        conn.execute("UPDATE tax_obligations SET status = 'done_self', note = ?1, updated_at = ?2 WHERE id = ?3", params![note, ts, oid])?;
     }
     append_event(conn, actor, "receipt.archive", "receipt", &rid, &json!({"packet_id": packet_id, "obligation_id": p["obligation_id"], "receipt_no": input.receipt_no, "amount_cents": input.amount_cents, "doc_id": doc_id}))?;
     let receipt = get_receipt(conn, &rid)?.ok_or_else(|| anyhow!("receipt_not_found"))?;

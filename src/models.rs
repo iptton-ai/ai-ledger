@@ -184,6 +184,18 @@ pub struct Obligation {
     pub priority: String,
     pub status: String,
     pub note: String,
+    #[serde(default)]
+    pub period_start_month: String,
+    #[serde(default)]
+    pub period_end_month: String,
+    #[serde(default)]
+    pub is_manual_override: bool,
+    #[serde(default)]
+    pub need_agency_data_merge: bool,
+    #[serde(default)]
+    pub requires_boundary_confirm: bool,
+    #[serde(default)]
+    pub evidence_refs: Vec<Value>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

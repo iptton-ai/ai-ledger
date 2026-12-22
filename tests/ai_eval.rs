@@ -17,7 +17,7 @@ fn test_state() -> AppState {
 }
 
 async fn ask(st: &AppState, msg: &str, conv: Option<&str>) -> serde_json::Value {
-    ai::chat(st, ChatRequest { conversation_id: conv.map(|s| s.to_string()), message: msg.to_string(), period: Some("2026-12".into()) }).await.unwrap()
+    ai::chat(st, ChatRequest { conversation_id: conv.map(|s| s.to_string()), message: msg.to_string(), period: Some("2026-12".into()), ..Default::default() }).await.unwrap()
 }
 
 #[test]

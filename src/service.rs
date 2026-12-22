@@ -37,6 +37,13 @@ pub fn tax_summary(conn: &Connection, period: &str, special_override: Option<i64
     let stamp = tax::stamp_duty(0, capital, true);
     let today = db::today();
     let obligations: Vec<Value> = obligations_for(conn, period, &q)?.iter().map(|o| obligation_with_overdue(o, &today)).collect();
+    let overdue_list = overdue_obligations(conn, &today)?;
+    let overdue: Vec<Value> = overdue_list.iter().map(|o| obligation_with_overdue(o, &today)).collect();
+    let overdue_total = overdue_count(conn, &today)?;
+    let unverified_list = agency_unverified_obligations(conn)?;
+    let unverified: Vec<Value> = unverified_list.iter().map(|o| obligation_with_overdue(o, &today)).collect();
+    let takeover_cfg = crate::takeover::get_config(conn)?;
+    let handover_checklist = crate::takeover::get_checklist(conn)?;
     let policies = policy::list(conn)?;
     let relevant: Vec<&Policy> = policies.iter().filter(|p| ["vat_small_scale", "six_taxes_two_fees", "surcharge_exempt", "cit_small_low_profit", "stamp_duty", "iit_withholding"].contains(&p.topic.as_str())).collect();
     let vat_cents = vat.vat_cents;
@@ -68,6 +75,12 @@ pub fn tax_summary(conn: &Connection, period: &str, special_override: Option<i64
         "components_sum_cents": components_sum_cents,
         "tax_due_consistent": tax_due_consistent,
         "obligations": obligations,
+        "overdue": overdue,
+        "overdue_count": overdue_total,
+        "agency_unverified": unverified,
+        "agency_unverified_count": unverified.len(),
+        "takeover": takeover_cfg,
+        "handover_checklist": handover_checklist,
         "policies": relevant,
         "notes": [
             "本页为按已录入数据估算，不等于申报表；提交申报前需与发票、银行流水、申报口径核对。",
@@ -78,20 +91,44 @@ pub fn tax_summary(conn: &Connection, period: &str, special_override: Option<i64
     }))
 }
 
+fn map_obligation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Obligation> {
+    let ev_raw: String = r.get::<_, Option<String>>(17)?.unwrap_or_else(|| "[]".into());
+    Ok(Obligation {
+        id: r.get(0)?,
+        code: r.get(1)?,
+        kind: r.get(2)?,
+        title: r.get(3)?,
+        detail: r.get(4)?,
+        period: r.get(5)?,
+        due_at: r.get(6)?,
+        system: r.get(7)?,
+        evidence: r.get(8)?,
+        priority: r.get(9)?,
+        status: r.get(10)?,
+        note: r.get(11)?,
+        period_start_month: r.get::<_, Option<String>>(12)?.unwrap_or_default(),
+        period_end_month: r.get::<_, Option<String>>(13)?.unwrap_or_default(),
+        is_manual_override: r.get::<_, Option<i64>>(14)?.unwrap_or(0) != 0,
+        need_agency_data_merge: r.get::<_, Option<i64>>(15)?.unwrap_or(0) != 0,
+        requires_boundary_confirm: r.get::<_, Option<i64>>(16)?.unwrap_or(0) != 0,
+        evidence_refs: serde_json::from_str(&ev_raw).unwrap_or_default(),
+    })
+}
+
 pub fn obligations_for(conn: &Connection, period: &str, quarter: &str) -> Result<Vec<Obligation>> {
     let year_prefix = period.get(0..4).unwrap_or("2026");
     let from = format!("{}-01", year_prefix);
-    let mut stmt = conn.prepare("SELECT id, code, kind, title, detail, period, due_at, system, evidence, priority, status, note FROM tax_obligations WHERE (period = ?1 OR period = ?2 OR period = ?3 OR period = ?4) ORDER BY due_at ASC")?;
-    let next = ledger::prev_period("2027-01"); // not used; kept simple
-    let _ = next;
+    let mut stmt = conn.prepare(
+        "SELECT id, code, kind, title, detail, period, due_at, system, evidence, priority, status, note,
+                period_start_month, period_end_month, is_manual_override, need_agency_data_merge,
+                requires_boundary_confirm, evidence_refs
+         FROM tax_obligations WHERE (period = ?1 OR period = ?2 OR period = ?3 OR period = ?4) ORDER BY due_at ASC",
+    )?;
     let pm = ledger::prev_period(period);
-    let rows = stmt.query_map(params![period, quarter, pm, format!("{}-12", year_prefix)], |r| Ok(Obligation {
-        id: r.get(0)?, code: r.get(1)?, kind: r.get(2)?, title: r.get(3)?, detail: r.get(4)?, period: r.get(5)?,
-        due_at: r.get(6)?, system: r.get(7)?, evidence: r.get(8)?, priority: r.get(9)?, status: r.get(10)?, note: r.get(11)?,
-    }))?;
+    let rows = stmt.query_map(params![period, quarter, pm, format!("{}-12", year_prefix)], map_obligation_row)?;
     let mut out: Vec<Obligation> = rows.filter_map(|r| r.ok()).collect();
-    out.retain(|o| o.due_at >= from || o.status != "done");
-    // 逾期义务不随账期消失：把全量逾期未完成项（due_at < today 且 status ∉ {done, skipped}）
+    out.retain(|o| o.due_at >= from || o.status != "done_self");
+    // 逾期义务不随账期消失：严格限定 status = 'pending' 且 due_at < today
     // 合并进期间过滤结果，按 id 去重；逾期在前（due_at 升序），其余仍按 due_at 升序。
     let today = db::today();
     let overdue = overdue_obligations(conn, &today)?;
@@ -112,19 +149,33 @@ pub fn obligations_for(conn: &Connection, period: &str, quarter: &str) -> Result
     Ok(overdue_part)
 }
 
-/// 所有已逾期且未完成（done/skipped 除外）的义务，不随账期过滤。
+/// 所有已逾期且待办（严格限定 status = 'pending'）的义务，不随账期过滤。
 pub fn overdue_obligations(conn: &Connection, today: &str) -> Result<Vec<Obligation>> {
-    let mut stmt = conn.prepare("SELECT id, code, kind, title, detail, period, due_at, system, evidence, priority, status, note FROM tax_obligations WHERE due_at < ?1 AND status NOT IN ('done', 'skipped') ORDER BY due_at ASC, id ASC")?;
-    let rows = stmt.query_map(params![today], |r| Ok(Obligation {
-        id: r.get(0)?, code: r.get(1)?, kind: r.get(2)?, title: r.get(3)?, detail: r.get(4)?, period: r.get(5)?,
-        due_at: r.get(6)?, system: r.get(7)?, evidence: r.get(8)?, priority: r.get(9)?, status: r.get(10)?, note: r.get(11)?,
-    }))?;
+    let mut stmt = conn.prepare(
+        "SELECT id, code, kind, title, detail, period, due_at, system, evidence, priority, status, note,
+                period_start_month, period_end_month, is_manual_override, need_agency_data_merge,
+                requires_boundary_confirm, evidence_refs
+         FROM tax_obligations WHERE due_at < ?1 AND status = 'pending' ORDER BY due_at ASC, id ASC",
+    )?;
+    let rows = stmt.query_map(params![today], map_obligation_row)?;
     Ok(rows.filter_map(|r| r.ok()).collect())
 }
 
 pub fn overdue_count(conn: &Connection, today: &str) -> Result<i64> {
-    let n: i64 = conn.query_row("SELECT COUNT(*) FROM tax_obligations WHERE due_at < ?1 AND status NOT IN ('done', 'skipped')", params![today], |r| r.get(0))?;
+    let n: i64 = conn.query_row("SELECT COUNT(*) FROM tax_obligations WHERE due_at < ?1 AND status = 'pending'", params![today], |r| r.get(0))?;
     Ok(n)
+}
+
+/// 全量待核验的代账历史期任务（status = 'agency_unverified'）。
+pub fn agency_unverified_obligations(conn: &Connection) -> Result<Vec<Obligation>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, code, kind, title, detail, period, due_at, system, evidence, priority, status, note,
+                period_start_month, period_end_month, is_manual_override, need_agency_data_merge,
+                requires_boundary_confirm, evidence_refs
+         FROM tax_obligations WHERE status = 'agency_unverified' ORDER BY due_at ASC, id ASC",
+    )?;
+    let rows = stmt.query_map([], map_obligation_row)?;
+    Ok(rows.filter_map(|r| r.ok()).collect())
 }
 
 /// 序列化义务并附加 is_overdue / overdue_days（未逾期为 0），供 obligations / dashboard / tax_summary 复用。
@@ -133,7 +184,7 @@ pub fn obligation_with_overdue(o: &Obligation, today: &str) -> Value {
     let (is_overdue, days) = match (NaiveDate::parse_from_str(today, "%Y-%m-%d"), NaiveDate::parse_from_str(&o.due_at, "%Y-%m-%d")) {
         (Ok(t), Ok(d)) => {
             let diff = (t - d).num_days();
-            if diff > 0 && o.status != "done" && o.status != "skipped" { (true, diff) } else { (false, 0) }
+            if diff > 0 && o.status == "pending" { (true, diff) } else { (false, 0) }
         }
         _ => (false, 0),
     };
@@ -160,7 +211,7 @@ pub fn dashboard(conn: &Connection, period: &str) -> Result<Value> {
         Ok(json!({"id": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?, "status": r.get::<_, String>(2)?, "title": r.get::<_, String>(3)?, "date": p.get("date").cloned().unwrap_or(Value::Null), "summary": p.get("summary").cloned().unwrap_or(Value::Null), "confidence": r.get::<_, String>(5)?, "created_at": r.get::<_, String>(6)?}))
     })?.filter_map(|r| r.ok()).collect();
     let recent = ledger::list_vouchers(conn, Some(period), 5)?;
-    let next_obligation: Option<Value> = ts["obligations"].as_array().and_then(|arr| arr.iter().find(|o| o["status"] != "done" && o["status"] != "skipped").cloned());
+    let next_obligation: Option<Value> = ts["obligations"].as_array().and_then(|arr| arr.iter().find(|o| o["status"] == "pending").cloned());
     let quarter_remaining = (tax::THRESHOLD_QUARTER_CENTS - ts["sales_cents"].as_i64().unwrap_or(0)).max(0);
     let voucher_count: i64 = conn.query_row("SELECT COUNT(*) FROM vouchers WHERE period = ?1 AND status = 'posted'", params![period], |r| r.get(0))?;
     let prev_voucher_count: i64 = conn.query_row("SELECT COUNT(*) FROM vouchers WHERE period = ?1 AND status = 'posted'", params![prev], |r| r.get(0))?;
@@ -297,10 +348,22 @@ pub fn yuan(cents: i64) -> String {
 }
 
 pub fn seed_obligations(conn: &Connection, from: &str, to: &str) -> Result<()> {
+    let cfg = crate::takeover::get_config(conn).unwrap_or_default();
     let items = tax::build_obligations(from, to);
     for o in items {
-        conn.execute("INSERT OR IGNORE INTO tax_obligations (id, code, kind, title, detail, period, due_at, system, evidence, priority, status, note, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
-            params![o.id, o.code, o.kind, o.title, o.detail, o.period, o.due_at, o.system, o.evidence, o.priority, o.status, o.note, db::now()])?;
+        let ev = crate::takeover::evaluate_task_on_takeover(&o, &cfg, crate::takeover::STATUS_AGENCY_UNVERIFIED);
+        conn.execute(
+            "INSERT OR IGNORE INTO tax_obligations
+             (id, code, kind, title, detail, period, due_at, system, evidence, priority, status, note, updated_at,
+              period_start_month, period_end_month, is_manual_override, need_agency_data_merge, requires_boundary_confirm, evidence_refs)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,0,?16,?17,'[]')",
+            params![
+                o.id, o.code, o.kind, o.title, o.detail, o.period, o.due_at, o.system, o.evidence, o.priority,
+                ev.status, o.note, db::now(), o.period_start_month, o.period_end_month,
+                if ev.need_agency_data_merge { 1 } else { 0 },
+                if ev.requires_boundary_confirm { 1 } else { 0 },
+            ],
+        )?;
     }
     Ok(())
 }

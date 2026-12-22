@@ -9,6 +9,7 @@ use crate::policy;
 use crate::prompt;
 use crate::proposal::{self, NewProposalInput};
 use crate::service;
+use crate::takeover;
 use crate::tax;
 use crate::AppState;
 use anyhow::Result;
@@ -136,6 +137,8 @@ pub struct ChatRequest {
     #[serde(default)] pub conversation_id: Option<String>,
     pub message: String,
     #[serde(default)] pub period: Option<String>,
+    #[serde(default)] pub skill: Option<String>,
+    #[serde(default)] pub context: Option<Value>,
 }
 
 pub struct AgentOutcome {
@@ -192,7 +195,22 @@ pub fn tool_defs() -> Value {
             "policy_refs": {"type": "array", "items": {"type": "string"}},
             "no_invoice_reason": {"type": "string"},
             "invoice_no": {"type": "string"}
-        }), vec!["title", "date", "summary", "lines", "evidence"])
+        }), vec!["title", "date", "summary", "lines", "evidence"]),
+        tool("verify_agency_tasks", "将核验通过的原代账历史期任务标记为 done_by_agency 并归档完税证明/回执引用。须经用户二次确认后调用。", json!({
+            "task_ids": {"type": "array", "items": {"type": "string"}, "description": "需要标记为已办结的任务 ID 列表"},
+            "evidence_refs": {"type": "array", "items": {"type": "object"}, "description": "完税证明/回执引用列表"},
+            "note": {"type": "string", "description": "核验说明"}
+        }), vec!["task_ids"]),
+        tool("reopen_tasks_as_pending", "将疑似漏报或数据异常的历史任务转回 pending 并锁定 is_manual_override = true，防止自动重算覆盖。须经用户二次确认后调用。", json!({
+            "task_ids": {"type": "array", "items": {"type": "string"}},
+            "reason": {"type": "string", "description": "转回待办的原因（必填）"}
+        }), vec!["task_ids", "reason"]),
+        tool("update_handover_checklist", "更新代账交接检查清单的某一项状态（电子税务局/扣缴端/线下交接）。", json!({
+            "item_key": {"type": "string"},
+            "checked": {"type": "boolean"},
+            "note": {"type": "string"}
+        }), vec!["item_key", "checked"]),
+        tool("complete_handover_verification", "当全部 agency_unverified 任务已核验且必填安全项（解绑原代账权限、扣缴端密码重置）已勾选时，置 handover_verified = true 并收起顶部横幅。", json!({}), vec![])
     ])
 }
 
@@ -207,6 +225,10 @@ fn purpose_for(name: &str, args: &Value) -> String {
         "ledger_query" => "查账".into(),
         "accounts_list" => "查科目表".into(),
         "proposal_create" => "生成待确认提案".into(),
+        "verify_agency_tasks" => "标记代账任务已核验".into(),
+        "reopen_tasks_as_pending" => "异常任务转回待办".into(),
+        "update_handover_checklist" => "更新交接核验清单".into(),
+        "complete_handover_verification" => "完成交接核验".into(),
         _ => name.to_string(),
     }
 }
@@ -306,6 +328,38 @@ pub fn execute_tool(conn: &Connection, name: &str, args: &Value) -> (Value, Stri
                 Err(e) => (json!({"error": e.to_string()}), "error".into()),
             }
         }
+        "verify_agency_tasks" => {
+            let ids: Vec<String> = args["task_ids"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+            let refs: Vec<Value> = args["evidence_refs"].as_array().cloned().unwrap_or_default();
+            let note = args["note"].as_str().unwrap_or("");
+            match takeover::verify_agency_tasks(conn, &ids, &refs, note, "ai") {
+                Ok(v) => ok(v),
+                Err(e) => (json!({"error": e.to_string()}), "error".into()),
+            }
+        }
+        "reopen_tasks_as_pending" => {
+            let ids: Vec<String> = args["task_ids"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+            let reason = args["reason"].as_str().unwrap_or("");
+            match takeover::reopen_tasks_as_pending(conn, &ids, reason, "ai") {
+                Ok(v) => ok(v),
+                Err(e) => (json!({"error": e.to_string()}), "error".into()),
+            }
+        }
+        "update_handover_checklist" => {
+            let key = args["item_key"].as_str().unwrap_or("");
+            let checked = args["checked"].as_bool().unwrap_or(false);
+            let note = args["note"].as_str().unwrap_or("");
+            match takeover::update_handover_checklist(conn, key, checked, note, "ai") {
+                Ok(v) => ok(v),
+                Err(e) => (json!({"error": e.to_string()}), "error".into()),
+            }
+        }
+        "complete_handover_verification" => {
+            match takeover::complete_handover_verification(conn, "ai") {
+                Ok(v) => ok(v),
+                Err(e) => (json!({"error": e.to_string()}), "error".into()),
+            }
+        }
         _ => (json!({"error": format!("unknown_tool: {}", name)}), "error".into()),
     }
 }
@@ -368,10 +422,13 @@ pub async fn chat(state: &AppState, req: ChatRequest) -> Result<Value> {
     // 取消标记：POST /api/conversations/{id}/stop 置位，run_llm 轮询后中断在途请求。
     let cancel = Arc::new(AtomicBool::new(false));
     state.active_chats.lock().unwrap().insert(conversation_id.clone(), (cancel.clone(), Instant::now()));
+    let active_skill = req.skill.clone().or_else(|| {
+        req.context.as_ref().and_then(|c| c["intent"].as_str()).filter(|s| *s == "handover_tax_verify").map(|s| s.to_string())
+    });
     let outcome = if ai_cfg.enabled() {
-        run_llm(state, &ai_cfg, &conversation_id, &history, &message, &period, &company, &pstatus, cancel.clone()).await
+        run_llm(state, &ai_cfg, &conversation_id, &history, &message, &period, &company, &pstatus, active_skill.as_deref(), req.context.as_ref(), cancel.clone()).await
     } else {
-        run_offline(state, &conversation_id, &message, &period)
+        run_offline(state, &conversation_id, &message, &period, active_skill.as_deref(), req.context.as_ref())
     };
     {
         let mut active = state.active_chats.lock().unwrap();
@@ -412,7 +469,7 @@ fn add_proposal_from_result(state: &AppState, result: &Value, out: &mut Vec<Valu
     }
 }
 
-fn run_offline(state: &AppState, conv_id: &str, message: &str, period: &str) -> AgentOutcome {
+fn run_offline(state: &AppState, conv_id: &str, message: &str, period: &str, skill: Option<&str>, context: Option<&Value>) -> AgentOutcome {
     let mut tool_calls: Vec<Value> = Vec::new();
     let mut proposals: Vec<Value> = Vec::new();
     let mut text = String::new();
@@ -424,6 +481,36 @@ fn run_offline(state: &AppState, conv_id: &str, message: &str, period: &str) -> 
         tool_calls.push(rec);
         result
     };
+
+    // 0) 内置 Skill：代账接管税局核验
+    if skill == Some("handover_tax_verify") || context.and_then(|c| c["intent"].as_str()) == Some("handover_tax_verify") {
+        let ctx_val = match context {
+            Some(c) => c.clone(),
+            None => {
+                let conn = state.db.lock().unwrap();
+                takeover::build_verification_context(&conn, vec![]).unwrap_or_else(|_| json!({}))
+            }
+        };
+        let tp = ctx_val["takeover_period"].as_str().unwrap_or("未设置");
+        let region = ctx_val["company_region"].as_str().unwrap_or("深圳");
+        let unverified_cnt = ctx_val["unverified_tasks_summary"].as_array().map(|a| a.len()).unwrap_or(0);
+        let pending_checks = ctx_val["pending_checklist_items"].as_array().map(|a| a.len()).unwrap_or(0);
+        text = format!(
+            "已进入税局核验与交接闭环（`handover_tax_verify`）。\n\n\
+            **阶段一 · 本次核验范围摘要**\n\
+            - 地区：{} · 接管账期：{}\n\
+            - 待核验历史任务：{} 项\n\
+            - 待勾选交接检查项：{} 项\n\n\
+            **阶段二 · 三平台分步核对建议**\n\
+            1. 电子税务局：核对历史申报记录、财报报送与社保缴费；完成后请立即解绑原代账办税员/财务负责人权限。\n\
+            2. 自然人电子税务局（扣缴端）：核对历史个税申报，并重置申报密码。\n\
+            3. 线下账套交接：确认序时账、科目余额表与原始凭证交接齐全。\n\n\
+            **阶段三 · 上传回执核对**\n\
+            你可以直接发送税局截图或完税证明 PDF，我会提取税种、属期和状态并与本地清单比对（已匹配 / 疑似漏报 / 数据异常）。经你二次确认后，我会写回任务状态并在全部核验完成后收起顶部提示横幅。",
+            region, tp, unverified_cnt, pending_checks
+        );
+        return AgentOutcome { text, proposals, tool_calls, mode: "offline".into(), model: "offline-skill-router".into(), tokens: 0, latency_ms: 0, warnings: vec![] };
+    }
 
     // 1) 华为云发票 / 云服务费 入账
     if msg.contains("华为云") || msg.contains("云服务") || (msg.contains("发票") && (msg.contains("记") || msg.contains("入账") || msg.contains("帮我"))) {
@@ -600,7 +687,7 @@ pub fn revise_from_text(conn: &Connection, proposal_id: &str, text: &str, actor:
 
 // ───────────────────────────── LLM（OpenAI 兼容 function calling） ─────────────────────────────
 
-async fn run_llm(state: &AppState, cfg: &AiConfig, conv_id: &str, history: &[(String, String)], user_msg: &str, period: &str, company: &Value, pstatus: &str, cancel: Arc<AtomicBool>) -> AgentOutcome {
+async fn run_llm(state: &AppState, cfg: &AiConfig, conv_id: &str, history: &[(String, String)], user_msg: &str, period: &str, company: &Value, pstatus: &str, skill: Option<&str>, context: Option<&Value>, cancel: Arc<AtomicBool>) -> AgentOutcome {
     let base = cfg.base_url.clone().unwrap_or_default();
     let api_key = cfg.api_key.clone().unwrap_or_default();
     let client = match reqwest::Client::builder().timeout(Duration::from_secs(90)).build() { Ok(c) => c, Err(e) => return AgentOutcome { text: format!("模型客户端初始化失败：{}", e), proposals: vec![], tool_calls: vec![], mode: "llm".into(), model: cfg.model.clone(), tokens: 0, latency_ms: 0, warnings: vec![] } };
@@ -608,6 +695,12 @@ async fn run_llm(state: &AppState, cfg: &AiConfig, conv_id: &str, history: &[(St
         json!({"role": "system", "content": prompt::SYSTEM_PROMPT}),
         json!({"role": "system", "content": prompt::company_context(company, period, pstatus)}),
     ];
+    if skill == Some("handover_tax_verify") {
+        messages.push(json!({"role": "system", "content": prompt::HANDOVER_TAX_VERIFY_SKILL}));
+        if let Some(ctx) = context {
+            messages.push(json!({"role": "system", "content": format!("TakeoverVerificationContext:\n{}", serde_json::to_string_pretty(ctx).unwrap_or_else(|_| ctx.to_string()))}));
+        }
+    }
     for (role, content) in history {
         if role == "user" { messages.push(json!({"role": "user", "content": content})); }
         else if role == "assistant" { messages.push(json!({"role": "assistant", "content": content})); }
