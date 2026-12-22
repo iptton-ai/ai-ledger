@@ -190,6 +190,10 @@ pub fn obligation_with_overdue(o: &Obligation, today: &str) -> Value {
     };
     v["is_overdue"] = json!(is_overdue);
     v["overdue_days"] = json!(days);
+    // 「怎么做」操作指引：按义务 code 映射（移植自 opc-tax 的 PACKET_SYSTEMS），未知 code 给通用兜底。
+    if let Some(g) = crate::guides::guide_for(&o.code) {
+        v["guide"] = g;
+    }
     v
 }
 

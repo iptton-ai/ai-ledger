@@ -37,7 +37,7 @@ apply({
   effect(fn) { return fn() },
   webServer: { register() { return () => {} } },
   tools: { register(definition) { tools.set(definition.name, definition); return () => {} } },
-})
+}, { autoStart: false })
 
 const BASE = 'http://127.0.0.1:8790'
 const responses = new Map()
@@ -69,6 +69,14 @@ respond('POST', '/api/tax/packets/pkt_1/receipt', { ok: true, receipt: { id: 'rc
 respond('POST', '/api/obligations/iit:2026-12', { ok: true })
 respond('POST', '/api/flows', { ok: true, flow: { id: 'f1', system: 'iit:other', name: '个税申报', url: 'https://etax.example', script: 'console.log(1)', note: null, updated_at: '2026-12-01' } })
 respond('POST', '/api/obligations/missing:2026-01', { error: '义务不存在', code: 'not_found' }, 404)
+const reconciliation = { id: 'rec_1', period: '2026-12', tax_type: '增值税', plugin_amount_cents: 12000, accountant_amount_cents: 10000, diff_cents: 2000, note: '', created_at: '2026-12-22T10:00:00Z', updated_at: '2026-12-22T10:00:00Z' }
+respond('GET', '/api/tax/reconciliations', { reconciliations: [reconciliation] })
+respond('POST', '/api/tax/reconciliations', { ok: true, reconciliation })
+const settlement = { id: 'stl_1', platform: 'google-play', platform_name: 'Google Play', period: '2026-12', currency: 'USD', fx_rate: 7.1, gross: 100, commission: 10.65, tax: 0, net: 89.35, gross_minor: 10000, commission_minor: 1065, tax_minor: 0, net_minor: 8935, gross_cny_cents: 71000, commission_cny_cents: 756, tax_cny_cents: 0, net_cny_cents: 63439, rounding_cny_cents: -1, warning: '', entry: { lines: [] }, note: '', created_at: '2026-12-22T10:00:00Z' }
+respond('GET', '/api/settlements', { settlements: [settlement] })
+respond('POST', '/api/settlements', { ok: true, settlement })
+respond('POST', '/api/settlements/import', { ok: true, added: 1, skipped: 0, errors: [] })
+respond('DELETE', '/api/settlements/stl_1', { ok: true })
 
 globalThis.fetch = async (input, init = {}) => {
   const url = new URL(String(input))
@@ -101,6 +109,12 @@ const scenarios = [
   ['ai_ledger_obligation_mark', { id: 'iit:2026-12', status: 'done', note: '已完成' }],
   ['ai_ledger_flow_save', { system: 'iit:other', name: '个税申报', url: 'https://etax.example', script: 'console.log(1)' }],
   ['ai_ledger_flow_delete', { system: 'iit' }],
+  ['ai_ledger_tax_reconciliation', { action: 'list', period: '2026-12' }],
+  ['ai_ledger_tax_reconciliation', { action: 'save', period: '2026-12', tax_type: '增值税', plugin_amount_cents: 12000, accountant_amount_cents: 10000 }],
+  ['ai_ledger_settlement', { action: 'list', period: '2026-12' }],
+  ['ai_ledger_settlement', { action: 'add', period: '2026-12', platform: 'google-play', currency: 'USD', fx_rate: 7.1, gross: 100, commission: 10.65, tax: 0, net: 89.35 }],
+  ['ai_ledger_settlement', { action: 'import', format: 'json', text: '[]' }],
+  ['ai_ledger_settlement', { action: 'delete', id: 'stl_1' }],
   // Failure shapes must validate too.
   ['ai_ledger_obligation_mark', { id: 'missing:2026-01', status: 'done' }],
   ['ai_ledger_account_ledger', {}],

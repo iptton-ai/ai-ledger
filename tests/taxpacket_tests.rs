@@ -64,10 +64,10 @@ fn iit_packet_uses_payroll_run_when_present() {
 #[test]
 fn flows_registry_upsert_get_list_delete() {
     let conn = seeded();
-    let f = taxpacket::save_flow(&conn, FlowInput { system: "vat".into(), name: Some("增值税申报".into()), url: Some("https://etax.shenzhen.chinatax.gov.cn".into()), script: Some("console.log('demo')".into()), note: Some("验证码需人工".into()) }).unwrap();
+    let f = taxpacket::save_flow(&conn, FlowInput { system: "vat".into(), name: Some("增值税申报".into()), url: Some("https://etax.shenzhen.chinatax.gov.cn".into()), script: Some("console.log('demo')".into()), note: Some("验证码需人工".into()), ..Default::default() }).unwrap();
     assert_eq!(f["system"], "vat");
     assert_eq!(taxpacket::list_flows(&conn).unwrap().len(), 1);
-    let f2 = taxpacket::save_flow(&conn, FlowInput { system: "vat".into(), name: Some("增值税申报 v2".into()), url: None, script: Some("v2".into()), note: None }).unwrap();
+    let f2 = taxpacket::save_flow(&conn, FlowInput { system: "vat".into(), name: Some("增值税申报 v2".into()), url: None, script: Some("v2".into()), note: None, ..Default::default() }).unwrap();
     assert_eq!(f2["name"], "增值税申报 v2");
     assert_eq!(taxpacket::list_flows(&conn).unwrap().len(), 1);
     taxpacket::delete_flow(&conn, "vat").unwrap();

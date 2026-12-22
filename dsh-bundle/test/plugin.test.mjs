@@ -4,10 +4,17 @@
 // enum/const + annotations).
 
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import { DEFAULTS, makeHost } from './helpers/host.mjs'
 import * as plugin from '../lib/index.js'
+
+const TEST_DIR = path.dirname(fileURLToPath(import.meta.url))
+const BUNDLE_DIR = path.resolve(TEST_DIR, '..')
+const REPO_ROOT = path.resolve(BUNDLE_DIR, '..')
 
 const EXPECTED_TOOLS = [
   'ai_ledger_list_companies',
@@ -36,6 +43,8 @@ const EXPECTED_TOOLS = [
   'ai_ledger_restore_agency_tasks',
   'ai_ledger_update_handover_checklist',
   'ai_ledger_complete_handover',
+  'ai_ledger_tax_reconciliation',
+  'ai_ledger_settlement',
 ]
 
 const SCHEMA_KEYWORDS = new Set([
@@ -74,16 +83,29 @@ test('module exports the plugin entry and defaults', () => {
   assert.deepEqual(plugin.inject, ['webServer', 'tools'])
   assert.equal(typeof plugin.apply, 'function')
   assert.equal(plugin.Config, undefined)
+  const release = path.join(REPO_ROOT, 'target', 'release', 'ai-ledger')
+  const debug = path.join(REPO_ROOT, 'target', 'debug', 'ai-ledger')
+  const expectedBin = fs.existsSync(release) ? release : debug
   assert.deepEqual(plugin.DEFAULTS, {
     baseUrl: 'http://127.0.0.1:8790',
-    serverDir: '/Users/zxnap/研翎科技有限公司/ai-ledger',
-    serverCommand: ['/Users/zxnap/研翎科技有限公司/ai-ledger/target/release/ai-ledger'],
+    serverDir: REPO_ROOT,
+    serverCommand: [expectedBin],
+    staticDir: path.join(REPO_ROOT, 'static'),
+    dataDir: path.join(REPO_ROOT, 'data'),
     timeoutMs: 30_000,
+    minCoreVersion: '0.1.0',
   })
   assert.ok(Object.isFrozen(plugin.DEFAULTS))
+  assert.ok(Object.isFrozen(plugin.DEFAULTS.serverCommand))
+  assert.ok(fs.existsSync(plugin.DEFAULTS.serverCommand[0]), 'resolved kernel binary exists')
+  assert.ok(fs.statSync(plugin.DEFAULTS.serverCommand[0]).size > 0)
+  assert.equal(plugin.DEFAULTS.serverDir, REPO_ROOT)
+  const source = fs.readFileSync(path.join(BUNDLE_DIR, 'lib', 'index.js'), 'utf8')
+  assert.ok(!source.includes('/Users/'), 'lib/index.js must not hard-code a user path')
+  assert.ok(!source.includes('zxnap'), 'lib/index.js must not hard-code a user path')
 })
 
-test('apply(ctx) works without config and registers one route plus 19 tools through ctx.effect', async () => {
+test('apply(ctx) works without config and registers one route plus 28 tools through ctx.effect', async () => {
   for (const config of [undefined, null, {}, { baseUrl: '', serverCommand: 'not-an-array' }]) {
     const host = await makeHost(config)
     assert.equal(host.routes.length, 1)
@@ -92,11 +114,30 @@ test('apply(ctx) works without config and registers one route plus 19 tools thro
     assert.equal(typeof host.route.handler, 'function')
     assert.equal(host.tools.size, EXPECTED_TOOLS.length)
     assert.deepEqual([...host.tools.keys()].sort(), [...EXPECTED_TOOLS].sort())
-    assert.equal(host.effects.length, 1 + EXPECTED_TOOLS.length)
-    assert.equal(host.effects[0].label, 'ai-ledger: http routes')
-    assert.deepEqual(host.effects.slice(1).map((effect) => effect.label), EXPECTED_TOOLS.map((name) => `ai-ledger: tool ${name}`))
+    assert.equal(host.effects.length, 2 + EXPECTED_TOOLS.length)
+    assert.equal(host.effects[0].label, 'ai-ledger: lifecycle')
+    assert.equal(host.effects[1].label, 'ai-ledger: http routes')
+    assert.deepEqual(host.effects.slice(2).map((effect) => effect.label), EXPECTED_TOOLS.map((name) => `ai-ledger: tool ${name}`))
     assert.ok(host.effects.every((effect) => typeof effect.dispose === 'function'))
   }
+})
+
+test('bundle patch enables ai-ledger in every profile and manifest exposes the client', () => {
+  const patch = fs.readFileSync(path.join(BUNDLE_DIR, 'cordis.patch.yml'), 'utf8')
+  assert.ok(!patch.includes('DSH_PROFILE'), 'patch must not depend on DSH_PROFILE')
+  assert.ok(!/disabled\s*:/.test(patch), 'patch must not disable the plugin')
+  assert.match(patch, /id:\s*ai-ledger/)
+  assert.match(patch, /name:\s*['"]dsh-ai-ledger['"]/)
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(BUNDLE_DIR, 'package.json'), 'utf8'))
+  assert.deepEqual(manifest.dsh.client, { platform: 'web', inject: [] })
+  assert.equal(manifest.exports['.'], './lib/index.js')
+  assert.equal(manifest.exports['./client'], './lib/client.js')
+  assert.ok(manifest.files.includes('lib/*.js'))
+  assert.ok(manifest.files.includes('bin/*'))
+  assert.ok(manifest.files.includes('static'))
+  assert.ok(manifest.files.includes('cordis.patch.yml'))
+  assert.ok(fs.existsSync(path.join(BUNDLE_DIR, 'lib', 'client.js')))
 })
 
 test('every tool has a Chinese description, an object parameter schema, a render, and no red-line names', async () => {

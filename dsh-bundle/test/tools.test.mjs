@@ -608,6 +608,212 @@ test('ai_ledger_flow_save posts the flow and ai_ledger_flow_delete deletes by sy
   })
 })
 
+test('ai_ledger_tax_reconciliation lists and saves tax-type reconciliation rows', async (t) => {
+  await withTools({}, async ({ tools }) => {
+    const http = mockFetch(t)
+    const rec = {
+      id: 'rec_1',
+      period: '2026-12',
+      tax_type: '增值税',
+      plugin_amount_cents: 12000,
+      accountant_amount_cents: 10000,
+      diff_cents: 2000,
+      note: '代账少报',
+      created_at: '2026-12-22T10:00:00Z',
+      updated_at: '2026-12-22T10:00:00Z',
+    }
+    http.on(jsonResponse(200, { reconciliations: [rec] }))
+    const listed = await tools.get('ai_ledger_tax_reconciliation').execute({ action: 'list', period: '2026-12' })
+    assert.deepEqual([http.last.method, http.last.path, http.last.search], ['GET', '/api/tax/reconciliations', { period: '2026-12' }])
+    assert.equal(listed.ok, true)
+    assert.equal(listed.count, 1)
+    assert.equal(listed.reconciliations[0].diff_cents, 2000)
+    assert.match(listed.text, /代账对账 · 2026-12（1 条）/)
+    assert.match(listed.text, /¥120\.00/)
+    assert.match(listed.text, /¥20\.00/)
+    assertLossless(listed)
+
+    http.on(jsonResponse(200, { reconciliations: [] }))
+    const empty = await tools.get('ai_ledger_tax_reconciliation').execute({ action: 'list' })
+    assert.deepEqual([http.last.method, http.last.path, http.last.search], ['GET', '/api/tax/reconciliations', {}])
+    assert.match(empty.text, /还没有对账记录/)
+    assertLossless(empty)
+
+    http.on(jsonResponse(200, { ok: true, reconciliation: rec }))
+    const saved = await tools.get('ai_ledger_tax_reconciliation').execute({
+      action: 'save',
+      period: '2026-12',
+      tax_type: '增值税',
+      plugin_amount_cents: 12000,
+      accountant_amount_cents: 10000,
+      note: '代账少报',
+    })
+    assert.deepEqual([http.last.method, http.last.path], ['POST', '/api/tax/reconciliations'])
+    assert.deepEqual(http.last.body, {
+      period: '2026-12',
+      tax_type: '增值税',
+      plugin_amount_cents: 12000,
+      accountant_amount_cents: 10000,
+      note: '代账少报',
+    })
+    assert.equal(saved.ok, true)
+    assert.equal(saved.reconciliation.id, 'rec_1')
+    assert.equal(saved.id, 'rec_1')
+    assert.match(saved.text, /已保存代账对账/)
+    assert.match(saved.text, /不过账/)
+    assertLossless(saved)
+
+    // Without a note the key is omitted so the backend keeps the old note.
+    http.on(jsonResponse(200, { ok: true, reconciliation: { ...rec, note: '代账少报' } }))
+    const savedNoNote = await tools.get('ai_ledger_tax_reconciliation').execute({
+      action: 'save',
+      period: '2026-12',
+      tax_type: '增值税',
+      plugin_amount_cents: 13000,
+      accountant_amount_cents: 10000,
+    })
+    assert.deepEqual(http.last.body, {
+      period: '2026-12',
+      tax_type: '增值税',
+      plugin_amount_cents: 13000,
+      accountant_amount_cents: 10000,
+    })
+    assert.equal(savedNoNote.ok, true)
+
+    const before = http.calls.length
+    const missing = await tools.get('ai_ledger_tax_reconciliation').execute({ action: 'save', tax_type: '增值税' })
+    assert.equal(missing.ok, false)
+    assert.match(missing.message, /缺少必填参数 period/)
+    const badAction = await tools.get('ai_ledger_tax_reconciliation').execute({ action: 'delete', id: 'rec_1' })
+    assert.equal(badAction.ok, false)
+    assert.equal(badAction.error.code, 'invalid_arguments')
+    assert.equal(http.calls.length, before)
+  })
+})
+
+test('ai_ledger_settlement lists, adds, imports and deletes platform settlements', async (t) => {
+  await withTools({}, async ({ tools }) => {
+    const http = mockFetch(t)
+    const settlement = {
+      id: 'stl_abc',
+      platform: 'google-play',
+      platform_name: 'Google Play',
+      period: '2026-12',
+      currency: 'USD',
+      fx_rate: 7.1,
+      gross: 100,
+      commission: 10.65,
+      tax: 0,
+      net: 89.35,
+      gross_cny_cents: 71000,
+      commission_cny_cents: 756,
+      tax_cny_cents: 0,
+      net_cny_cents: 63439,
+      warning: '',
+      entry: { lines: [] },
+      note: '12 月结算',
+    }
+    http.on(jsonResponse(200, { settlements: [settlement] }))
+    const listed = await tools.get('ai_ledger_settlement').execute({ action: 'list', period: '2026-12' })
+    assert.deepEqual([http.last.method, http.last.path, http.last.search], ['GET', '/api/settlements', { period: '2026-12' }])
+    assert.equal(listed.ok, true)
+    assert.equal(listed.count, 1)
+    assert.equal(listed.settlements[0].net_cny_cents, 63439)
+    assert.match(listed.text, /跨境结算 · 2026-12（1 条）/)
+    assert.match(listed.text, /Google Play/)
+    assert.match(listed.text, /¥634\.39/)
+    assert.match(listed.text, /¥710\.00/)
+    assertLossless(listed)
+
+    http.on(jsonResponse(200, { settlements: [] }))
+    const empty = await tools.get('ai_ledger_settlement').execute({ action: 'list' })
+    assert.deepEqual([http.last.method, http.last.path, http.last.search], ['GET', '/api/settlements', {}])
+    assert.match(empty.text, /还没有跨境结算记录/)
+    assertLossless(empty)
+
+    http.on(jsonResponse(200, { ok: true, settlement }))
+    const added = await tools.get('ai_ledger_settlement').execute({
+      action: 'add',
+      period: '2026-12',
+      platform: 'google-play',
+      currency: 'USD',
+      fx_rate: 7.1,
+      gross: 100,
+      commission: 10.65,
+      tax: 0,
+      net: 89.35,
+      note: '12 月结算',
+    })
+    assert.deepEqual([http.last.method, http.last.path], ['POST', '/api/settlements'])
+    assert.deepEqual(http.last.body, {
+      period: '2026-12',
+      platform: 'google-play',
+      currency: 'USD',
+      fx_rate: 7.1,
+      gross: 100,
+      commission: 10.65,
+      tax: 0,
+      net: 89.35,
+      note: '12 月结算',
+    })
+    assert.equal(added.ok, true)
+    assert.equal(added.settlement.id, 'stl_abc')
+    assert.equal(added.id, 'stl_abc')
+    assert.match(added.text, /已新增结算单 stl_abc/)
+    assert.match(added.text, /不会入账/)
+    assertLossless(added)
+
+    http.on(jsonResponse(200, { ok: true, added: 2, skipped: 1, errors: ['第 3 条：fx_rate 必须大于 0'] }))
+    const imported = await tools.get('ai_ledger_settlement').execute({
+      action: 'import',
+      format: 'json',
+      text: '[{"period":"2026-12","fx_rate":7.1,"gross":100}]',
+    })
+    assert.deepEqual([http.last.method, http.last.path], ['POST', '/api/settlements/import'])
+    assert.deepEqual(http.last.body, { format: 'json', text: '[{"period":"2026-12","fx_rate":7.1,"gross":100}]' })
+    assert.equal(imported.ok, true)
+    assert.equal(imported.added, 2)
+    assert.equal(imported.skipped, 1)
+    assert.deepEqual(imported.errors, ['第 3 条：fx_rate 必须大于 0'])
+    assert.match(imported.text, /已导入跨境结算（json）：新增 2 条，跳过 1 条，错误 1 条/)
+    assert.match(imported.text, /- 第 3 条：fx_rate 必须大于 0/)
+    assertLossless(imported)
+
+    // format defaults to csv.
+    http.on(jsonResponse(200, { ok: true, added: 0, skipped: 0, errors: [] }))
+    const csv = await tools.get('ai_ledger_settlement').execute({ action: 'import', text: 'period,fx_rate,gross\n2026-12,7.1,100' })
+    assert.deepEqual(http.last.body, { format: 'csv', text: 'period,fx_rate,gross\n2026-12,7.1,100' })
+    assert.equal(csv.ok, true)
+
+    http.on(jsonResponse(200, { ok: true }))
+    const deleted = await tools.get('ai_ledger_settlement').execute({ action: 'delete', id: 'stl_abc' })
+    assert.deepEqual([http.last.method, http.last.path], ['DELETE', '/api/settlements/stl_abc'])
+    assert.equal(http.last.hasBody, false)
+    assert.equal(deleted.ok, true)
+    assert.equal(deleted.id, 'stl_abc')
+    assert.match(deleted.text, /已删除结算单 stl_abc/)
+    assertLossless(deleted)
+
+    const before = http.calls.length
+    const noRate = await tools.get('ai_ledger_settlement').execute({ action: 'add', period: '2026-12' })
+    assert.equal(noRate.ok, false)
+    assert.match(noRate.message, /add 需要 fx_rate/)
+    const badRate = await tools.get('ai_ledger_settlement').execute({ action: 'add', period: '2026-12', fx_rate: 0 })
+    assert.equal(badRate.ok, false)
+    assert.match(badRate.message, /fx_rate 必须大于 0/)
+    const noText = await tools.get('ai_ledger_settlement').execute({ action: 'import', format: 'csv' })
+    assert.equal(noText.ok, false)
+    assert.match(noText.message, /缺少必填参数 text/)
+    const noId = await tools.get('ai_ledger_settlement').execute({ action: 'delete' })
+    assert.equal(noId.ok, false)
+    assert.match(noId.message, /缺少必填参数 id/)
+    const badAction = await tools.get('ai_ledger_settlement').execute({ action: 'confirm' })
+    assert.equal(badAction.ok, false)
+    assert.equal(badAction.error.code, 'invalid_arguments')
+    assert.equal(http.calls.length, before)
+  })
+})
+
 test('failures: unreachable service, timeouts, non-JSON errors and caller cancellation', async (t) => {
   await withTools({ timeoutMs: 40 }, async ({ tools }) => {
     const http = mockFetch(t)

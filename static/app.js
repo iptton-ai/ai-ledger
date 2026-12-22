@@ -121,7 +121,10 @@ const AGENCY_NAV = [
 const NAV = [...AGENCY_NAV, ...CORE_NAV, {key:'guide', label:'系统说明', href:'#/guide', icon:'guide'}];
 function visibleNavItems(){
   const multi = Array.isArray(S.companies) && S.companies.length > 1;
-  return multi ? [...AGENCY_NAV, ...CORE_NAV] : CORE_NAV;
+  const items = multi ? [...AGENCY_NAV, ...CORE_NAV] : CORE_NAV;
+  // 壳模式（P1-3）：DSH 插件里「问 AI」由 DSH 会话完成，不展示内置问 AI 导航。
+  if (S.shell === 'dsh') return items.filter(n => n.key !== 'chat');
+  return items;
 }
 function booksSubTabsHtml(active){
   const cid = S.companyId ? '#/c/' + encodeURIComponent(S.companyId) : '#';
@@ -140,12 +143,25 @@ function taxCloseSubTabsHtml(active){
 
 const S = {
   boot: null, period: null, view: 'today', param: '',
+  shell: 'standalone',
   companyId: null, companies: [], abortCtrl: null,
   accounts: new Map(), policies: [], dashboard: null,
   reportTab: 'pl', ledgerFilter: 'all', inboxTab: 'invoices', taxOverride: {special:0, unissued:0},
   chatDetail: null, conversations: [], vouchers: [], statements: null, tax: null
 };
 window.S = S;
+
+/* 壳模式解析（URL ?shell= 优先；否则 /api/bootstrap.shell；缺省 standalone） */
+function resolveShell(bootShell){
+  try {
+    if (window.ShellMode && typeof window.ShellMode.resolve === 'function') {
+      return window.ShellMode.resolve({ bootShell: bootShell }).shell;
+    }
+  } catch(e) {}
+  const q = (function(){ try { return new URLSearchParams(location.search).get('shell'); } catch(e) { return ''; } })();
+  if (q === 'dsh' || q === 'standalone') return q;
+  return bootShell === 'dsh' ? 'dsh' : 'standalone';
+}
 
 function isGlobalApiPath(path){
   return path === '/api/health' || path.startsWith('/api/agency') || path.startsWith('/api/dsh/') || path.startsWith('/api/settings/ai') || path.startsWith('/api/eval');
@@ -270,11 +286,16 @@ function applyBootAiChip(){
     el.title = '对话页由 DSH 操作员接管（模型 / 推理强度在对话页底部切换）。';
     el.style.cursor = 'default';
     el.removeAttribute('data-act');
+  } else if (S.shell === 'dsh') {
+    el.textContent = 'DSH 会话';
+    el.title = '当前页面在 DSH 中运行：请在 DSH 会话里提问；账房页专注记账、报税与月结。';
+    el.style.cursor = 'default';
+    el.removeAttribute('data-act');
   } else {
-    el.textContent = '本地离线 · 连 DSH';
-    el.title = '核心记账、收票、报表、报税与月结已离线可用；点击连接 DSH 开启 AI 对话。';
-    el.style.cursor = 'pointer';
-    el.setAttribute('data-act', 'dsh-open-connect');
+    el.textContent = '内置 AI';
+    el.title = '对话使用内核自带 AI（离线规则或模型 Key），不依赖 DSH。';
+    el.style.cursor = 'default';
+    el.removeAttribute('data-act');
   }
 }
 async function bootCompany(companyId){
@@ -284,6 +305,7 @@ async function bootCompany(companyId){
   S.companyId = companyId || null;
   const bootUrl = '/api/bootstrap';
   S.boot = await api(bootUrl);
+  S.shell = resolveShell(S.boot && S.boot.shell);
   S.companyId = S.boot.company_id || (S.boot.company && S.boot.company.id) || S.companyId;
   if (S.companyId) localStorage.setItem('ai-ledger-company', S.companyId);
   S.companies = S.boot.companies || [];
@@ -361,8 +383,16 @@ async function boot(){
       // 如果本地记录的旧 companyId 已被移除，回退到默认公司
       await bootCompany(null);
     }
+    // 壳模式兜底：bootstrap 没带 shell 时读 /api/health.shell（URL ?shell= 始终优先）
+    const hasQueryShell = !!(window.ShellMode && ShellMode.fromQuery(location.search));
+    if (!hasQueryShell && S.boot && !S.boot.shell) {
+      try { const h = await api('/api/health'); if (h && h.shell) { S.shell = resolveShell(h.shell); buildNav(); } } catch(e) {}
+    }
     applyBootAiChip();
-    try { await Dsh.init(); } catch(e) { console.warn('DSH 初始化失败', e); }
+    // dsh 模式不加载 DSH 网关（提问在 DSH 会话里完成）；standalone 保留旧壳兼容：已连接 DSH 时仍优先 DSH 对话
+    if (S.shell !== 'dsh') {
+      try { await Dsh.init(); } catch(e) { console.warn('DSH 初始化失败', e); }
+    }
     applyBootAiChip();
     applyDshGate();
     Dsh.onState(function(){ applyBootAiChip(); applyDshGate(); });
@@ -636,9 +666,11 @@ async function viewToday(root){
       '<a class="btn sm primary" href="' + ctaHref + '">' + esc(ctaLabel) + '</a>' +
     '</div>';
   })();
-  root.innerHTML = '<h1 class="h1">' + headline + '</h1>' + flowSteps + overdueHtml + onboardingHtml() +
+  // 壳模式：dsh 壳的提问在 DSH 会话里完成，不展示今天页的内置问账房输入框与快捷提问
+  const quickUi = S.shell === 'dsh' ? '' :
     '<div class="quick-wrap mt12"><input id="quick-input" placeholder="说一句话，问账房…" autocomplete="off"><button class="send-btn" id="quick-send" title="发送">↑</button></div>' +
-    '<div class="chips">' + (function(){ const _cm = Number(String(S.period || '').slice(5, 7)) || 12; return ['华为云 ' + _cm + ' 月发票，帮我记一下','这个月要交什么税？','帮我月结', _cm + ' 月工资还是 5000'].map(t => '<button class="chip" data-act="quick" data-text="' + esc(t) + '">' + esc(t) + '</button>').join(''); })() + '</div>' +
+    '<div class="chips">' + (function(){ const _cm = Number(String(S.period || '').slice(5, 7)) || 12; return ['华为云 ' + _cm + ' 月发票，帮我记一下','这个月要交什么税？','帮我月结', _cm + ' 月工资还是 5000'].map(t => '<button class="chip" data-act="quick" data-text="' + esc(t) + '">' + esc(t) + '</button>').join(''); })() + '</div>';
+  root.innerHTML = '<h1 class="h1">' + headline + '</h1>' + flowSteps + overdueHtml + onboardingHtml() + quickUi +
     '<div class="stat-grid">' +
       '<div class="card stat"><div class="stat-top"><span>账上还有</span>' + whyLink('cash', '#/reports') + '</div><div class="num">' + fmt(d.cash_cents) + '</div><div class="stat-sub">库存现金 + 银行存款 + 其他货币资金 · ' + (dataThrough ? '截至 ' + esc(dataThrough) + '（最新凭证日）' : '暂无已过账凭证') + '</div></div>' +
       '<div class="card stat"><div class="stat-top"><span>这个月赚了多少</span>' + whyLink('profit', '#/reports') + '</div><div class="num' + (hasAct ? '' : ' no-data') + '">' + profitNum + '</div><div class="stat-sub">' + profitSub + '</div></div>' +
@@ -651,15 +683,22 @@ async function viewToday(root){
     '<div class="card briefing mt24"><div class="brief-label">每日简报</div><p>' + esc(d.briefing) + '</p></div>' +
     '<div class="section-row"><h2>最近入账</h2><a class="small" href="#/ledger/all">查看全部 ' + d.posted_count + ' 张凭证 →</a></div>' + voucherTable(d.recent_vouchers);
   const input = $('#quick-input');
-  const send = async () => { const v = input.value.trim(); if (!v) return; input.value = ''; await quickSend(v); };
-  $('#quick-send').addEventListener('click', send);
-  input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+  if (input) {
+    const send = async () => { const v = input.value.trim(); if (!v) return; input.value = ''; await quickSend(v); };
+    $('#quick-send').addEventListener('click', send);
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+  }
 }
 
 let quickBusy = false;
 async function quickSend(text){
   // 先建会话再发（有 conv id 才能停止 / 刷新后恢复 active）
   if (quickBusy) return;
+  if (S.shell === 'dsh' && !Dsh.connected) {             // dsh 壳：提问在 DSH 会话里完成
+    toast('请在 DSH 会话里提问');
+    if (location.hash !== '#/chat') location.hash = '#/chat';
+    return;
+  }
   // 嵌入模式：对话由 DSH 提供（桥接协议没有「代发消息」）→ 新建一个 DSH 会话并打开，这句话作为会话标题
   if (Dsh.connected) {                                   // DSH 操作员：新建会话并直接把这句话发过去
     quickBusy = true;
@@ -1301,7 +1340,10 @@ function obligationRow(o){
     : '<button class="btn sm" data-act="obligation" data-id="' + esc(o.id) + '" data-status="done">标记完成</button>';
   const packetLabel = obligationIsFiling(o) ? '申报包' : '办理清单';
   const mergeTip = (window.Takeover && window.Takeover.mergeTipHtml) ? window.Takeover.mergeTipHtml(o) : '';
-  return '<div class="ob-row' + (od ? ' overdue' : '') + '"' + (od ? ' data-overdue="1"' : '') + '><div class="decide-main"><div class="ob-title">' + esc(o.title) + ' ' + obligationBadge(o) + '</div><div class="ob-detail">截止 ' + esc(o.due_at) + ' · ' + esc(o.system || '') + ' · ' + esc(o.detail || '') + (o.note ? ' · ' + esc(o.note.slice(0, 80)) : '') + '</div>' + mergeTip + '</div><div class="row"><button class="btn sm" data-act="packet" data-obligation="' + esc(o.id) + '">' + packetLabel + '</button>' + btn + '</div></div>';
+  // P3-4：义务带 guide 时展示「怎么做」入口（弹窗内容由 static/tax-tools.js 渲染）
+  const guideBtn = (o.guide && (o.guide.system_name || o.guide.entry || o.guide.url || (Array.isArray(o.guide.how) && o.guide.how.length)))
+    ? '<button type="button" class="btn sm" data-act="tt-guide" data-id="' + esc(o.id) + '">怎么做</button>' : '';
+  return '<div class="ob-row' + (od ? ' overdue' : '') + '"' + (od ? ' data-overdue="1"' : '') + '><div class="decide-main"><div class="ob-title">' + esc(o.title) + ' ' + obligationBadge(o) + '</div><div class="ob-detail">截止 ' + esc(o.due_at) + ' · ' + esc(o.system || '') + ' · ' + esc(o.detail || '') + (o.note ? ' · ' + esc(o.note.slice(0, 80)) : '') + '</div>' + mergeTip + '</div><div class="row">' + guideBtn + '<button class="btn sm" data-act="packet" data-obligation="' + esc(o.id) + '">' + packetLabel + '</button>' + btn + '</div></div>';
 }
 async function viewTax(root){
   let q = '/api/tax/summary?period=' + S.period;
@@ -1381,6 +1423,10 @@ async function viewTax(root){
       '<div class="card"><h3 class="h3">政策提醒</h3><div class="small">小规模减免执行至 2027-12-31<br>2027 年社保基数待公布<br><span class="tiny">政策库最后核对 2026-12-18</span></div></div>' +
       '<div class="card"><h3 class="h3">政策引用</h3>' + pols.map(p => '<div class="policy-item"><div class="p-title">' + esc(p.doc_no) + '</div><div class="p-body">' + esc(p.summary) + ' <a href="' + esc(p.url) + '" target="_blank" rel="noreferrer">官方原文 ↗</a></div></div>').join('') + '</div>' +
     '</div></div>';
+  // P3 前端扩展（对账 / 跨境结算 / 回执库 / 自动化脚本）由独立文件提供，这里只做挂载钩子
+  if (window.TaxTools && typeof window.TaxTools.mountTaxPage === 'function') {
+    try { window.TaxTools.mountTaxPage(root); } catch(e) { console.warn('TaxTools 挂载失败', e); }
+  }
 }
 
 /* ───────────────────────── 月结 ───────────────────────── */
@@ -1750,19 +1796,61 @@ function chatSaveDraft(){
   const input = $('#chat-input'); if (!input) return;
   try { if (input.value) localStorage.setItem(chatDraftKey(), input.value); else localStorage.removeItem(chatDraftKey()); } catch(e) {}
 }
+/* standalone 壳内置 AI 对话：复用现有会话 API /api/conversations、/api/chat 与渲染函数 */
+async function viewChatBuiltin(root, convId){
+  S.chatConvId = convId || null;
+  let detail = null;
+  try {
+    const r = await api('/api/conversations');
+    S.conversations = (r && r.conversations) || [];
+  } catch(e) { S.conversations = []; }
+  if (convId) {
+    try { detail = await api('/api/conversations/' + encodeURIComponent(convId)); S.chatDetail = detail; }
+    catch(e) {
+      S.chatDetail = null; S.chatConvId = null;
+      toast('对话不存在或已删除', 'err');
+      history.replaceState(null, '', '#/chat');
+    }
+  } else {
+    S.chatDetail = null;
+  }
+  const threadHtml = detail ? renderThread(detail) : renderChatEmpty();
+  root.innerHTML = '<div class="chat-wrap">' + convSidebarHtml(S.chatConvId) + '<section class="chat-col" id="chat-col">' +
+    chatHeadHtml(detail) +
+    '<div class="chat-body" id="chat-body">' + threadHtml +
+      '<button type="button" class="chat-bottom hidden" id="chat-bottom" data-act="chat-bottom">' + ICONS.arrowDown + '<span>回到底部</span></button>' +
+    '</div>' + composerHtml() + '</section></div>';
+  bindChatComposer();
+  const input = $('#chat-input');
+  if (input) {
+    try { const draft = localStorage.getItem(chatDraftKey()); if (draft) { input.value = draft; chatAutoGrow(); } } catch(e) {}
+  }
+  const th = $('#chat-thread');
+  if (th) {
+    th.addEventListener('scroll', onChatScroll);
+    th.scrollTop = th.scrollHeight;
+  }
+  if (detail && detail.active && S.chatConvId) startActivePoll(S.chatConvId);
+}
 async function viewChat(root, convId){
-  if (!Dsh.connected) {
-    root.innerHTML = '<div class="card" style="max-width:560px;margin:28px auto;padding:24px;">' +
-      '<h2 style="margin:0 0 8px;">AI 对话需要连接 DSH 操作员</h2>' +
-      '<p class="muted small">收票、自动生成草稿、批量入账、流水对账、报表、报税与月结均已<b>离线可用</b>，不受影响。如需开启 AI 对话问答，请连接本机 DSH 服务：</p>' +
-      '<div class="form-row mt12" style="display:flex;gap:8px;"><input id="chat-dsh-url" class="form-input" style="flex:1" placeholder="http://127.0.0.1:41790/?token=…"><button class="btn primary" data-act="dsh-inline-connect">连接</button></div>' +
-      '<div class="row mt8" style="gap:8px;"><button class="btn sm" data-act="dsh-gate-retry">重试自动连接</button><a class="btn sm" href="#/today">返回今天</a></div>' +
-      '<div id="chat-dsh-err" class="tiny mt8" style="color:var(--red,#b42318);"></div>' +
+  // 旧壳兼容：DSH 已连接时仍优先 DSH 对话（不受 standalone 壳影响）
+  if (Dsh.connected) {
+    S.chatConvId = convId || null;
+    await DshChat.view(root, convId);
+    return;
+  }
+  // dsh 壳：不加载 DSH 网关，提问在 DSH 会话里完成
+  if (S.shell === 'dsh') {
+    root.innerHTML = '<div class="card tt-dsh-prompt" style="max-width:560px;margin:28px auto;padding:24px;">' +
+      '<div class="tt-dsh-prompt-mark">账</div>' +
+      '<h2 style="margin:0 0 8px;">请在 DSH 会话里提问</h2>' +
+      '<p class="muted small">当前页面运行在 DSH 插件里，AI 对话由 DSH 会话完成。请切到 DSH 的对话窗口提问；账房页继续用来记账、报税、对账和查报表。</p>' +
+      '<div class="row mt12" style="gap:8px;"><a class="btn" href="#/today">返回今天</a><a class="btn" href="#/tax">去报税与月结</a></div>' +
     '</div>';
     return;
   }
-  S.chatConvId = convId || null;
-  await DshChat.view(root, convId);
+  // standalone 壳：内核自带 AI 对话（/api/chat + /api/conversations），不要求 DSH
+  await viewChatBuiltin(root, convId);
 }
 
 /* 解除全站连接门：离线时核心账务功能全部可用，仅对话页和主动点击顶栏徽章时引导连接 DSH */
@@ -2090,7 +2178,7 @@ async function viewSettings(root){
     policies.map(p => '<div class="policy-item"><div class="p-title">' + esc(p.doc_no) + '</div><div class="p-body">' + esc(p.title) + '<br>' + esc(p.summary) + '<br><span class="tiny">生效 ' + esc(p.effective_from) + ' → ' + esc(p.effective_to || '长期') + ' · 最后核对 ' + esc(p.last_checked_at) + ' · <a href="' + esc(p.url) + '" target="_blank" rel="noreferrer">官方原文 ↗</a></span></div></div>').join('') +
   '</div></details>';
   const advanced = '<details class="fold card settings-advanced mt16"><summary>高级设置（连接 / 评测 / 科目表 / 审计日志）</summary><div class="settings-advanced-body mt12">' +
-      DshChat.settingsCard() +
+      (S.shell === 'dsh' ? '' : DshChat.settingsCard()) +
       '<div class="card"><h3 class="h3">科目表（66 个标准科目 + 二级明细）</h3>' + acctGroups + '</div>' +
       evalCard +
       '<div class="card"><h3 class="h3">审计日志 <span class="badge ' + (ev.chain_ok ? 'jade' : 'red') + '">' + (ev.chain_ok ? '哈希链完整' : '哈希链断裂') + '</span></h3>' + evHtml + '</div>' +
@@ -2503,6 +2591,7 @@ document.addEventListener('click', async (e) => {
       popOpen(el, '<div class="pop-title">对话操作</div>' + popItem('conv-rename', '重命名', { ico: ICONS.pencil, attrs: ' data-id="' + esc(id) + '"' }) + popItem('conv-archive', '删除', { ico: ICONS.trash, cls: 'danger', attrs: ' data-id="' + esc(id) + '"' }), 'chat-pop');
     }
     else if (act === 'conv-list-pop') { popOpen(el, convListPopHtml(), 'conv-pop'); }
+    else if (act.startsWith('tt-') && window.TaxTools && await window.TaxTools.handleAction(act, el)) { /* P3 税务工具（static/tax-tools.js） */ }
     else if (act.startsWith('tk-') && window.Takeover && await window.Takeover.handleAction(act, el)) { /* handled */ }
   } catch(err) { toast(err.message || String(err), 'err'); }
 });
@@ -3178,4 +3267,3 @@ window.payrollImportConfirm = async function(){
     if (btn) { btn.disabled = false; btn.textContent = '确认导入 ' + p.parsed.rows.length + ' 条'; }
   }
 };
-
