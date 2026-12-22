@@ -1,3 +1,4 @@
+use crate::agency::{self, DispatchFileInput};
 use crate::ai::{self, AiConfig, ChatRequest};
 use crate::assets::{self, AssetInput, PrepaidInput};
 use crate::backup;
@@ -390,6 +391,12 @@ fn build_inner_router(state: AppState) -> Router {
         .route("/api/agency/companies/{id}/set-default", post(agency_company_set_default))
         .route("/api/agency/companies/{id}/handover", get(agency_company_handover))
         .route("/api/agency/audit/verify", get(agency_audit_verify))
+        // ── 第二期：代账全局视角工作台与批量收票分拣 ──
+        .route("/api/agency/overview", get(agency_overview))
+        .route("/api/agency/matrix", get(agency_matrix))
+        .route("/api/agency/review-queue", get(agency_review_queue))
+        .route("/api/agency/calendar", get(agency_calendar))
+        .route("/api/agency/intake/dispatch", post(agency_intake_dispatch))
         .layer(DefaultBodyLimit::max(25 * 1024 * 1024))
         .layer(cors_layer())
         // 静态资源是「无构建链」直接读盘的 SPA：改了文件必须立刻生效，所以一律 Cache-Control: no-cache
@@ -1295,6 +1302,43 @@ async fn agency_company_handover(State(st): State<AppState>, Path(id): Path<Stri
 
 async fn agency_audit_verify(State(st): State<AppState>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({"ok": st.tenants.verify_agency_chain()?})))
+}
+
+async fn agency_overview(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
+    let period = require_period(qp(&q, "period"))?;
+    Ok(Json(agency::overview(&st.tenants, &period)?))
+}
+
+async fn agency_matrix(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
+    let period = require_period(qp(&q, "period"))?;
+    let stage = qp(&q, "stage");
+    let risk_only = qp(&q, "risk").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
+    let kw = qp(&q, "q");
+    Ok(Json(agency::matrix(&st.tenants, &period, stage.as_deref(), risk_only, kw.as_deref())?))
+}
+
+async fn agency_review_queue(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
+    let period = qp(&q, "period");
+    if let Some(ref p) = period {
+        if ledger::parse_period(p).is_none() {
+            return Err(ApiError::bad("invalid_arguments", "期间格式应为 YYYY-MM（月份 01–12）"));
+        }
+    }
+    Ok(Json(agency::review_queue(&st.tenants, period.as_deref())?))
+}
+
+async fn agency_calendar(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
+    let period = require_period(qp(&q, "period"))?;
+    Ok(Json(agency::calendar(&st.tenants, &period)?))
+}
+
+async fn agency_intake_dispatch(State(st): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let files: Vec<DispatchFileInput> = serde_json::from_value(body["files"].clone())
+        .map_err(|e| ApiError::bad("invalid_arguments", format!("files 格式错误：{}", e)))?;
+    if files.is_empty() {
+        return Err(ApiError::bad("invalid_arguments", "files 不能为空"));
+    }
+    Ok(Json(agency::dispatch_invoices(&st.tenants, &files)?))
 }
 
 fn urlencoding(s: &str) -> String {

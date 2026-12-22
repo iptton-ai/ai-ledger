@@ -67,6 +67,34 @@ CREATE TABLE IF NOT EXISTS global_settings (
   value_json TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS company_period_snapshots (
+  company_id TEXT NOT NULL,
+  period TEXT NOT NULL,
+  voucher_count INTEGER NOT NULL DEFAULT 0,
+  total_voucher_count INTEGER NOT NULL DEFAULT 0,
+  cash_cents INTEGER NOT NULL DEFAULT 0,
+  month_profit_cents INTEGER NOT NULL DEFAULT 0,
+  quarter_sales_cents INTEGER NOT NULL DEFAULT 0,
+  tax_due_cents INTEGER NOT NULL DEFAULT 0,
+  pending_proposals INTEGER NOT NULL DEFAULT 0,
+  blocked_proposals INTEGER NOT NULL DEFAULT 0,
+  risky_proposals INTEGER NOT NULL DEFAULT 0,
+  needs_info_proposals INTEGER NOT NULL DEFAULT 0,
+  unposted_invoices INTEGER NOT NULL DEFAULT 0,
+  unmatched_bank_txns INTEGER NOT NULL DEFAULT 0,
+  obligations_pending INTEGER NOT NULL DEFAULT 0,
+  obligations_overdue INTEGER NOT NULL DEFAULT 0,
+  obligations_done INTEGER NOT NULL DEFAULT 0,
+  obligations_summary_json TEXT NOT NULL DEFAULT '[]',
+  period_status TEXT NOT NULL DEFAULT 'open',
+  can_close INTEGER NOT NULL DEFAULT 0,
+  stage TEXT NOT NULL DEFAULT 'collecting',
+  risk_flags_json TEXT NOT NULL DEFAULT '[]',
+  data_through TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (company_id, period)
+);
 "#;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
