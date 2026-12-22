@@ -10,7 +10,7 @@
   // 不覆盖 window 上已有的同名对象；重复加载本脚本直接返回。
   if (window.Assistant) return;
 
-  var VIEW_LABELS = { today: '今天', inbox: '资料收集', ledger: '账本', bank: '资料收集', reports: '报表', tax: '税务', assets: '资产', payroll: '资料收集', close: '月结', chat: '对话', companies: '公司管理', guide: '系统说明', settings: '设置' };
+  var VIEW_LABELS = { agency: '全局工作台', today: '今天', inbox: '资料收集', ledger: '账本', bank: '资料收集', reports: '报表', tax: '税务', assets: '资产', payroll: '资料收集', close: '月结', chat: '对话', companies: '公司管理', guide: '系统说明', settings: '设置' };
   var ACTION_HREF = { ledger: '#/ledger', proposals: '#/inbox', inbox: '#/inbox', tax: '#/tax', bank: '#/bank' };
   var WHY_TOPICS = { cash: 'cash', profit: 'profit', tax: 'tax', close: 'close', bank: 'bank', receipt: 'receipt' };
   var WHY_LABELS = {

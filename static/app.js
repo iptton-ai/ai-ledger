@@ -101,11 +101,13 @@ const ICONS = {
   ,shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.2 7.6-8 9-4.8-1.4-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>'
   ,mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>'
   ,plan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h9l5 5v11H5z"/><path d="M14 4v5h5M8 13h8M8 16.5h5"/></svg>'
+  ,agency: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>'
   ,companies: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 9h1M14 9h1M9 13h1M14 13h1M9 17h6"/></svg>'
   ,guide: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 014.8.8c0 1.7-2.3 2-2.3 3.7M12 17h.01"/></svg>'
 };
 
 const NAV = [
+  {key:'agency', label:'全局工作台', href:'#/agency', icon:'agency'},
   {key:'today', label:'今天', href:'#/today', icon:'today'},
   {key:'inbox', label:'资料收集', href:'#/inbox', icon:'inbox'},
   {key:'ledger', label:'账本', href:'#/ledger', icon:'ledger'},
@@ -205,7 +207,7 @@ function closeModal(){ $('#modal-root').innerHTML = ''; }
 /* ───────────────────────── boot / nav ───────────────────────── */
 function buildNav(){
   $('#nav').innerHTML = NAV.map(n => {
-    const href = (n.key === 'companies' || n.key === 'guide' || !S.companyId)
+    const href = (n.key === 'agency' || n.key === 'companies' || n.key === 'guide' || !S.companyId)
       ? n.href
       : '#/c/' + encodeURIComponent(S.companyId) + '/' + n.key;
     return '<a class="nav-item" data-view="' + n.key + '" href="' + href + '">' + ICONS[n.icon] + '<span>' + n.label + '</span><span class="nav-badge hidden" data-badge="' + n.key + '"></span></a>';
@@ -315,6 +317,12 @@ async function boot(){
         window.CompaniesPage.openSwitcherModal();
       }
     });
+    const obBtn = document.getElementById('onboarding-btn');
+    if (obBtn) obBtn.addEventListener('click', () => {
+      if (window.Onboarding && typeof window.Onboarding.start === 'function') {
+        window.Onboarding.start(0);
+      }
+    });
     const parsed = parseAppHash(location.hash);
     const initialCid = parsed.companyId || localStorage.getItem('ai-ledger-company') || null;
     try {
@@ -379,7 +387,8 @@ async function renderRoute(){
   const root = $('#view');
   if (!(view === 'chat' && prevView === 'chat')) root.innerHTML = '<div class="loading">正在加载…</div>';
   try {
-    if (view === 'companies') { await window.CompaniesPage.render(root); }
+    if (view === 'agency') { await window.AgencyPage.render(root, param); }
+    else if (view === 'companies') { await window.CompaniesPage.render(root); }
     else if (view === 'guide') { window.GuidePage.render(root); }
     else if (view === 'today') await viewToday(root);
     else if (view === 'inbox' || view === 'bank' || view === 'payroll') await viewInbox(root);
@@ -399,7 +408,7 @@ async function renderRoute(){
   }
   if (seq !== _renderSeq) return;
   // 若当前公司已归档，在账套业务页顶部插入醒目的只读提示条
-  if (view !== 'companies' && view !== 'guide' && S.boot && S.boot.company_status === 'archived') {
+  if (view !== 'agency' && view !== 'companies' && view !== 'guide' && S.boot && S.boot.company_status === 'archived') {
     const b = document.createElement('div');
     b.className = 'archived-banner';
     b.innerHTML = '<span>该公司已归档为<b>只读模式</b>，可随时查账与导出，不可新增或修改。</span><a class="btn sm" href="#/companies">去公司管理恢复</a>';

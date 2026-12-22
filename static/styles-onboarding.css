@@ -1,0 +1,32 @@
+/* 6 步交互式新手引导（随时可问 AI） */
+.ob-highlight { position: relative !important; z-index: 950 !important; box-shadow: 0 0 0 3px #256b51, 0 0 0 8px rgba(37, 107, 81, 0.16) !important; border-radius: 10px !important; transition: box-shadow .2s ease; }
+
+.ob-card {
+  position: fixed; right: 20px; bottom: 76px; z-index: 960;
+  width: min(390px, calc(100vw - 24px));
+  background: #fff; border: 1px solid #d7d1c3; border-radius: 14px;
+  box-shadow: 0 16px 40px rgba(28, 29, 26, 0.16);
+  padding: 16px 18px; color: #1c1d1a;
+  font-size: 13.5px; line-height: 1.55;
+}
+.ob-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.ob-step-meta { font-size: 12px; font-weight: 600; color: #256b51; font-variant-numeric: tabular-nums; }
+.ob-close { background: none; border: 0; font-size: 18px; color: #6a6d64; cursor: pointer; line-height: 1; padding: 2px 6px; }
+.ob-card h3 { margin: 0 0 6px; font-size: 16px; font-weight: 600; color: #1c1d1a; }
+.ob-desc { margin: 0 0 12px; color: #4f524a; font-size: 13.5px; }
+
+.ob-ask-box { background: #faf8f3; border: 1px solid #e2ddd1; border-radius: 10px; padding: 10px; margin-bottom: 12px; }
+.ob-ask-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.ob-chip { font-size: 12px; padding: 4px 8px; border-radius: 999px; border: 1px solid #c9d9d2; background: #fff; color: #256b51; cursor: pointer; text-align: left; }
+.ob-chip:hover { background: #eaf2ee; }
+.ob-ask-row { display: flex; gap: 6px; }
+.ob-ask-input { flex: 1; min-width: 0; border: 1px solid #d7d1c3; border-radius: 8px; padding: 6px 9px; font-size: 12.5px; background: #fff; color: #1c1d1a; }
+
+.ob-dots { display: flex; gap: 5px; margin-bottom: 10px; }
+.ob-dot { width: 18px; height: 4px; border-radius: 999px; background: #e2ddd1; }
+.ob-dot.active { background: #256b51; }
+.ob-dot.done { background: #8bb4a2; }
+
+.ob-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ob-foot-right { display: flex; gap: 6px; }
+.ob-btn-trigger { font-size: 12.5px; }

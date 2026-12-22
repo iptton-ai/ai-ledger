@@ -80,8 +80,10 @@
     html += '<h1>多公司记账 · 工作流程与系统说明</h1>';
     html += '<p>这份说明不讲代码，只帮你看懂「平时怎么操作」以及「系统在背后替你把了哪些关」。<br>当前适用范围：<b>深圳市 · 增值税小规模纳税人 · 《小企业会计准则》</b>。</p>';
     html += '<div class="guide-hero-actions">';
-    html += '<button type="button" class="btn primary" data-guide-ask="我是第一次用多公司版，先带我了解从建账到月结的完整顺序">问账房：带我快速看懂</button>';
+    html += '<button type="button" class="btn primary" id="guide-start-onboarding">启动 6 步交互式新手引导</button>';
+    html += '<a class="btn" href="#/agency">打开全局工作台</a>';
     html += '<a class="btn" href="#/companies">去公司管理</a>';
+    html += '<button type="button" class="btn" data-guide-ask="我是第一次用多公司版，先带我了解从建账到月结的完整顺序">问账房：带我快速看懂</button>';
     html += '</div></section>';
 
     html += '<section class="guide-section"><h2>四重防串账保护</h2><div class="guide-shields">';
@@ -112,6 +114,14 @@
     html += '</div></section></div>';
 
     root.innerHTML = html;
+    var obStart = root.querySelector('#guide-start-onboarding');
+    if (obStart) {
+      obStart.addEventListener('click', function () {
+        if (window.Onboarding && typeof window.Onboarding.start === 'function') {
+          window.Onboarding.start(0);
+        }
+      });
+    }
     root.querySelectorAll('[data-guide-ask]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         askAi(btn.getAttribute('data-guide-ask') || '');
