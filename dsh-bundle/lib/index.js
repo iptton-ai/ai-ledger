@@ -312,7 +312,12 @@ export function apply(ctx, config, deps = {}) {
 
   /** Wrap `run` so LedgerError becomes `{ ok: false, ... }`; anything else is a bug and rethrows. */
   function tool(name, description, parameters, run, output = {}) {
-    const finalParams = (name !== 'ai_ledger_list_companies' && parameters && parameters.type === 'object' && parameters.properties && !Object.hasOwn(parameters.properties, 'company_id'))
+  const GLOBAL_ONLY_TOOLS = new Set([
+    'ai_ledger_list_companies',
+    'ai_ledger_agency_overview',
+    'ai_ledger_agency_review_queue',
+  ])
+  const finalParams = (!GLOBAL_ONLY_TOOLS.has(name) && parameters && parameters.type === 'object' && parameters.properties && !Object.hasOwn(parameters.properties, 'company_id'))
       ? {
           ...parameters,
           properties: {
@@ -329,7 +334,7 @@ export function apply(ctx, config, deps = {}) {
       async execute(args, exec) {
         try {
           const safeArgs = args && typeof args === 'object' ? args : {}
-          const scopedCid = name === 'ai_ledger_list_companies' ? undefined : optString(safeArgs.company_id)
+          const scopedCid = GLOBAL_ONLY_TOOLS.has(name) ? undefined : optString(safeArgs.company_id)
           const res = await companyScope.run(scopedCid, () => run(safeArgs, { signal: exec && exec.signal }))
           if (scopedCid && res && res.ok && typeof res.text === 'string' && !res.text.includes(scopedCid)) {
             res.text = `[公司 ${scopedCid}] ${res.text}`
@@ -1119,6 +1124,42 @@ export function apply(ctx, config, deps = {}) {
         companies: any('公司目录数组（含 id / name / short_name / tax_no / status / is_default / voucher_count）'),
         default_company_id: str('当前默认公司 ID'),
       },
+    ),
+    tool(
+      'ai_ledger_agency_overview',
+      '代账全局视角：汇总所有活跃公司在指定账期的征期总览（活跃户数、5 阶段漏斗分布、高危红灯告警公司与汇总指标）。只读，不改账。',
+      objectParams({ period: periodParam() }),
+      async (a, { signal }) => {
+        const period = optString(a.period)
+        const data = await request('GET', '/api/agency/overview', { query: { period }, signal })
+        const kpi = data.kpi || {}
+        const funnel = (data.funnel || []).map((f) => `${f.label} ${f.count}`).join(' · ')
+        const alerts = (data.alerts || []).slice(0, 8).map((c) => `- ${c.short_name}（${c.company_id}）：${(c.risk_flags || []).map((r) => r.label).join('、')}`)
+        const text = [
+          `代账全局总览（${data.period || '当前账期'}）`,
+          `活跃公司 ${kpi.active_companies ?? 0} 家（已归档 ${kpi.archived_companies ?? 0} 家） · 待复核提案 ${kpi.pending_proposals ?? 0}（被拦 ${kpi.blocked_proposals ?? 0}） · 逾期税事 ${kpi.overdue_obligations ?? 0}`,
+          `进度漏斗：${funnel}`,
+          alerts.length ? `红灯告警公司：\n${alerts.join('\n')}` : '当前无红灯告警公司。',
+        ].join('\n')
+        return success(text, { overview: data })
+      },
+      { overview: any('GET /api/agency/overview 响应') },
+    ),
+    tool(
+      'ai_ledger_agency_review_queue',
+      '代账全局视角：跨公司查询所有活跃公司待复核/被拦截/需补充的入账提案队列（每条附带 company_id、公司全称、税号）。只读，不改账。',
+      objectParams({ period: periodParam() }),
+      async (a, { signal }) => {
+        const period = optString(a.period)
+        const data = await request('GET', '/api/agency/review-queue', { query: { period }, signal })
+        const items = Array.isArray(data.items) ? data.items : []
+        const lines = items.slice(0, 20).map((p) => `- [${p.status}] ${p.short_name}（${p.company_id}）｜${p.title}`)
+        const text = items.length
+          ? `跨公司待复核提案共 ${items.length} 笔（被拦 ${data.summary?.blocked ?? 0} · 有风险 ${data.summary?.risky ?? 0} · 待补充 ${data.summary?.needs_info ?? 0} · 待确认 ${data.summary?.ready ?? 0}）：\n${lines.join('\n')}`
+          : '当前所有公司均无待复核提案。'
+        return success(text, { queue: data })
+      },
+      { queue: any('GET /api/agency/review-queue 响应') },
     ),
     statusTool,
     statementsTool,

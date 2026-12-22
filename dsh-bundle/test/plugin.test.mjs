@@ -11,6 +11,8 @@ import * as plugin from '../lib/index.js'
 
 const EXPECTED_TOOLS = [
   'ai_ledger_list_companies',
+  'ai_ledger_agency_overview',
+  'ai_ledger_agency_review_queue',
   'ai_ledger_status',
   'ai_ledger_statements',
   'ai_ledger_vouchers',
@@ -126,7 +128,7 @@ test('every tool has a Chinese description, an object parameter schema, a render
 
 test('write tools are the ones the contract lists, and each is marked as not posting', async () => {
   const { tools } = await makeHost()
-  const writes = EXPECTED_TOOLS.slice(12)
+  const writes = EXPECTED_TOOLS.slice(14)
   for (const name of writes) {
     const definition = tools.get(name)
     assert.match(definition.description, /不过账|不会入账|未入账/, `${name} should say it does not post`)
