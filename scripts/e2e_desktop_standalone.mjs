@@ -553,7 +553,7 @@ async function packagedSmoke() {
     check(cfg.serverBin === path.join(resourcesDir, 'bin', 'ai-ledger'), '打包版使用 Resources/bin/ai-ledger', cfg.serverBin);
     check(cfg.staticDir === path.join(resourcesDir, 'static'), '打包版使用 Resources/static', cfg.staticDir);
     check(cfg.dataDir === path.join(userDataDir, 'data'), '打包版数据目录在 userData/data', cfg.dataDir);
-    check(cfg.withDsh === false && cfg.mode === 'standalone', '打包版默认 standalone');
+    check(cfg.mode === 'standalone', '打包版默认 standalone');
     check(!logLoaded.includes('/api/dsh/connect'), '打包版未调用 DSH 网关交接');
 
     kernelPid = listeningPid(port);

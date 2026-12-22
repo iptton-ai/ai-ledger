@@ -1,7 +1,8 @@
 //! 跨境平台结算：原币主单位输入 → 原币 minor（分） + CNY cents（分）折算 + 入账建议 + 风险提示。
 //! 不臆造汇率：fx_rate 必须由用户提供且 > 0。
 //! 入账建议使用 ai-ledger 66 科目：借 1002 银行存款(net)、借 5603.01 财务费用—手续费(commission)、
-//! 借 5403 税金及附加(tax)、贷 5001 主营业务收入(gross)；折算舍入差计入 5603.01 找平，保证借贷相等。
+//! 借 5801 所得税费用(tax，若为买方代征 VAT 请冲减收入)、贷 5001 主营业务收入(gross)；
+//! 纯汇率折算舍入差计入 5603.01 找平；结算净额未核对差额（|diff| > 2 分）单独挂 1221/2241 待核查，保证借贷相等。
 use crate::db::{append_event, now};
 use crate::ledger::parse_period;
 use anyhow::{anyhow, bail, Result};
@@ -167,17 +168,34 @@ fn push_line(lines: &mut Vec<Value>, account: &str, name: &str, debit: i64, cred
     }
 }
 
-/// 生成入账建议（借贷必相等）。折算舍入差（通常 ±1 分）计入 5603.01 找平。
-fn build_entry(platform_name: &str, period: &str, currency: &str, net_cny: i64, commission_cny: i64, tax_cny: i64, gross_cny: i64, rounding: i64) -> Value {
+/// 生成入账建议（借贷必相等）。
+/// 纯汇率折算舍入差（rounding）计入 5603.01 找平；
+/// 结算净额未核对差额（unexplained，|diff_minor| > 2）单独挂 1221 其他应收款 / 2241 其他应付款 待核查。
+fn build_entry(
+    platform_name: &str,
+    period: &str,
+    currency: &str,
+    net_cny: i64,
+    commission_cny: i64,
+    tax_cny: i64,
+    gross_cny: i64,
+    rounding: i64,
+    unexplained: i64,
+) -> Value {
     let mut lines: Vec<Value> = Vec::new();
     push_line(&mut lines, "1002", "银行存款", net_cny, 0, format!("跨境结算到账（{} {}）", platform_name, period));
     push_line(&mut lines, "5603.01", "财务费用—手续费", commission_cny, 0, "平台佣金/手续费".to_string());
-    push_line(&mut lines, "5403", "税金及附加", tax_cny, 0, "平台代扣税".to_string());
+    push_line(&mut lines, "5801", "所得税费用", tax_cny, 0, "境外平台代扣税（若为买方代征 VAT 请冲减收入）".to_string());
     push_line(&mut lines, "5001", "主营业务收入", 0, gross_cny, format!("跨境销售收入（{} {}）", currency, period));
     if rounding > 0 {
         push_line(&mut lines, "5603.01", "财务费用—手续费", rounding, 0, "汇率折算舍入差额".to_string());
     } else if rounding < 0 {
         push_line(&mut lines, "5603.01", "财务费用—手续费", 0, -rounding, "汇率折算舍入差额".to_string());
+    }
+    if unexplained > 0 {
+        push_line(&mut lines, "1221", "其他应收款", unexplained, 0, "结算净额未核对差额（待核查）".to_string());
+    } else if unexplained < 0 {
+        push_line(&mut lines, "2241", "其他应付款", 0, -unexplained, "结算净额未核对差额（待核查）".to_string());
     }
     let debit: i64 = lines.iter().map(|l| l["debit_cents"].as_i64().unwrap_or(0)).sum();
     let credit: i64 = lines.iter().map(|l| l["credit_cents"].as_i64().unwrap_or(0)).sum();
@@ -250,11 +268,19 @@ pub fn normalize(input: &Value) -> Result<Value> {
     let commission_cny = to_cny_cents(commission_minor, fx_rate);
     let tax_cny = to_cny_cents(tax_minor, fx_rate);
     let net_cny = to_cny_cents(net_minor, fx_rate);
-    // 借贷差：借方 = net + commission + tax，贷方 = gross；用 5603.01 找平舍入差。
-    let rounding = gross_cny - net_cny - commission_cny - tax_cny;
+    let expected_cny = to_cny_cents(expected_minor, fx_rate);
+    let fx_rounding = gross_cny - expected_cny - commission_cny - tax_cny;
 
     let diff_minor = net_minor - expected_minor;
-    let warning = if explicit_net_f.is_some() && diff_minor.abs() > 2 {
+    let has_unexplained = explicit_net_f.is_some() && diff_minor.abs() > 2;
+    let (rounding, unexplained) = if has_unexplained {
+        // 大额净额偏差不得伪装为汇率折算舍入差，单独挂 1221/2241 待核查
+        (fx_rounding, expected_cny - net_cny)
+    } else {
+        // 无手填净额或偏差 ≤ 2 分：归入纯汇率折算舍入差（5603.01 找平）
+        (gross_cny - net_cny - commission_cny - tax_cny, 0)
+    };
+    let warning = if has_unexplained {
         format!(
             "净额 {} 与 毛额-佣金-税 {} 不一致（相差 {} {}）",
             fmt_minor(net_minor),
@@ -267,7 +293,7 @@ pub fn normalize(input: &Value) -> Result<Value> {
     };
 
     let pname = platform_name(&platform);
-    let entry = build_entry(&pname, &period, &currency, net_cny, commission_cny, tax_cny, gross_cny, rounding);
+    let entry = build_entry(&pname, &period, &currency, net_cny, commission_cny, tax_cny, gross_cny, rounding, unexplained);
 
     Ok(json!({
         "platform": platform,
@@ -329,7 +355,6 @@ fn row_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 }
 
 pub fn get(conn: &Connection, id: &str) -> Result<Option<Value>> {
-    ensure_schema(conn)?;
     let sql = format!("SELECT {} FROM settlements WHERE id = ?1", COLS);
     let mut stmt = conn.prepare(&sql)?;
     let mut rows = stmt.query_map(params![id], row_json)?;
@@ -338,7 +363,6 @@ pub fn get(conn: &Connection, id: &str) -> Result<Option<Value>> {
 
 /// 列表：可按 period（YYYY-MM）过滤；按期间倒序 + 创建时间倒序。
 pub fn list(conn: &Connection, period: Option<&str>) -> Result<Vec<Value>> {
-    ensure_schema(conn)?;
     let mut out = Vec::new();
     match period {
         Some(p) => {
@@ -409,7 +433,6 @@ fn insert_normalized(conn: &Connection, s: &Value, actor: &str, action: &str) ->
 
 /// 新增一条结算（输入同 POST /api/settlements，原币主单位数字）。写 events 审计。
 pub fn add(conn: &Connection, input: &Value, actor: &str) -> Result<Value> {
-    ensure_schema(conn)?;
     let s = normalize(input)?;
     insert_normalized(conn, &s, actor, "settlement.add")
 }
@@ -524,7 +547,6 @@ fn parse_json_rows(text: &str) -> Result<Vec<Value>> {
 /// added=新入账条数；skipped=未入账条数（校验失败或与库内已有记录完全重复）；errors=校验失败说明。
 /// 重复判定：platform+period+currency+fx_rate+四项原币 minor 完全相同。
 pub fn import(conn: &Connection, format: &str, text: &str, actor: &str) -> Result<Value> {
-    ensure_schema(conn)?;
     let fmt = format.trim().to_lowercase();
     let rows: Vec<Value> = match fmt.as_str() {
         "csv" => parse_csv(text)?,
@@ -555,7 +577,6 @@ pub fn import(conn: &Connection, format: &str, text: &str, actor: &str) -> Resul
 
 /// 删除；不存在时幂等返回 Ok。写 events 审计。
 pub fn delete(conn: &Connection, id: &str) -> Result<()> {
-    ensure_schema(conn)?;
     let Some(existing) = get(conn, id)? else {
         return Ok(());
     };

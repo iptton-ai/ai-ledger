@@ -142,3 +142,17 @@ node scripts/import_opc_tax_state.mjs --base-url http://127.0.0.1:8791 --state ~
 ## 8. 提交记录（分支 `dsh-plugin-p0-p4`）
 
 见 `git log --oneline 7738e02..HEAD`（计划 → P3 后端/迁移 → 插件壳 → 前端 → 门禁 → 桌面 → 文档 → 合并/tag）。
+
+## 9. 第一性原理审视整改（worktree `first-principles-cleanup`）
+
+针对 `0817981` / `32e2f07` 合并后的审视，在独立 worktree 中完成以下硬伤修复与架构瘦身：
+
+1. **冷启动自包含 & 剥离个人数据泄露**：`src/seed.rs` 用 `include_str!` 编译期内嵌 `accounts_66.json`、`subaccounts.json`、`policies.json`；空目录无 `seed_company.json` 时自动初始化空白公司（`我的公司` / 空税号 / `全国`），零历史凭证、零演示发票；`desktop/package.json` 与 `desktop/main.js` 移除 `data-seed` 与 `SEED_FILES` 拷贝逻辑；新增 `tests/cold_start_tests.rs`。
+2. **安全加固（回执 XSS）**：`GET /api/receipts/{id}/file` 强制返回 `X-Content-Type-Options: nosniff` 与 `Content-Security-Policy: default-src 'none'; sandbox`；仅 PDF/常见图片/纯文本允许 `inline`，其余 MIME（含 HTML/SVG）强制 `application/octet-stream` + `attachment`。
+3. **去除热路径 DDL**：移除 `reconcile.rs`、`settlement.rs`、`taxpacket.rs` 每次读写请求中重复执行的 `ensure_schema(conn)?`（统一由启动时 `db::migrate` 建表）。
+4. **跨境结算会计口径与找平修复**：`src/settlement.rs` 境外平台代扣税由 `5403 税金及附加` 改为 `5801 所得税费用`；`|diff_minor| > 2` 的未核对差额不再伪装为 `5603.01` 汇率折算舍入差，单独挂 `1221 其他应收款` / `2241 其他应付款`（待核查）。
+5. **去除个人/深圳硬编码**：`src/guides.rs` 移除 `5,000`、`shenzhen`、`深圳` 等硬编码，统一使用全国电子税务局入口 `https://etax.chinatax.gov.cn` 与通用 `etax-*` `system_id`。
+6. **大瘦身**：
+   - 删除已完成的一次性迁移脚本 `scripts/import_opc_tax_state.mjs`、`scripts/test_import_opc_tax_state.mjs` 及 3 个旁路导入端点（`POST /api/obligations/import-missing`、`POST /api/tax/packets/import`、`POST /api/receipts`）。
+   - 彻底拆除废弃的 DSH 反向网关：`src/dsh.rs`、`static/dsh.js`、`scripts/test_dsh_client.test.mjs`、`scripts/test_dsh_context.test.mjs`、`/api/dsh/*` 5 条路由、`#dsh-gate` 遮罩及 `desktop/main.js` 的 `LEDGER_WITH_DSH=1` 分支；`static/assistant.js` 保留「问账房」抽屉并剥离 `DshChat`/`/api/dsh/status` 耦合。
+7. **文档对齐**：勾选 `docs/18` 中遗漏的 `P4-2`、`P4-3`、`P4-4`。

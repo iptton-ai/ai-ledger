@@ -79,13 +79,15 @@ fn example_usd_settlement_matches_expected_amounts_and_entry() {
     assert_eq!(c5001["credit_cents"], 71000);
     let c5603 = line(entry, "5603.01", false).expect("贷 5603.01 找平");
     assert_eq!(c5603["credit_cents"], 1);
-    // tax=0 不出 5403 行
+    // tax=0 不出 5801 / 5403 行
+    assert!(line(entry, "5801", true).is_none());
+    assert!(line(entry, "5801", false).is_none());
     assert!(line(entry, "5403", true).is_none());
     assert!(line(entry, "5403", false).is_none());
 }
 
 #[test]
-fn tax_positive_uses_5403_and_stays_balanced() {
+fn tax_positive_uses_5801_and_stays_balanced() {
     let s = settlement::normalize(&json!({
         "platform": "rustore", "period": "2026-11", "currency": "RUB", "fx_rate": 0.08,
         "gross": 1000, "commission": 100, "tax": 50
@@ -99,7 +101,8 @@ fn tax_positive_uses_5403_and_stays_balanced() {
     assert_eq!(s["net_cny_cents"], 6800);
     assert_eq!(s["rounding_cny_cents"], 0);
     assert_entry_balanced(&s);
-    assert_eq!(line(&s["entry"], "5403", true).unwrap()["debit_cents"], 400);
+    assert_eq!(line(&s["entry"], "5801", true).unwrap()["debit_cents"], 400);
+    assert!(line(&s["entry"], "5403", true).is_none());
     assert_eq!(line(&s["entry"], "1002", true).unwrap()["debit_cents"], 6800);
     assert_eq!(line(&s["entry"], "5001", false).unwrap()["credit_cents"], 8000);
 }
@@ -142,13 +145,28 @@ fn explicit_net_deviation_over_two_cents_warns_and_entry_still_balances() {
     .unwrap();
     assert!(!big["warning"].as_str().unwrap().is_empty());
     assert_entry_balanced(&big);
-    // 找平差 248 分（2.48 元）作为 5603.01 的舍入行借方（与原佣金行分开）
-    assert_eq!(big["rounding_cny_cents"], 248);
+    // 纯汇率折算舍入差仍为 -1 分；大额未核对差额 249 分（2.49 元）单独借 1221 其他应收款待核查，不得塞进 5603.01
+    assert_eq!(big["rounding_cny_cents"], -1);
     let debit_5603: i64 = big["entry"]["lines"].as_array().unwrap().iter()
         .filter(|l| l["account"] == "5603.01")
         .map(|l| l["debit_cents"].as_i64().unwrap())
         .sum();
-    assert_eq!(debit_5603, 7562 + 248);
+    assert_eq!(debit_5603, 7562);
+    let d1221 = line(&big["entry"], "1221", true).expect("实收少于预期应借 1221 其他应收款");
+    assert_eq!(d1221["debit_cents"], 249);
+    assert!(d1221["memo"].as_str().unwrap().contains("待核查"));
+
+    // 实收多于预期时应贷 2241 其他应付款待核查
+    let over = settlement::normalize(&json!({
+        "period": "2026-12", "fx_rate": 7.1, "gross": 100, "commission": 10.65, "tax": 0, "net": 90.00
+    }))
+    .unwrap();
+    assert!(!over["warning"].as_str().unwrap().is_empty());
+    assert_entry_balanced(&over);
+    assert_eq!(over["rounding_cny_cents"], -1);
+    let c2241 = line(&over["entry"], "2241", false).expect("实收多于预期应贷 2241 其他应付款");
+    assert_eq!(c2241["credit_cents"], 461);
+    assert!(c2241["memo"].as_str().unwrap().contains("待核查"));
 }
 
 #[test]
@@ -412,7 +430,7 @@ fn entry_accounts_exist_in_66_chart() {
     let mut codes: Vec<String> = lines.iter().map(|l| l["account"].as_str().unwrap().to_string()).collect();
     codes.sort();
     codes.dedup();
-    assert_eq!(codes, vec!["1002", "5001", "5403", "5603.01"]);
+    assert_eq!(codes, vec!["1002", "5001", "5603.01", "5801"]);
     for code in codes {
         let active: i64 = conn
             .query_row("SELECT is_active FROM accounts WHERE code = ?1", rusqlite::params![code], |r| r.get(0))

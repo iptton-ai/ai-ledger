@@ -9,7 +9,6 @@ use crate::payroll::{self, EmployeeInput};
 use crate::plan::{self, BudgetInput, ScenarioChange};
 use crate::taxpacket::{self, FlowInput, ReceiptInput};
 use crate::db;
-use crate::dsh;
 use crate::ledger;
 use crate::models::*;
 use crate::policy;
@@ -108,13 +107,11 @@ where
     }
 }
 
-/// 是否为不随公司切换的全局 API 路径（健康检查、全局公司目录、DSH 网关、共享 AI 配置、离线评测）。
+/// 是否为不随公司切换的全局 API 路径（健康检查、全局公司目录、共享 AI 配置、离线评测）。
 fn is_global_api_path(path: &str) -> bool {
     path == "/api/health"
         || path == "/api/agency"
         || path.starts_with("/api/agency/")
-        || path == "/api/dsh"
-        || path.starts_with("/api/dsh/")
         || path == "/api/settings/ai"
         || path.starts_with("/api/settings/ai/")
         || path == "/api/eval"
@@ -318,7 +315,6 @@ fn build_inner_router(state: AppState) -> Router {
         .route("/api/invoices", get(invoices))
         .route("/api/policies", get(policies))
         .route("/api/obligations", get(obligations))
-        .route("/api/obligations/import-missing", post(obligation_import_missing))
         .route("/api/obligations/{id}", post(update_obligation))
         .route("/api/conversations", get(conversations).post(create_conversation))
         .route("/api/conversations/{id}", get(conversation_detail))
@@ -337,11 +333,10 @@ fn build_inner_router(state: AppState) -> Router {
         .route("/api/invoices/{id}/verification-task", get(invoice_verification_task))
         .route("/api/invoices/{id}/ignore", post(invoice_ignore))
         .route("/api/tax/packets", get(tax_packets).post(tax_packet_generate))
-        .route("/api/tax/packets/import", post(tax_packet_import))
         .route("/api/tax/packets/{id}", get(tax_packet_detail))
         .route("/api/tax/packets/{id}/submit", post(tax_packet_submit))
         .route("/api/tax/packets/{id}/receipt", post(tax_packet_receipt))
-        .route("/api/receipts", get(receipts_list).post(receipt_create))
+        .route("/api/receipts", get(receipts_list))
         .route("/api/receipts/{id}", put(receipt_update).delete(receipt_delete))
         .route("/api/receipts/{id}/file", get(receipt_file).post(receipt_file_upload))
         .route("/api/flows", get(flows_list).post(flow_save))
@@ -365,12 +360,6 @@ fn build_inner_router(state: AppState) -> Router {
         .route("/api/export", get(export_data))
         .route("/api/eval", get(eval_run))
         .route("/api/eval/llm", post(eval_llm_run))
-        // ── DSH 服务契约网关（同源代理）：connect / status / rpc / mux ──
-        .route("/api/dsh/connect", post(dsh::connect))
-        .route("/api/dsh/status", get(dsh::status))
-        .route("/api/dsh/rpc", post(dsh::rpc))
-        .route("/api/dsh/mux", get(dsh::mux))
-        .route("/api/dsh/file", get(dsh::file))
         .route("/api/settings/ai", get(ai_settings_get).post(ai_settings_save))
         .route("/api/settings/ai/test", post(ai_settings_test))
         .route("/api/bank/accounts", get(bank_accounts).post(bank_account_add))
@@ -548,74 +537,6 @@ async fn tax_reconciliation_delete(State(_st): State<AppState>, Tenant(tenant): 
     Ok(Json(json!({"ok": true})))
 }
 
-async fn tax_packet_import(State(_st): State<AppState>, Tenant(tenant): Tenant, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
-    let conn = lock_tenant(&tenant);
-    let id = body["id"].as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 id"))?;
-    let obligation_id = body["obligation_id"].as_str().filter(|s| !s.is_empty());
-    if taxpacket::get_packet(&conn, id)?.is_some() {
-        return Ok(Json(json!({"ok": true, "created": false, "skipped": true, "id": id})));
-    }
-    if let Some(oid) = obligation_id {
-        let dup: Option<String> = conn.query_row("SELECT id FROM tax_packets WHERE obligation_id = ?1 LIMIT 1", rusqlite::params![oid], |r| r.get(0)).ok();
-        if let Some(existing) = dup {
-            return Ok(Json(json!({"ok": true, "created": false, "skipped": true, "id": existing, "reason": "obligation_has_packet"})));
-        }
-    }
-    let period = body["period"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 period"))?;
-    if ledger::parse_period(period).is_none() { return Err(ApiError::bad("invalid_arguments", "period 格式应为 YYYY-MM")); }
-    let title = body["title"].as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 title"))?;
-    let kind = body["kind"].as_str().filter(|s| !s.is_empty()).unwrap_or("manual");
-    let raw_status = body["status"].as_str().unwrap_or("ready");
-    let status = match raw_status { "ready" | "submitted" | "archived" => raw_status, _ => "ready" };
-    let fields_json = match body.get("fields_json") { Some(Value::String(s)) => s.clone(), Some(v) if !v.is_null() => v.to_string(), _ => "{}".to_string() };
-    let steps_json = match body.get("steps_json") { Some(Value::String(s)) => s.clone(), Some(v) if !v.is_null() => v.to_string(), _ => "[]".to_string() };
-    let checklist_json = match body.get("checklist_json") { Some(Value::String(s)) => s.clone(), Some(v) if !v.is_null() => v.to_string(), _ => "[]".to_string() };
-    let notes = body["notes"].as_str().unwrap_or("");
-    let flow_system = body["flow_system"].as_str().filter(|s| !s.is_empty());
-    let now = db::now();
-    let created_at = body["created_at"].as_str().filter(|s| !s.is_empty()).unwrap_or(&now);
-    let updated_at = body["updated_at"].as_str().filter(|s| !s.is_empty()).unwrap_or(&now);
-    let submitted_at = body["submitted_at"].as_str().filter(|s| !s.is_empty());
-    conn.execute(
-        "INSERT INTO tax_packets (id, obligation_id, kind, period, title, status, fields_json, steps_json, checklist_json, notes, flow_system, created_at, updated_at, submitted_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
-        rusqlite::params![id, obligation_id, kind, period, title, status, fields_json, steps_json, checklist_json, notes, flow_system, created_at, updated_at, submitted_at],
-    )?;
-    db::append_event(&conn, "user", "packet.import", "tax_packet", id, &json!({"obligation_id": obligation_id, "status": status, "source": body["source"].as_str().unwrap_or("import")}))?;
-    Ok(Json(json!({"ok": true, "created": true, "id": id, "packet": taxpacket::get_packet(&conn, id)?})))
-}
-
-async fn receipt_create(State(_st): State<AppState>, Tenant(tenant): Tenant, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
-    let conn = lock_tenant(&tenant);
-    let id_in = body["id"].as_str().filter(|s| !s.trim().is_empty());
-    if let Some(id) = id_in {
-        if let Some(existing) = taxpacket::get_receipt(&conn, id)? {
-            return Ok(Json(json!({"ok": true, "created": false, "receipt": existing})));
-        }
-    }
-    let rid = id_in.map(|s| s.to_string()).unwrap_or_else(|| format!("rcp_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]));
-    let name = body["name"].as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 name"))?;
-    let packet_id = body["packet_id"].as_str().filter(|s| !s.is_empty());
-    let obligation_id = body["obligation_id"].as_str().filter(|s| !s.is_empty());
-    let receipt_no = body["receipt_no"].as_str().unwrap_or("");
-    let amount_cents = body["amount_cents"].as_i64().unwrap_or(0);
-    let paid_at = body["paid_at"].as_str().filter(|s| !s.is_empty()).map(|s| s.to_string()).unwrap_or_else(db::today);
-    let note = body["note"].as_str().unwrap_or("");
-    let ts = db::now();
-    conn.execute(
-        "INSERT INTO receipts (id, packet_id, obligation_id, name, receipt_no, amount_cents, paid_at, note, doc_id, sha256, filename, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,NULL,NULL,NULL,?9)",
-        rusqlite::params![rid, packet_id, obligation_id, name, receipt_no, amount_cents, paid_at, note, ts],
-    )?;
-    let mut receipt = taxpacket::get_receipt(&conn, &rid)?.ok_or_else(|| ApiError::not_found("receipt_not_found", "回执不存在"))?;
-    if let Some(b64) = body["file_base64"].as_str().filter(|s| !s.trim().is_empty()) {
-        let bytes = b64_field(&body, "file_base64")?;
-        let filename = body["filename"].as_str().unwrap_or("receipt.bin");
-        let mime = body["mime"].as_str().unwrap_or("application/octet-stream");
-        receipt = taxpacket::set_receipt_file(&conn, &rid, &bytes, filename, mime, "user")?;
-    }
-    db::append_event(&conn, "user", "receipt.import", "receipt", &rid, &json!({"packet_id": packet_id, "obligation_id": obligation_id, "name": name, "source": body["source"].as_str().unwrap_or("import")}))?;
-    Ok(Json(json!({"ok": true, "created": true, "receipt": receipt})))
-}
-
 async fn receipt_update(State(_st): State<AppState>, Tenant(tenant): Tenant, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let conn = lock_tenant(&tenant);
     let receipt = taxpacket::update_receipt(&conn, &id, &body, "user")?;
@@ -637,13 +558,43 @@ async fn receipt_file_upload(State(_st): State<AppState>, Tenant(tenant): Tenant
     Ok(Json(json!({"ok": true, "receipt": receipt})))
 }
 
+/// 回执附件安全响应头计算：仅白名单 MIME 允许 inline 预览，其余一律强制 octet-stream + attachment。
+/// 始终附带 nosniff 与 sandbox CSP，杜绝同源存储型 XSS（如 text/html / image/svg+xml）。
+pub fn receipt_file_response_headers(filename: &str, mime: &str) -> (String, String) {
+    let base_mime = mime
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let inline_safe = matches!(
+        base_mime.as_str(),
+        "application/pdf"
+            | "image/png"
+            | "image/jpeg"
+            | "image/webp"
+            | "image/gif"
+            | "text/plain"
+    );
+    let safe_mime = if inline_safe {
+        mime.trim().to_string()
+    } else {
+        "application/octet-stream".to_string()
+    };
+    let disp_kind = if inline_safe { "inline" } else { "attachment" };
+    let disp = format!("{}; filename*=UTF-8''{}", disp_kind, urlencoding(filename));
+    (safe_mime, disp)
+}
+
 async fn receipt_file(State(_st): State<AppState>, Tenant(tenant): Tenant, Path(id): Path<String>) -> ApiResult<Response> {
     let conn = lock_tenant(&tenant);
     let (filename, mime, bytes) = taxpacket::get_receipt_file(&conn, &id)?.ok_or_else(|| ApiError::not_found("file_not_found", "回执没有附件"))?;
+    let (safe_mime, disp) = receipt_file_response_headers(&filename, &mime);
     let mut resp = Response::new(axum::body::Body::from(bytes));
-    if let Ok(v) = HeaderValue::from_str(&mime) { resp.headers_mut().insert(axum::http::header::CONTENT_TYPE, v); }
-    let disp = format!("inline; filename*=UTF-8''{}", urlencoding(&filename));
+    if let Ok(v) = HeaderValue::from_str(&safe_mime) { resp.headers_mut().insert(axum::http::header::CONTENT_TYPE, v); }
     if let Ok(v) = HeaderValue::from_str(&disp) { resp.headers_mut().insert(axum::http::header::CONTENT_DISPOSITION, v); }
+    resp.headers_mut().insert(axum::http::header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    resp.headers_mut().insert(axum::http::header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; sandbox"));
     Ok(resp)
 }
 
@@ -815,37 +766,6 @@ async fn update_obligation(State(st): State<AppState>, Tenant(tenant): Tenant, P
     if n == 0 { return Err(ApiError::not_found("not_found", "义务不存在")); }
     db::append_event(&conn, "user", "obligation.update", "obligation", &id, &json!({"status": status, "note": note, "is_manual_override": manual == 1}))?;
     Ok(Json(json!({"ok": true, "status": status, "is_manual_override": manual == 1})))
-}
-
-/// 迁移/补录用：按原样补一条历史义务（幂等）。已存在则 `created:false`。
-/// 只用于把旧账套里 ai-ledger 日历没有的义务（如 opc-tax 的 `stamp:2026-06`）带进来，
-/// 不替代正常的义务日历生成。
-async fn obligation_import_missing(State(_st): State<AppState>, Tenant(tenant): Tenant, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
-    let conn = lock_tenant(&tenant);
-    let id = body["id"].as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 id"))?;
-    let exists: Option<String> = conn.query_row("SELECT id FROM tax_obligations WHERE id = ?1", rusqlite::params![id], |r| r.get(0)).ok();
-    if exists.is_some() {
-        return Ok(Json(json!({"ok": true, "created": false, "id": id})));
-    }
-    let code = body["code"].as_str().filter(|s| !s.is_empty()).unwrap_or_else(|| id.split(':').next().unwrap_or("manual"));
-    let kind = body["kind"].as_str().filter(|s| !s.is_empty()).unwrap_or("manual");
-    let title = body["title"].as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 title"))?;
-    let detail = body["detail"].as_str().unwrap_or("");
-    let period = body["period"].as_str().filter(|s| !s.is_empty()).unwrap_or_else(|| id.split(':').nth(1).unwrap_or(""));
-    let due_at = body["due_at"].as_str().unwrap_or("");
-    let system = body["system"].as_str().unwrap_or("");
-    let evidence = body["evidence"].as_str().unwrap_or("");
-    let priority = body["priority"].as_str().filter(|s| !s.is_empty()).unwrap_or("P1");
-    let raw_status = body["status"].as_str().unwrap_or("pending");
-    let status = if takeover::is_valid_status(raw_status) { takeover::normalize_status(raw_status).to_string() } else { "pending".to_string() };
-    let note = body["note"].as_str().unwrap_or("");
-    let (ps, pe) = crate::tax::derive_period_months(id, code, kind, period, due_at);
-    conn.execute(
-        "INSERT INTO tax_obligations (id, code, kind, title, detail, period, due_at, system, evidence, priority, status, note, updated_at, period_start_month, period_end_month, is_manual_override, need_agency_data_merge, requires_boundary_confirm, evidence_refs) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,1,0,0,'[]')",
-        rusqlite::params![id, code, kind, title, detail, period, due_at, system, evidence, priority, status, note, db::now(), ps, pe],
-    )?;
-    db::append_event(&conn, "user", "obligation.import", "obligation", id, &json!({"source": body["source"].as_str().unwrap_or("import"), "status": status, "note": note}))?;
-    Ok(Json(json!({"ok": true, "created": true, "id": id})))
 }
 
 async fn conversations(State(st): State<AppState>, Tenant(tenant): Tenant) -> ApiResult<Json<Value>> {    let conn = lock_tenant(&tenant);

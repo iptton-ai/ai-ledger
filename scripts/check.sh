@@ -6,11 +6,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 echo "==> [1/5] 前端 JS 语法检查"
-node --check static/app.js static/dsh.js static/assistant.js static/glossary.js static/takeover.js static/companies.js static/agency.js static/guide.js static/onboarding.js static/quickflow.js static/tax-tools.js static/shell-mode.js
+node --check static/app.js static/assistant.js static/glossary.js static/takeover.js static/companies.js static/agency.js static/guide.js static/onboarding.js static/quickflow.js static/tax-tools.js static/shell-mode.js
 node --check dsh-bundle/lib/index.js dsh-bundle/lib/client.js dsh-bundle/lib/skills.js
 
-echo "==> [2/5] 前端 DSH 单测"
-node --test scripts/test_dsh_client.test.mjs scripts/test_dsh_context.test.mjs scripts/test_tax_tools_ui.mjs scripts/test_import_opc_tax_state.mjs scripts/test_package_dsh_plugin.mjs
+echo "==> [2/5] 前端与脚本单测"
+node --test scripts/test_tax_tools_ui.mjs scripts/test_package_dsh_plugin.mjs
 
 echo "==> [3/5] dsh-bundle 单测"
 (cd dsh-bundle && node --test test/*.test.mjs)

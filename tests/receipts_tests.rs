@@ -314,3 +314,35 @@ fn save_flow_preserves_input_id_and_updated_at_only_on_insert() {
     assert!(taxpacket::get_flow(&conn, "iit").unwrap().is_none());
     assert!(db::verify_event_chain(&conn).unwrap());
 }
+
+#[test]
+fn receipt_file_response_headers_block_xss_mimes() {
+    use ai_ledger::api::receipt_file_response_headers;
+
+    for (mime, expected_prefix) in [
+        ("application/pdf", "inline;"),
+        ("image/png", "inline;"),
+        ("image/jpeg", "inline;"),
+        ("image/webp", "inline;"),
+        ("image/gif", "inline;"),
+        ("text/plain; charset=utf-8", "inline;"),
+    ] {
+        let (safe_mime, disp) = receipt_file_response_headers("r.bin", mime);
+        assert_eq!(safe_mime, mime, "allowlisted mime should pass through");
+        assert!(disp.starts_with(expected_prefix), "mime {} -> {}", mime, disp);
+    }
+
+    for dangerous in [
+        "text/html",
+        "text/html; charset=utf-8",
+        "image/svg+xml",
+        "application/xhtml+xml",
+        "application/javascript",
+        "text/javascript",
+        "application/octet-stream",
+    ] {
+        let (safe_mime, disp) = receipt_file_response_headers("evil.html", dangerous);
+        assert_eq!(safe_mime, "application/octet-stream", "mime {} must be forced to octet-stream", dangerous);
+        assert!(disp.starts_with("attachment;"), "mime {} must force attachment, got {}", dangerous, disp);
+    }
+}

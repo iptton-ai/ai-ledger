@@ -10,9 +10,7 @@ function mdInline(s){
   s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
-  // 本地附件：![alt](</abs/path>) → 图片（经 /api/dsh/file 读盘）；[text](</abs/path>) → 可点击的本地文件
-  const unesc = u => u.replace(/&amp;/g, '&');
-  s = s.replace(/!\[([^\]\n]*)\]\((?:&lt;)?(\/[^\n]*?)(?:&gt;)?\)/g, (m, alt, p) => '<img class="msg-img md-img" alt="' + alt + '" loading="lazy" src="/api/dsh/file?path=' + encodeURIComponent(unesc(p)) + '">');
+  // 本地附件：[text](</abs/path>) → 可点击的本地文件（已移除 /api/dsh/file 代理）
   s = s.replace(/\[([^\]\n]+)\]\((?:&lt;)?(\/[^\n]*?)(?:&gt;)?\)/g, (m, t, p) => '<button type="button" class="md-local" data-path="' + p.replace(/"/g, '&quot;') + '" title="' + p.replace(/"/g, '&quot;') + '">' + t + '</button>');
   s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
   return s;
@@ -164,7 +162,7 @@ function resolveShell(bootShell){
 }
 
 function isGlobalApiPath(path){
-  return path === '/api/health' || path.startsWith('/api/agency') || path.startsWith('/api/dsh/') || path.startsWith('/api/settings/ai') || path.startsWith('/api/eval');
+  return path === '/api/health' || path.startsWith('/api/agency') || path.startsWith('/api/settings/ai') || path.startsWith('/api/eval');
 }
 function parseAppHash(hashStr){
   const raw = (hashStr || '#/today').replace(/^#\/?/, '');
@@ -233,10 +231,6 @@ function openModal(html, wide){
 }
 function closeModal(){ $('#modal-root').innerHTML = ''; }
 
-/* ───────────────────────── DSH 操作员（对话页由 DSH 接管；实现见 static/dsh.js） ───────────────────────── */
-/* 账房服务已接入 DSH（GET /api/dsh/status → connected）时，对话页的会话列表、转录、输入框全部走 DSH 服务契约（经同源网关 /api/dsh/*）；
-   未接入时一切照旧（网站自带的记账会计）。不再有 iframe / postMessage 桥。 */
-
 /* ───────────────────────── boot / nav ───────────────────────── */
 function buildNav(){
   const items = visibleNavItems();
@@ -281,12 +275,7 @@ async function loadPolicies(){
 function applyBootAiChip(){
   const el = $('#ai-mode-chip');
   if (!el) return;
-  if (Dsh.connected) {
-    el.textContent = '操作员 · DSH';
-    el.title = '对话页由 DSH 操作员接管（模型 / 推理强度在对话页底部切换）。';
-    el.style.cursor = 'default';
-    el.removeAttribute('data-act');
-  } else if (S.shell === 'dsh') {
+  if (S.shell === 'dsh') {
     el.textContent = 'DSH 会话';
     el.title = '当前页面在 DSH 中运行：请在 DSH 会话里提问；账房页专注记账、报税与月结。';
     el.style.cursor = 'default';
@@ -389,13 +378,6 @@ async function boot(){
       try { const h = await api('/api/health'); if (h && h.shell) { S.shell = resolveShell(h.shell); buildNav(); } } catch(e) {}
     }
     applyBootAiChip();
-    // dsh 模式不加载 DSH 网关（提问在 DSH 会话里完成）；standalone 保留旧壳兼容：已连接 DSH 时仍优先 DSH 对话
-    if (S.shell !== 'dsh') {
-      try { await Dsh.init(); } catch(e) { console.warn('DSH 初始化失败', e); }
-    }
-    applyBootAiChip();
-    applyDshGate();
-    Dsh.onState(function(){ applyBootAiChip(); applyDshGate(); });
     window.addEventListener('hashchange', renderRoute);
     await renderRoute();
   } catch(e) {
@@ -417,11 +399,6 @@ async function renderRoute(){
   S.view = view; S.param = param;
   try { if (typeof popClose === 'function') popClose(); } catch(e) {}
   document.body.classList.toggle('chat-mode', view === 'chat');
-  if (prevView === 'chat' && view !== 'chat') {
-    if (window.DshChat && typeof DshChat.unmount === 'function') {
-      try { DshChat.unmount(); } catch(e) {}
-    }
-  }
   if (view !== 'chat') {
     if (S.chatTimer) { clearInterval(S.chatTimer); S.chatTimer = null; }
     if (S.activePoll) { clearInterval(S.activePoll); S.activePoll = null; }
@@ -694,18 +671,9 @@ let quickBusy = false;
 async function quickSend(text){
   // 先建会话再发（有 conv id 才能停止 / 刷新后恢复 active）
   if (quickBusy) return;
-  if (S.shell === 'dsh' && !Dsh.connected) {             // dsh 壳：提问在 DSH 会话里完成
+  if (S.shell === 'dsh') {             // dsh 壳：提问在 DSH 会话里完成
     toast('请在 DSH 会话里提问');
     if (location.hash !== '#/chat') location.hash = '#/chat';
-    return;
-  }
-  // 嵌入模式：对话由 DSH 提供（桥接协议没有「代发消息」）→ 新建一个 DSH 会话并打开，这句话作为会话标题
-  if (Dsh.connected) {                                   // DSH 操作员：新建会话并直接把这句话发过去
-    quickBusy = true;
-    try {
-      const id = await DshChat.newSession();
-      if (id) await DshChat.sendPrompt(text);
-    } finally { quickBusy = false; }
     return;
   }
   // 空会话里点预设问题：直接接着这个会话聊，不另开新对话
@@ -1833,13 +1801,7 @@ async function viewChatBuiltin(root, convId){
   if (detail && detail.active && S.chatConvId) startActivePoll(S.chatConvId);
 }
 async function viewChat(root, convId){
-  // 旧壳兼容：DSH 已连接时仍优先 DSH 对话（不受 standalone 壳影响）
-  if (Dsh.connected) {
-    S.chatConvId = convId || null;
-    await DshChat.view(root, convId);
-    return;
-  }
-  // dsh 壳：不加载 DSH 网关，提问在 DSH 会话里完成
+  // dsh 壳：提问在 DSH 会话里完成
   if (S.shell === 'dsh') {
     root.innerHTML = '<div class="card tt-dsh-prompt" style="max-width:560px;margin:28px auto;padding:24px;">' +
       '<div class="tt-dsh-prompt-mark">账</div>' +
@@ -1851,61 +1813,6 @@ async function viewChat(root, convId){
   }
   // standalone 壳：内核自带 AI 对话（/api/chat + /api/conversations），不要求 DSH
   await viewChatBuiltin(root, convId);
-}
-
-/* 解除全站连接门：离线时核心账务功能全部可用，仅对话页和主动点击顶栏徽章时引导连接 DSH */
-function applyDshGate(){
-  const g = $('#dsh-gate');
-  if (g) g.classList.add('hidden');
-}
-function openDshConnectModal(){
-  const g = $('#dsh-gate');
-  if (!g) return;
-  g.classList.remove('hidden');
-  const card = g.querySelector('.gate-card');
-  if (card && !card.querySelector('[data-act="dsh-gate-dismiss"]')) {
-    const dismiss = document.createElement('button');
-    dismiss.type = 'button';
-    dismiss.className = 'btn sm ghost';
-    dismiss.setAttribute('data-act', 'dsh-gate-dismiss');
-    dismiss.textContent = '暂不连接，继续离线记账';
-    dismiss.style.marginTop = '8px';
-    card.appendChild(dismiss);
-  }
-  const i = $('#dsh-gate-url');
-  if (i && document.activeElement !== i) setTimeout(function(){ try { i.focus(); } catch(e) {} }, 50);
-}
-
-async function dshGateConnect(){
-  const i = $('#dsh-gate-url'), b = $('#dsh-gate-btn'), e = $('#dsh-gate-err');
-  const url = i && i.value.trim();
-  if (!url) { if (e) e.textContent = '请粘贴 DSH 入口地址'; return; }
-  if (b) { b.disabled = true; b.textContent = '连接中…'; }
-  try {
-    await Dsh.connect(url);
-    if (e) e.textContent = '';
-    applyBootAiChip(); applyDshGate();
-    toast('已接入 DSH 操作员');
-    await renderRoute();
-  } catch (err) {
-    if (e) e.textContent = err.message;
-    if (b) { b.disabled = false; b.textContent = '连接'; }
-  }
-}
-
-async function dshGateRetry(){
-  const b = $('#dsh-gate-retry-btn');
-  if (b) { b.disabled = true; b.textContent = '重试中…'; }
-  try {
-    await Dsh.init();
-    applyBootAiChip(); applyDshGate();
-    if (Dsh.connected) { toast('已自动连接 DSH'); await renderRoute(); }
-    else { const el = $('#dsh-gate-err'); if (el) el.textContent = '服务端未配置 AI_LEDGER_DSH_URL 或 DSH 未在运行；请粘贴入口地址。'; }
-  } catch (err) {
-    const el = $('#dsh-gate-err'); if (el) el.textContent = err.message;
-  } finally {
-    if (b) { b.disabled = false; b.textContent = '重试自动连接'; }
-  }
 }
 function onChatScroll(){
   const th = $('#chat-thread'), b = $('#chat-bottom');
@@ -2027,7 +1934,6 @@ async function sendChat(text, convId){
 
 /* ───────────────────────── 消息操作 / 对话管理 ───────────────────────── */
 function convById(id){
-  if (Dsh.connected) return Dsh.S.sessions.get(id) || null;
   const c = (S.conversations || []).find(function(x){ return x.id === id; });
   if (c) return c;
   const d = (S.chatDetail || {}).conversation;
@@ -2089,18 +1995,6 @@ async function stopChat(){
   }
   catch(e) { toast(e.message, 'err'); if (b) { b.disabled = false; b.innerHTML = ICONS.stop + '停止生成'; } }
 }
-async function dshAnswer(btn, value){
-  const card = btn.closest('.interact'); const eventId = card && card.dataset.event; if (!eventId) return;
-  btn.disabled = true;
-  try { await DshChat.answer(eventId, { kind: 'result', value }); card.remove(); toast(value === 'allowed-once' ? '已允许' : '已拒绝'); }
-  catch(e) { toast(e.message, 'err'); btn.disabled = false; }
-}
-async function dshAnswerQuestions(btn, skip){
-  const card = btn.closest('.interact'); const eventId = card && card.dataset.event; if (!eventId) return;
-  btn.disabled = true;
-  try { await DshChat.answer(eventId, { kind: 'result', value: skip ? { answers: [] } : DshChat.collectAnswers(card) }); card.remove(); toast(skip ? '已跳过' : '已回答'); }
-  catch(e) { toast(e.message, 'err'); btn.disabled = false; }
-}
 function convRename(id){
   id = id || S.chatConvId; if (!id) return;
   const c = convById(id); const cur = (c && c.title) || '';
@@ -2115,29 +2009,16 @@ async function convRenameConfirm(id){
   id = id || S.chatConvId;
   const v = ((($('#conv-rename-input') || {}).value) || '').trim();
   if (!v) { toast('名称不能为空', 'err'); return; }
-  if (Dsh.connected) {
-    try { await DshChat.rename(id, v); closeModal(); toast('已重命名'); }
-    catch(e) { toast(e.message, 'err'); }
-    return;
-  }
   try { await api('/api/conversations/' + id + '/rename', { method:'POST', body:{ title: v } }); closeModal(); toast('已重命名'); await renderRoute(); }
   catch(e) { toast(e.message, 'err'); }
 }
 function convArchive(id){
-  id = id || (Dsh.connected && DshChat.currentId()) || S.chatConvId; if (!id) return;
-  const c = Dsh.connected ? { title: ((Dsh.S.sessions.get(id) || {}).title) || '新对话' } : convById(id);
+  id = id || S.chatConvId; if (!id) return;
+  const c = convById(id);
   openModal('<h3>删除对话？</h3><p class="muted small">「' + esc((c && c.title) || '') + '」的聊天记录会被归档，不再出现在列表里。已入账的凭证和提案不受影响。</p><div class="form-row"><button class="btn danger solid" data-act="conv-archive-confirm" data-id="' + esc(id) + '">删除对话</button><button class="btn" data-act="close-modal">取消</button></div>');
 }
 async function convArchiveConfirm(id){
-  id = id || (Dsh.connected && DshChat.currentId()) || S.chatConvId;
-  if (Dsh.connected) {
-    try {
-      await DshChat.archive(id);
-      closeModal(); toast('已删除对话');
-      if (id === DshChat.currentId() || id === S.chatConvId) { history.pushState(null, '', '#/chat'); await renderRoute(); }
-    } catch(e) { toast(e.message, 'err'); }
-    return;
-  }
+  id = id || S.chatConvId;
   try {
     await api('/api/conversations/' + id + '/archive', { method:'POST', body:{} });
     closeModal(); toast('已删除对话');
@@ -2152,7 +2033,6 @@ function chatTocHtml(){
   }).join('');
 }
 function convListPopHtml(){
-  if (Dsh.connected) return DshChat.listPopHtml();
   if (!S.conversations.length) return '<div class="pop-empty">还没有对话</div>';
   return '<div class="pop-title">历史对话</div>' + S.conversations.map(function(c){
     return '<a class="pop-item conv-pop-item' + (c.id === S.chatConvId ? ' selected' : '') + '" href="#/chat/' + esc(c.id) + '"><span class="grow">' + esc(c.title || '新对话') + '</span>' + (c.active ? '<span class="conv-flag"><span class="dot"></span>生成中</span>' : '') + '<span class="toc-time">' + esc(convTimeLabel(c.last_message_at || c.created_at)) + '</span></a>';
@@ -2177,8 +2057,7 @@ async function viewSettings(root){
   const policyCard = '<details class="fold card settings-policy mt12"><summary>政策库（' + policies.length + ' 条 · 财税法规原文与适用口径）</summary><div class="settings-policy-body mt12">' +
     policies.map(p => '<div class="policy-item"><div class="p-title">' + esc(p.doc_no) + '</div><div class="p-body">' + esc(p.title) + '<br>' + esc(p.summary) + '<br><span class="tiny">生效 ' + esc(p.effective_from) + ' → ' + esc(p.effective_to || '长期') + ' · 最后核对 ' + esc(p.last_checked_at) + ' · <a href="' + esc(p.url) + '" target="_blank" rel="noreferrer">官方原文 ↗</a></span></div></div>').join('') +
   '</div></details>';
-  const advanced = '<details class="fold card settings-advanced mt16"><summary>高级设置（连接 / 评测 / 科目表 / 审计日志）</summary><div class="settings-advanced-body mt12">' +
-      (S.shell === 'dsh' ? '' : DshChat.settingsCard()) +
+  const advanced = '<details class="fold card settings-advanced mt16"><summary>高级设置（评测 / 科目表 / 审计日志）</summary><div class="settings-advanced-body mt12">' +
       '<div class="card"><h3 class="h3">科目表（66 个标准科目 + 二级明细）</h3>' + acctGroups + '</div>' +
       evalCard +
       '<div class="card"><h3 class="h3">审计日志 <span class="badge ' + (ev.chain_ok ? 'jade' : 'red') + '">' + (ev.chain_ok ? '哈希链完整' : '哈希链断裂') + '</span></h3>' + evHtml + '</div>' +
@@ -2511,19 +2390,6 @@ document.addEventListener('click', async (e) => {
     }
     else if (act === 'proposals-confirm-all') { openConfirmAllReadyModal(el.dataset.ids, el.dataset.total); }
     else if (act === 'proposals-confirm-all-go') { await submitConfirmAllReady(); }
-    else if (act === 'dsh-open-connect') { openDshConnectModal(); }
-    else if (act === 'dsh-gate-dismiss') { const g = $('#dsh-gate'); if (g) g.classList.add('hidden'); }
-    else if (act === 'dsh-inline-connect') {
-      const inp = $('#chat-dsh-url'), errEl = $('#chat-dsh-err');
-      const url = inp && inp.value.trim();
-      if (!url) { if (errEl) errEl.textContent = '请粘贴 DSH 入口地址'; return; }
-      try {
-        await Dsh.connect(url);
-        applyBootAiChip(); applyDshGate();
-        toast('已接入 DSH 操作员');
-        await renderRoute();
-      } catch(e) { if (errEl) errEl.textContent = e.message; }
-    }
     else if (act === 'payroll-carry-forward') { await payrollCarryForward(); }
     else if (act === 'payroll-propose') { await payrollPropose(el.dataset.id); }
     else if (act === 'payroll-confirm') { await payrollConfirm(el.dataset.id); }
@@ -2543,29 +2409,7 @@ document.addEventListener('click', async (e) => {
     else if (act === 'reimburse-open') { openReimburseModal(); }
     else if (act === 'reimburse-confirm') { await submitReimburse(); }
     else if (act === 'chat-stop') { await stopChat(); }
-    else if (act === 'chat-bottom') { if (Dsh.connected && document.getElementById('dsh-thread')) { const th = document.getElementById('dsh-thread'); th.scrollTo({ top: th.scrollHeight, behavior: 'smooth' }); } else scrollChatBottom(true); }
-    else if (act === 'dsh-suggest') { if (S.view === 'chat' && Dsh.connected) await DshChat.sendPrompt(el.dataset.text); else quickSend(el.dataset.text); }
-    else if (act === 'dsh-stop') { await DshChat.stop(); }
-    else if (act === 'dsh-continue') { try { await Dsh.continueSession(DshChat.currentId()); } catch(e) { toast(e.message, 'err'); } }
-    else if (act === 'dsh-copy') { const bubble = el.closest('.msg').querySelector('.bubble.md'); if (!bubble) return; try { await navigator.clipboard.writeText(bubble.innerText); toast('已复制'); } catch(e) { toast('复制失败：' + e.message, 'err'); } }
-    else if (act === 'dsh-approve' || act === 'dsh-reject') { await dshAnswer(el, act === 'dsh-approve' ? 'allowed-once' : 'rejected'); }
-    else if (act === 'dsh-answer' || act === 'dsh-skip') { await dshAnswerQuestions(el, act === 'dsh-skip'); }
-    else if (act === 'dsh-attach-remove') { DshChat.removeAttachment(el.dataset.i); }
-    else if (act === 'dsh-model') { await DshChat.openModelMenu(el); }
-    else if (act === 'dsh-model-pick') { await DshChat.pickModel(el.dataset.provider, el.dataset.model); }
-    else if (act === 'dsh-effort') { await DshChat.pickEffort(el.dataset.effort); }
-    else if (act === 'dsh-mode') { await DshChat.openPresetMenu(el); }
-    else if (act === 'dsh-preset-pick') { await DshChat.pickPreset(el.dataset.preset); }
-    else if (act === 'dsh-q-now') { await DshChat.queueNow(Number(el.dataset.i)); }
-    else if (act === 'dsh-q-del') { DshChat.queueDel(Number(el.dataset.i)); }
-    else if (act === 'dsh-perm') { await DshChat.openPermMenu(el); }
-    else if (act === 'dsh-perm-pick') { await DshChat.pickPerm(el.dataset.preset); }
-    else if (act === 'dsh-voice') { DshChat.toggleVoice(); }
-    else if (act === 'dsh-skill') { DshChat.pickSkill(el.dataset.skill); }
-    else if (act === 'dsh-connect') { await DshChat.connectFromSettings(); }
-   else if (act === 'dsh-gate-connect') { await dshGateConnect(); }
-    else if (act === 'dsh-gate-retry') { await dshGateRetry(); }
-    else if (act === 'dsh-reconnect') { try { await Dsh.connect(''); toast('已重新连接'); } catch(e) { toast(e.message, 'err'); } }
+    else if (act === 'chat-bottom') { scrollChatBottom(true); }
     else if (act === 'msg-copy') { await msgCopy(el.dataset.id); }
     else if (act === 'msg-edit') { msgEdit(el.dataset.id); }
     else if (act === 'msg-edit-confirm') { await msgEditConfirm(el.dataset.id); }
