@@ -161,7 +161,24 @@
     var data = await window.api('/api/agency/review-queue');
     var items = data.items || [];
     var sm = data.summary || {};
+    var readyGroups = {};
+    items.forEach(function (p) {
+      if (p.status === 'ready') {
+        if (!readyGroups[p.company_id]) {
+          readyGroups[p.company_id] = { company_id: p.company_id, company_name: p.company_name, tax_no: p.tax_no, color_tag: p.color_tag, ids: [] };
+        }
+        readyGroups[p.company_id].ids.push(p.id);
+      }
+    });
+    var readyGroupList = Object.keys(readyGroups).map(function (k) { return readyGroups[k]; });
     var html = '<div class="muted small" style="margin-bottom:12px;">汇总全部活跃公司的待拍板提案：共 <b>' + items.length + '</b> 笔（被拦截 ' + (sm.blocked || 0) + ' · 有风险 ' + (sm.risky || 0) + ' · 待补充 ' + (sm.needs_info || 0) + ' · 待确认 ' + (sm.ready || 0) + '）。</div>';
+    if (readyGroupList.length) {
+      html += '<div class="card" style="margin-bottom:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;"><span class="small strong">按公司一键确认绿灯提案：</span>';
+      readyGroupList.forEach(function (g) {
+        html += '<button type="button" class="btn sm primary" data-batch-co="' + E(g.company_id) + '" data-batch-name="' + E(g.company_name) + '" data-batch-tax="' + E(g.tax_no) + '" data-batch-color="' + E(g.color_tag || '#256b51') + '" data-batch-ids="' + E(g.ids.join(',')) + '"><span class="cmp-dot" style="background:' + E(g.color_tag || '#256b51') + ';margin-right:6px;"></span>' + E(g.company_name) + '（' + g.ids.length + ' 笔）</button>';
+      });
+      html += '</div>';
+    }
     if (!items.length) {
       html += '<div class="ag-empty">所有活跃公司当前均无待复核提案。</div>';
       bodyEl.innerHTML = html;
@@ -190,6 +207,40 @@
 
     bodyEl.querySelectorAll('[data-enter-co]').forEach(function (b) {
       b.addEventListener('click', function () { window.switchCompany(b.getAttribute('data-enter-co'), b.getAttribute('data-enter-view') || 'inbox'); });
+    });
+    bodyEl.querySelectorAll('[data-batch-co]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var cid = b.getAttribute('data-batch-co');
+        var cname = b.getAttribute('data-batch-name');
+        var ctax = b.getAttribute('data-batch-tax') || '';
+        var ccolor = b.getAttribute('data-batch-color') || '#256b51';
+        var ids = (b.getAttribute('data-batch-ids') || '').split(',').filter(Boolean);
+        if (!ids.length) return;
+        var modalHtml = '<h3>批量确认绿灯提案</h3>' +
+          '<p class="muted small">以下 <b>' + ids.length + '</b> 笔提案已通过全部规则校验，请最后核对入账公司：</p>' +
+          '<div class="card mt12" style="display:flex;align-items:center;gap:10px;"><span class="cmp-dot" style="background:' + E(ccolor) + ';width:12px;height:12px;"></span><div><b>' + E(cname) + '</b><div class="muted tiny">' + E(ctax) + '</div></div></div>' +
+          '<div class="form-row mt12"><button type="button" class="btn primary" id="ag-batch-confirm-go">确认入账 ' + ids.length + ' 笔</button><button type="button" class="btn" data-act="close-modal">取消</button></div>';
+        window.openModal(modalHtml);
+        var goBtn = document.getElementById('ag-batch-confirm-go');
+        if (goBtn) {
+          goBtn.addEventListener('click', async function () {
+            goBtn.disabled = true; goBtn.textContent = '入账中…';
+            try {
+              var res = await fetch('/api/c/' + encodeURIComponent(cid) + '/proposals/confirm-batch', {
+                method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Company-Id': cid }, body: JSON.stringify({ ids: ids })
+              });
+              var d = await res.json();
+              if (!res.ok) throw new Error(d.error || ('HTTP ' + res.status));
+              window.closeModal();
+              window.toast('已批量入账：' + cname + ' · ' + ((d.posted && d.posted.length) || ids.length) + ' 笔');
+              renderReview(root, bodyEl);
+            } catch (e) {
+              goBtn.disabled = false; goBtn.textContent = '确认入账 ' + ids.length + ' 笔';
+              window.toast(e.message, 'err');
+            }
+          });
+        }
+      });
     });
     bodyEl.querySelectorAll('[data-confirm-pid]').forEach(function (b) {
       b.addEventListener('click', async function () {
@@ -275,9 +326,11 @@
     html += '<input type="file" id="ag-file-input" multiple accept=".xml,.ofd,.pdf,.json" style="display:none;">';
     html += '</div>';
     html += '<div id="ag-dispatch-out">';
+    if (!_lastDispatch && window.__qfLastDispatch) { _lastDispatch = window.__qfLastDispatch; window.__qfLastDispatch = null; }
     if (_lastDispatch) html += dispatchResultHtml(_lastDispatch);
     html += '</div>';
     bodyEl.innerHTML = html;
+    if (_lastDispatch) bindDispatchActions(bodyEl.querySelector('#ag-dispatch-out'), _lastDispatch);
 
     var dz = bodyEl.querySelector('#ag-dropzone');
     var inp = bodyEl.querySelector('#ag-file-input');
@@ -302,28 +355,43 @@
           var b64 = await fileToBase64(f);
           files.push({ filename: f.name, mime: f.type || '', content_base64: b64 });
         }
-        var data = await window.api('/api/agency/intake/dispatch', { method: 'POST', body: { files: files } });
+        var data = await window.api('/api/agency/intake/dispatch', { method: 'POST', body: { files: files, auto_propose: true } });
         _lastDispatch = data;
         out.innerHTML = dispatchResultHtml(data);
-        out.querySelectorAll('[data-enter-co]').forEach(function (b) {
-          b.addEventListener('click', function () { window.switchCompany(b.getAttribute('data-enter-co'), 'inbox/invoices'); });
-        });
+        bindDispatchActions(out, data);
       } catch (e) {
         out.innerHTML = '<div class="ag-empty" style="color:#b42318;">分拣失败：' + E(e.message) + '</div>';
       }
     }
   }
 
+  function inferPrefillFromUnmatched(r) {
+    var bTax = String(r.buyer_tax_no || '').trim();
+    var sTax = String(r.seller_tax_no || '').trim();
+    var pickTax = bTax, pickName = String(r.buyer || '').trim();
+    if (/^914403/.test(bTax)) { pickTax = bTax; pickName = String(r.buyer || '').trim(); }
+    else if (/^914403/.test(sTax)) { pickTax = sTax; pickName = String(r.seller || '').trim(); }
+    else if (!bTax && sTax) { pickTax = sTax; pickName = String(r.seller || '').trim(); }
+    var shortName = pickName.replace(/^深圳市?/, '').replace(/(科技|信息|贸易|咨询|实业|网络)?(有限|股份)责任?公司$/, '').trim() || pickName.slice(0, 6);
+    var distMatch = pickName.match(/(福田|南山|宝安|龙岗|龙华|罗湖|盐田|光明|坪山|大鹏)/);
+    var district = distMatch ? distMatch[1] + '区' : '';
+    return { name: pickName, short_name: shortName, tax_no: pickTax, district: district };
+  }
+
   function dispatchResultHtml(data) {
     var sm = data.summary || {};
-    var html = '<div class="muted small" style="margin-bottom:10px;">本次处理 ' + (sm.total || 0) + ' 份：已分拣 <b>' + (sm.dispatched || 0) + '</b> · 重复 ' + (sm.duplicate || 0) + ' · 未匹配 ' + (sm.unmatched || 0) + ' · 歧义 ' + (sm.ambiguous || 0) + ' · 解析失败 ' + (sm.parse_error || 0) + '</div>';
+    var html = '<div class="muted small" style="margin-bottom:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;"><span>本次处理 ' + (sm.total || 0) + ' 份：已分拣 <b>' + (sm.dispatched || 0) + '</b> · 自动生成提案 <b>' + (sm.proposals_created || 0) + '</b> · 重复 ' + (sm.duplicate || 0) + ' · 未匹配 ' + (sm.unmatched || 0) + ' · 歧义 ' + (sm.ambiguous || 0) + ' · 解析失败 ' + (sm.parse_error || 0) + '</span>' + ((sm.proposals_created || 0) > 0 ? '<a class="btn sm primary" href="#/agency/review">去例外复核一键确认 →</a>' : '') + '</div>';
     html += '<div class="ag-list">';
-    (data.results || []).forEach(function (r) {
+    (data.results || []).forEach(function (r, idx) {
       html += '<div class="ag-dispatch-row">';
       if (r.status === 'dispatched') {
-        html += '<div><div class="ag-co-line"><span class="cmp-dot" style="background:' + E(r.color_tag || '#256b51') + '"></span>' + E(r.filename) + ' → ' + E(r.short_name) + ' <span class="badge jade">' + (r.direction === 'sale' ? '销项' : '进项') + (r.duplicate ? '·重复' : '') + '</span></div>';
-        html += '<div class="muted tiny">票号 ' + E(r.invoice_no || '—') + ' · 合计 ' + F(r.total_cents || 0) + '</div></div>';
-        html += '<button type="button" class="btn sm" data-enter-co="' + E(r.company_id) + '">查看该公司发票</button>';
+        html += '<div><div class="ag-co-line"><span class="cmp-dot" style="background:' + E(r.color_tag || '#256b51') + '"></span>' + E(r.filename) + ' → ' + E(r.short_name) + ' <span class="badge jade">' + (r.direction === 'sale' ? '销项' : '进项') + (r.duplicate ? '·重复' : '') + '</span>' + (r.proposal_id ? ' <span class="badge ' + (r.proposal_status === 'ready' ? 'jade' : 'amber') + '">已生提案</span>' : '') + '</div>';
+        html += '<div class="muted tiny">票号 ' + E(r.invoice_no || '—') + ' · 合计 ' + F(r.total_cents || 0) + (r.proposal_title ? ' · ' + E(r.proposal_title) : '') + '</div></div>';
+        html += '<button type="button" class="btn sm" data-enter-co="' + E(r.company_id) + '">查看该公司提案</button>';
+      } else if (r.status === 'unmatched' && (r.buyer_tax_no || r.seller_tax_no)) {
+        var pf = inferPrefillFromUnmatched(r);
+        html += '<div><b>' + E(r.filename) + '</b> <span class="badge amber">未匹配</span><div class="muted tiny">' + E(r.reason || '') + (pf.tax_no ? ' · 可建：' + E(pf.name) + ' (' + E(pf.tax_no) + ')' : '') + '</div></div>';
+        html += '<button type="button" class="btn sm primary" data-create-from-inv="' + idx + '">一键用此税号建公司</button>';
       } else {
         html += '<div><b>' + E(r.filename) + '</b> <span class="badge amber">' + E(r.status === 'unmatched' ? '未匹配' : (r.status === 'ambiguous' ? '需人工选择' : '解析失败')) + '</span><div class="muted tiny">' + E(r.reason || r.error || '') + '</div></div>';
       }
@@ -331,6 +399,23 @@
     });
     html += '</div>';
     return html;
+  }
+
+  function bindDispatchActions(out, data) {
+    out.querySelectorAll('[data-enter-co]').forEach(function (b) {
+      b.addEventListener('click', function () { window.switchCompany(b.getAttribute('data-enter-co'), 'inbox/proposals'); });
+    });
+    out.querySelectorAll('[data-create-from-inv]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var idx = Number(b.getAttribute('data-create-from-inv'));
+        var r = data && data.results && data.results[idx];
+        if (!r || !window.CompaniesPage || !window.CompaniesPage.openCreateModal) return;
+        var pf = inferPrefillFromUnmatched(r);
+        window.CompaniesPage.openCreateModal(function (co) {
+          window.toast('已建账「' + co.name + '」，请重新拖入该发票即可自动分拣成稿');
+        }, pf);
+      });
+    });
   }
 
   async function render(root, param) {

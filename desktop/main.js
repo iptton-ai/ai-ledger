@@ -49,10 +49,21 @@ const PROJECT_ROOT = detectProjectRoot(__dirname);
 const WORKSPACE_ROOT = detectWorkspaceRoot(PROJECT_ROOT);
 const HOME = os.homedir();
 
+function detectNodeBin() {
+  const preferred = path.join(HOME, '.nvm/versions/node/v24.22.1/bin/node');
+  if (fs.existsSync(preferred)) return preferred;
+  const pathDirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const dir of pathDirs) {
+    const candidate = path.join(dir, 'node');
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return preferred;
+}
+
 /** 所有默认值都可被同名环境变量覆盖（见 README 的环境变量表）。 */
 const DEFAULTS = Object.freeze({
   // 用官方 Node 24（nvm），不用 DSH 自带的 Node：后者开启了 macOS 库校验，拒绝加载 npm 下的原生插件
-  node: path.join(HOME, '.nvm/versions/node/v24.22.1/bin/node'),
+  node: detectNodeBin(),
   bin: path.join(WORKSPACE_ROOT, '.dsh-tools/node_modules/@deepseek-ai/dsh/lib/bin.js'),
   profile: 'ledger',
   port: 41790,

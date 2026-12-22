@@ -535,6 +535,14 @@ pub struct DispatchFileInput {
 /// - 购销双方同时匹配到库内不同公司 → 标记 `ambiguous`，交人工确认；
 /// - 均未匹配 → 标记 `unmatched`，拒绝入库以防串账。
 pub fn dispatch_invoices(tenants: &TenantManager, files: &[DispatchFileInput]) -> Result<Value> {
+    dispatch_invoices_with_options(tenants, files, false)
+}
+
+pub fn dispatch_invoices_with_options(
+    tenants: &TenantManager,
+    files: &[DispatchFileInput],
+    auto_propose: bool,
+) -> Result<Value> {
     let metas = tenants.list_companies()?;
     let mut by_tax: HashMap<String, CompanyMeta> = HashMap::new();
     for m in metas.into_iter().filter(|m| m.status == "active") {
@@ -550,6 +558,7 @@ pub fn dispatch_invoices(tenants: &TenantManager, files: &[DispatchFileInput]) -
     let mut unmatched = 0usize;
     let mut ambiguous = 0usize;
     let mut parse_error = 0usize;
+    let mut proposals_created = 0usize;
 
     for f in files {
         let filename = f.filename.trim();
@@ -634,7 +643,31 @@ pub fn dispatch_invoices(tenants: &TenantManager, files: &[DispatchFileInput]) -
                 } else {
                     dispatched += 1;
                 }
-                results.push(json!({
+                let inv_id_opt = val["invoice"]["id"].as_str().map(|s| s.to_string());
+                let mut prop_id: Option<String> = None;
+                let mut prop_status: Option<String> = None;
+                let mut prop_title: Option<String> = None;
+                let mut prop_error: Option<String> = None;
+                if auto_propose && !is_dup {
+                    if let Some(inv_id) = inv_id_opt.as_deref() {
+                        let prop_res = {
+                            let mut conn = ctx.db.lock().unwrap_or_else(|e| e.into_inner());
+                            invoice::create_invoice_proposal(&mut conn, inv_id, "user")
+                        };
+                        match prop_res {
+                            Ok(p) => {
+                                proposals_created += 1;
+                                prop_id = p["id"].as_str().map(|s| s.to_string());
+                                prop_status = p["status"].as_str().map(|s| s.to_string());
+                                prop_title = p["title"].as_str().map(|s| s.to_string());
+                            }
+                            Err(e) => {
+                                prop_error = Some(e.to_string());
+                            }
+                        }
+                    }
+                }
+                let mut item = json!({
                     "filename": filename,
                     "status": "dispatched",
                     "duplicate": is_dup,
@@ -648,7 +681,14 @@ pub fn dispatch_invoices(tenants: &TenantManager, files: &[DispatchFileInput]) -
                     "invoice_id": val["invoice"]["id"],
                     "invoice_no": val["invoice"]["invoice_no"],
                     "total_cents": val["invoice"]["total_cents"],
-                }));
+                });
+                if let Some(obj) = item.as_object_mut() {
+                    if let Some(v) = prop_id { obj.insert("proposal_id".into(), json!(v)); }
+                    if let Some(v) = prop_status { obj.insert("proposal_status".into(), json!(v)); }
+                    if let Some(v) = prop_title { obj.insert("proposal_title".into(), json!(v)); }
+                    if let Some(v) = prop_error { obj.insert("proposal_error".into(), json!(v)); }
+                }
+                results.push(item);
             }
             Err(e) => {
                 parse_error += 1;
@@ -678,6 +718,7 @@ pub fn dispatch_invoices(tenants: &TenantManager, files: &[DispatchFileInput]) -
                 "unmatched": unmatched,
                 "ambiguous": ambiguous,
                 "parse_error": parse_error,
+                "proposals_created": proposals_created,
             }),
         );
     }
@@ -690,6 +731,7 @@ pub fn dispatch_invoices(tenants: &TenantManager, files: &[DispatchFileInput]) -
             "unmatched": unmatched,
             "ambiguous": ambiguous,
             "parse_error": parse_error,
+            "proposals_created": proposals_created,
         },
         "results": results,
     }))

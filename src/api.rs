@@ -740,12 +740,32 @@ fn b64_field(body: &Value, key: &str) -> ApiResult<Vec<u8>> {
     base64::engine::general_purpose::STANDARD.decode(s.trim()).map_err(|e| ApiError::bad("invalid_arguments", format!("base64 解码失败：{}", e)))
 }
 
-async fn invoice_upload(State(st): State<AppState>, Tenant(tenant): Tenant, Json(body): Json<Value>) -> ApiResult<Json<Value>> {    let filename = body["filename"].as_str().unwrap_or("invoice.bin").to_string();
+async fn invoice_upload(State(st): State<AppState>, Tenant(tenant): Tenant, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let filename = body["filename"].as_str().unwrap_or("invoice.bin").to_string();
     let mime = body["mime"].as_str().unwrap_or("application/octet-stream").to_string();
     let bytes = b64_field(&body, "content_base64")?;
     let source = body["source"].as_str().unwrap_or("upload");
+    let auto_propose = body["auto_propose"].as_bool().unwrap_or(false);
     let mut conn = lock_tenant(&tenant);
-    Ok(Json(invoice::ingest_invoice(&mut conn, &filename, &mime, &bytes, source)?))
+    let mut res = invoice::ingest_invoice(&mut conn, &filename, &mime, &bytes, source)?;
+    let is_dup = res["duplicate"].as_bool().unwrap_or(false);
+    if auto_propose && !is_dup {
+        if let Some(inv_id) = res["invoice"]["id"].as_str().map(|s| s.to_string()) {
+            match invoice::create_invoice_proposal(&mut conn, &inv_id, "user") {
+                Ok(p) => {
+                    if let Some(obj) = res.as_object_mut() {
+                        obj.insert("proposal".into(), p);
+                    }
+                }
+                Err(e) => {
+                    if let Some(obj) = res.as_object_mut() {
+                        obj.insert("proposal_error".into(), json!(e.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    Ok(Json(res))
 }
 
 async fn invoice_detail(State(st): State<AppState>, Tenant(tenant): Tenant, Path(id): Path<String>) -> ApiResult<Json<Value>> {    let conn = lock_tenant(&tenant);
@@ -890,10 +910,40 @@ async fn payroll_import(State(st): State<AppState>, Tenant(tenant): Tenant, Json
     Ok(Json(payroll::import_payroll(&mut conn, &period, &filename, &bytes)?))
 }
 
-async fn payroll_carry_forward(State(st): State<AppState>, Tenant(tenant): Tenant, Json(body): Json<Value>) -> ApiResult<Json<Value>> {    let period = body["period"].as_str().unwrap_or("").to_string();
+async fn payroll_carry_forward(State(st): State<AppState>, Tenant(tenant): Tenant, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let period = body["period"].as_str().unwrap_or("").to_string();
     if ledger::parse_period(&period).is_none() { return Err(ApiError::bad("invalid_arguments", "period 应为 YYYY-MM（月份 01–12）")); }
+    let auto_propose = body["auto_propose"].as_bool().unwrap_or(false);
     let mut conn = lock_tenant(&tenant);
-    Ok(Json(payroll::generate_payroll_from_previous(&mut conn, &period)?))
+    let mut res = payroll::generate_payroll_from_previous(&mut conn, &period)?;
+    if auto_propose {
+        let mut proposals_created = 0usize;
+        let mut proposal_errors: Vec<String> = Vec::new();
+        let run_ids: Vec<String> = res["runs"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter(|r| r["status"].as_str() == Some("draft"))
+                    .filter_map(|r| r["id"].as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for rid in run_ids {
+            match payroll::create_run_proposals(&mut conn, &rid, "user") {
+                Ok(pr) => {
+                    proposals_created += pr["proposals"].as_array().map(|a| a.len()).unwrap_or(0);
+                }
+                Err(e) => proposal_errors.push(format!("{}: {}", rid, e)),
+            }
+        }
+        if let Some(obj) = res.as_object_mut() {
+            obj.insert("proposals_created".into(), json!(proposals_created));
+            if !proposal_errors.is_empty() {
+                obj.insert("proposal_errors".into(), json!(proposal_errors));
+            }
+        }
+    }
+    Ok(Json(res))
 }
 
 async fn payroll_run_proposals(State(st): State<AppState>, Tenant(tenant): Tenant, Path(id): Path<String>) -> ApiResult<Json<Value>> {    let mut conn = lock_tenant(&tenant);
@@ -1046,12 +1096,49 @@ async fn bank_transactions(State(st): State<AppState>, Tenant(tenant): Tenant, Q
     Ok(Json(json!({"transactions": list})))
 }
 
-async fn bank_import(State(st): State<AppState>, Tenant(tenant): Tenant, Json(body): Json<Value>) -> ApiResult<Json<Value>> {    let account_id = body["account_id"].as_str().ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 account_id"))?;
+async fn bank_import(State(st): State<AppState>, Tenant(tenant): Tenant, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let account_id = body["account_id"].as_str().ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 account_id"))?;
     let filename = body["filename"].as_str().unwrap_or("bank.csv");
     let mime = body["mime"].as_str().unwrap_or("text/csv");
     let bytes = b64_field(&body, "content_base64")?;
+    let auto_match = body["auto_match"].as_bool().unwrap_or(false);
+    let period = body["period"].as_str().filter(|s| !s.is_empty()).map(|s| s.to_string());
     let mut conn = lock_tenant(&tenant);
-    Ok(Json(bank::import_transactions(&mut conn, account_id, filename, mime, &bytes)?))
+    let mut res = bank::import_transactions(&mut conn, account_id, filename, mime, &bytes)?;
+    if auto_match {
+        match bank::auto_match(&mut conn, account_id, period.as_deref()) {
+            Ok(mr) => {
+                if let Some(obj) = res.as_object_mut() {
+                    obj.insert("match_result".into(), mr);
+                }
+            }
+            Err(e) => {
+                if let Some(obj) = res.as_object_mut() {
+                    obj.insert("match_error".into(), json!(e.to_string()));
+                }
+            }
+        }
+    }
+    let latest_bal: Option<i64> = if let Some(p) = period.as_deref() {
+        let prefix = format!("{}-%", p);
+        conn.query_row(
+            "SELECT balance_cents FROM bank_transactions WHERE account_id = ?1 AND txn_date LIKE ?2 AND balance_cents IS NOT NULL ORDER BY txn_date DESC, rowid DESC LIMIT 1",
+            rusqlite::params![account_id, prefix],
+            |r| r.get(0),
+        ).ok()
+    } else {
+        conn.query_row(
+            "SELECT balance_cents FROM bank_transactions WHERE account_id = ?1 AND balance_cents IS NOT NULL ORDER BY txn_date DESC, rowid DESC LIMIT 1",
+            rusqlite::params![account_id],
+            |r| r.get(0),
+        ).ok()
+    };
+    if let Some(bal) = latest_bal {
+        if let Some(obj) = res.as_object_mut() {
+            obj.insert("latest_balance_cents".into(), json!(bal));
+        }
+    }
+    Ok(Json(res))
 }
 
 async fn bank_auto_match(State(st): State<AppState>, Tenant(tenant): Tenant, Json(body): Json<Value>) -> ApiResult<Json<Value>> {    let account_id = body["account_id"].as_str().ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 account_id"))?;
@@ -1338,7 +1425,8 @@ async fn agency_intake_dispatch(State(st): State<AppState>, Json(body): Json<Val
     if files.is_empty() {
         return Err(ApiError::bad("invalid_arguments", "files 不能为空"));
     }
-    Ok(Json(agency::dispatch_invoices(&st.tenants, &files)?))
+    let auto_propose = body["auto_propose"].as_bool().unwrap_or(false);
+    Ok(Json(agency::dispatch_invoices_with_options(&st.tenants, &files, auto_propose)?))
 }
 
 fn urlencoding(s: &str) -> String {
