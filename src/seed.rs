@@ -117,6 +117,111 @@ pub fn seed_all(conn: &mut Connection, data_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// 为新建的深圳市小规模纳税人公司初始化干净账套（无历史凭证、无演示发票、无演示工资）。
+pub fn init_blank_company(conn: &mut Connection, data_dir: &Path, input: &crate::tenant::CreateCompanyInput) -> Result<()> {
+    let count: i64 = conn.query_row("SELECT COUNT(*) FROM companies", [], |r| r.get(0))?;
+    if count > 0 {
+        ensure_subaccounts(conn, data_dir)?;
+        return Ok(());
+    }
+    let fiscal_year = input.fiscal_year.unwrap_or(2026);
+    let region = input.region.as_deref().unwrap_or("深圳");
+    let accountant = json!({"name": "主办会计", "role": "bookkeeper"});
+
+    conn.execute(
+        "INSERT INTO companies (id, name, tax_no, taxpayer_type, standard, region, city, district, authority, social_unit, employee_count, fiscal_year, accountant_json, created_at, established_date, bookkeeping_mode) VALUES (1,?1,?2,'small_scale','small_enterprise',?3,'深圳',?4,?5,?6,0,?7,?8,datetime('now'),?9,'self_managed')",
+        params![
+            input.name,
+            input.tax_no,
+            region,
+            input.district,
+            input.authority,
+            input.social_unit,
+            fiscal_year,
+            accountant.to_string(),
+            input.established_date
+        ],
+    )?;
+
+    // 标准 66 科目 + 二级明细
+    let std_accounts = read_json(&data_dir.join("accounts_66.json"))?;
+    for a in std_accounts.as_array().unwrap_or(&vec![]) {
+        conn.execute(
+            "INSERT INTO accounts (code, name, official_name, category, kind, normal_balance, is_standard, is_active, parent_code, report_line, aux_required, note) VALUES (?1,?2,?3,?4,?5,?6,1,?7,NULL,?8,?9,?10)",
+            params![
+                a["code"].as_str().unwrap_or(""),
+                a["name"].as_str().unwrap_or(""),
+                a["official_name"].as_str().unwrap_or(""),
+                a["category"].as_str().unwrap_or(""),
+                a["kind"].as_str().unwrap_or(""),
+                a["normal_balance"].as_str().unwrap_or("debit"),
+                if a["default_enabled"].as_bool().unwrap_or(false) { 1 } else { 0 },
+                a["report_line"].as_str(),
+                a["aux_required"].as_str(),
+                a["note"].as_str().unwrap_or("")
+            ],
+        )?;
+    }
+    ensure_subaccounts(conn, data_dir)?;
+
+    // 政策库
+    let policies = read_json(&data_dir.join("policies.json"))?;
+    for p in policies.as_array().unwrap_or(&vec![]) {
+        conn.execute(
+            "INSERT INTO policies (id, topic, title, doc_no, url, effective_from, effective_to, region, taxpayer_type, article, summary, last_checked_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![
+                p["id"].as_str().unwrap_or(""),
+                p["topic"].as_str().unwrap_or(""),
+                p["title"].as_str().unwrap_or(""),
+                p["doc_no"].as_str().unwrap_or(""),
+                p["url"].as_str().unwrap_or(""),
+                p["effective_from"].as_str().unwrap_or("2020-01-01"),
+                p["effective_to"].as_str(),
+                p["region"].as_str().unwrap_or("全国"),
+                p["taxpayer_type"].as_str().unwrap_or("all"),
+                p["article"].as_str().unwrap_or(""),
+                p["summary"].as_str().unwrap_or(""),
+                p["last_checked_at"].as_str().unwrap_or("2026-12-18")
+            ],
+        )?;
+    }
+
+    // 初始化当年 12 个开放期间
+    for m in 1..=12 {
+        let p = format!("{:04}-{:02}", fiscal_year, m);
+        conn.execute("INSERT INTO periods (period, status) VALUES (?1, 'open')", params![p])?;
+    }
+
+    // 初始化当年税务义务日历
+    service::seed_obligations(
+        conn,
+        &format!("{:04}-01-01", fiscal_year),
+        &format!("{:04}-12-31", fiscal_year),
+    )?;
+
+    // 默认银行账户（不灌入任何流水或余额）
+    let bank_name = input
+        .bank_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("基本户");
+    conn.execute(
+        "INSERT INTO bank_accounts (id, name, bank, account_no, opening_cents, currency, ledger_code, is_active, created_at) VALUES ('bank_default', ?1, '', '', 0, 'CNY', '1002.01', 1, datetime('now'))",
+        params![bank_name],
+    )?;
+
+    append_event(
+        conn,
+        "system",
+        "company.init",
+        "company",
+        &input.tax_no,
+        &json!({"name": input.name, "tax_no": input.tax_no, "fiscal_year": fiscal_year, "region": region, "taxpayer_type": "small_scale", "mode": "blank"}),
+    )?;
+    Ok(())
+}
+
 /// 幂等补齐二级明细（新增的二级科目在已初始化过的账套也会补入，不改动已有科目）。
 pub fn ensure_subaccounts(conn: &Connection, data_dir: &Path) -> Result<()> {
     let subs = read_json(&data_dir.join("subaccounts.json"))?;

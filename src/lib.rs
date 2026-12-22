@@ -20,6 +20,7 @@ pub mod service;
 pub mod takeover;
 pub mod tax;
 pub mod taxpacket;
+pub mod tenant;
 
 use ai::AiConfig;
 use dsh::DshGateway;
@@ -28,16 +29,20 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
+use tenant::TenantManager;
 
 #[derive(Clone)]
 pub struct AppState {
+    /// 默认公司 SQLite 连接（保留以兼容既有内部直接访问 `state.db` 的测试）。
     pub db: Arc<Mutex<Connection>>,
+    /// 多公司物理隔离管理器（全局控制库 `agency.db` + 租户连接池）。
+    pub tenants: Arc<TenantManager>,
     pub data_dir: PathBuf,
     pub static_dir: PathBuf,
     pub ai: AiConfig,
-    /// 设置页保存的模型配置（app_settings.ai_config），优先于环境变量。
+    /// 设置页保存的模型配置（优先写入 agency.db global_settings，兼容回退默认公司 app_settings）。
     pub ai_saved: Arc<RwLock<Option<AiConfig>>>,
-    /// 正在进行的对话（conversation_id → 取消标记 + 开始时间）；「停止生成」用。
+    /// 正在进行的对话（`{company_id}:{conversation_id}` → 取消标记 + 开始时间）；「停止生成」用。
     /// 带开始时间是为了兜底：异常路径漏清理时，超过 TTL 的条目自动视为不活跃，
     /// 不然前端会永远显示「正在思考」（判例：Greeting 会话卡 21 分钟）。
     pub active_chats: Arc<Mutex<HashMap<String, (Arc<AtomicBool>, std::time::Instant)>>>,
@@ -47,13 +52,30 @@ pub struct AppState {
 
 impl AppState {
     pub fn init(db_path: &std::path::Path, data_dir: PathBuf, static_dir: PathBuf) -> anyhow::Result<Self> {
-        let mut conn = db::open(db_path)?;
-        seed::seed_all(&mut conn, &data_dir)?;
-        seed::migrate_legacy_bank_subaccount(&conn)?;
-        bank::ensure_default_accounts(&conn)?;
-        payroll::ensure_default_employee(&conn)?;
-        let saved = AiConfig::load_saved(&conn);
-        Ok(Self { db: Arc::new(Mutex::new(conn)), data_dir, static_dir, ai: AiConfig::from_env(), ai_saved: Arc::new(RwLock::new(saved)), active_chats: Arc::new(Mutex::new(HashMap::new())), dsh: Arc::new(DshGateway::from_env()) })
+        let (mgr, default_db) = TenantManager::init(db_path, &data_dir)?;
+        let saved = mgr
+            .get_global_setting("ai_config")
+            .and_then(|s| serde_json::from_str::<AiConfig>(&s).ok())
+            .filter(|c| c.enabled() && !c.model.trim().is_empty())
+            .or_else(|| {
+                let conn = default_db.lock().unwrap_or_else(|e| e.into_inner());
+                AiConfig::load_saved(&conn)
+            });
+        Ok(Self {
+            db: default_db,
+            tenants: Arc::new(mgr),
+            data_dir,
+            static_dir,
+            ai: AiConfig::from_env(),
+            ai_saved: Arc::new(RwLock::new(saved)),
+            active_chats: Arc::new(Mutex::new(HashMap::new())),
+            dsh: Arc::new(DshGateway::from_env()),
+        })
+    }
+
+    /// 构造带公司隔离前缀的 active_chats key，杜绝不同公司同 ID 对话串状态。
+    pub fn chat_key(company_id: &str, conv_id: &str) -> String {
+        format!("{}:{}", company_id, conv_id)
     }
 
     /// 当前生效的模型配置：设置页保存的优先，其次环境变量。
