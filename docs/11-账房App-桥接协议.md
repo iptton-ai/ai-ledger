@@ -16,7 +16,7 @@
 | 网站客户端 | `ai-ledger/static/dsh.js` | `Dsh`（RPC / mux / 会话存储 / 事件与投影 / 应答）+ `DshTranscript`（转录模型）+ `DshChat`（对话页） |
 | 独立 App | `ai-ledger/desktop/` | 薄壳 Electron：拉起账房服务与 DSH → 把入口令牌交给账房服务 → 加载网站 |
 
-**启动约定**：启动 ledger profile 时导出 `DSH_PROFILE=ledger`（bundle 用它开关自己）。Electron 壳与 `ledger-app.command` 已内置。
+**启动约定**：启动 ledger profile 时导出 `DSH_PROFILE=ledger`（bundle 用它开关自己）。Electron 壳已内置。
 
 ## 1. 启动时序
 
@@ -31,7 +31,7 @@ Electron app.whenReady()
 ```
 
 - 启动令牌是进程级、可重复使用的；DSH 退出后重启会换新令牌，App 点「重新启动」会重新交接。
-- 没有 Electron 时：`ledger-app.command` 做同样的 ①–③，再用 Chrome `--app` 打开网站；或手填：设置 → 「DSH 操作员」粘贴入口地址（等价于 `POST /api/dsh/connect`）。也可以给账房服务设 `AI_LEDGER_DSH_URL`。
+- 没有 Electron 时：可在设置 → 「DSH 操作员」手动粘贴入口地址（等价于 `POST /api/dsh/connect`），也可以给账房服务设 `AI_LEDGER_DSH_URL`。
 
 ## 2. 同源网关（`src/dsh.rs`）
 

@@ -83,7 +83,7 @@
     var verifiedBadge = c.bookkeeping_mode === 'takeover_from_agency'
       ? (c.handover_verified ? ' <span class="badge jade">已完成核验</span>' : ' <span class="badge amber">待核验</span>')
       : '';
-    return '<div class="card mt12">' +
+    return '<div class="card">' +
       '<div class="row between"><h3 class="h3">记账模式与代账接管</h3><button type="button" class="btn sm primary" data-act="tk-open-wizard">打开接管向导</button></div>' +
       '<div class="kv"><span>当前模式</span><span class="v">' + modeText + verifiedBadge + '</span></div>' +
       '<div class="kv"><span>自记账起始账期</span><span class="v mono">' + E(c.takeover_period || '—') + '</span></div>' +

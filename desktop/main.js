@@ -24,8 +24,29 @@ const os = require('os');
 const path = require('path');
 
 const APP_NAME = 'AI 账房';
-const WORKSPACE_ROOT = '/Users/zxnap/研翎科技有限公司';
-const PROJECT_ROOT = path.join(WORKSPACE_ROOT, 'ai-ledger');
+const FALLBACK_WORKSPACE_ROOT = '/Users/zxnap/研翎科技有限公司';
+const FALLBACK_PROJECT_ROOT = path.join(FALLBACK_WORKSPACE_ROOT, 'ai-ledger');
+
+/**
+ * 源码/worktree 运行时自动使用当前仓库根目录（desktop 的上一级，需存在 Cargo.toml 且不在 .asar 内）；
+ * 打包成 .app 后 __dirname 位于 app.asar 内，回退到默认主仓库目录。
+ */
+function detectProjectRoot(baseDir = __dirname) {
+  if (typeof baseDir === 'string' && !baseDir.includes('.asar')) {
+    const candidate = path.resolve(baseDir, '..');
+    if (fs.existsSync(path.join(candidate, 'Cargo.toml'))) return candidate;
+  }
+  return FALLBACK_PROJECT_ROOT;
+}
+
+function detectWorkspaceRoot(projectRoot) {
+  const parent = path.dirname(projectRoot);
+  if (fs.existsSync(path.join(parent, '.dsh-tools'))) return parent;
+  return FALLBACK_WORKSPACE_ROOT;
+}
+
+const PROJECT_ROOT = detectProjectRoot(__dirname);
+const WORKSPACE_ROOT = detectWorkspaceRoot(PROJECT_ROOT);
 const HOME = os.homedir();
 
 /** 所有默认值都可被同名环境变量覆盖（见 README 的环境变量表）。 */
@@ -595,14 +616,6 @@ function boot() {
   serverBin: config.serverBin,
   logFile: config.logFile,
   })}`);
- 
-   // 权限请求（语音输入的麦克风等）：与 Electron 默认一致一律放行，真正把关的是 macOS TCC ——
-   // 首次录音时系统会弹「想使用麦克风」授权框，拒绝与否记录在 系统设置 → 隐私与安全性 → 麦克风。
-   try {
-     session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(true));
-   } catch (err) {
-     log.log('app', `设置权限处理器失败：${err.message}`);
-   }
 
   if (!app.requestSingleInstanceLock()) {
     log.log('app', '已有实例在运行，本实例退出').then(() => app.quit());
@@ -628,6 +641,7 @@ function boot() {
       minWidth: 960,
       minHeight: 640,
       title: APP_NAME,
+      icon: iconPath,
       backgroundColor: '#faf8f3',
       show: false,
       ...(process.platform === 'darwin'
@@ -899,6 +913,16 @@ function boot() {
     // 网站是无构建链直接读盘的静态文件：每次启动清掉 HTTP 缓存，保证窗口里一定是当前版本
     // （旧版响应没有 Cache-Control，Chromium 会按启发式新鲜度继续用缓存，连服务器都不问）
     try { await session.defaultSession.clearCache(); } catch (err) { log.log('app', `清缓存失败：${err.message}`); }
+    // 权限请求（语音输入的麦克风等）：与 Electron 默认一致一律放行，真正把关的是 macOS TCC ——
+    // 首次录音时系统会弹「想使用麦克风」授权框，拒绝与否记录在 系统设置 → 隐私与安全性 → 麦克风。
+    try {
+      session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(true));
+    } catch (err) {
+      log.log('app', `设置权限处理器失败：${err.message}`);
+    }
+    if (process.platform === 'darwin' && app.dock && fs.existsSync(iconPath)) {
+      try { app.dock.setIcon(iconPath); } catch (err) { log.log('app', `设置 Dock 图标失败：${err.message}`); }
+    }
     app.setAboutPanelOptions({
       applicationName: APP_NAME,
       applicationVersion: app.getVersion(),
@@ -915,6 +939,7 @@ module.exports = {
   DEFAULTS,
   TIMING,
   LaunchError,
+  detectProjectRoot,
   resolveConfig,
   buildDshArgs,
   childEnv,

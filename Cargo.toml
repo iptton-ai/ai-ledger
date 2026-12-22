@@ -37,6 +37,10 @@ regex = "1"
 [profile.dev]
 opt-level = 1
 
+# 依赖的调试信息全砍（没人给依赖打断点）；自己的代码保留完整调试
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 opt-level = 2
 strip = true

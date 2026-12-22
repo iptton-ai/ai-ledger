@@ -17,7 +17,6 @@
 | `preload.js` | 通过 `contextBridge` 暴露 `window.aiLedgerApp = { restart(), version }` |
 | `error.html` | 错误页：「DSH 服务已退出（代码 N）」+「重新启动」按钮 + 最近日志 |
 | `icon.png` | 占位图标（1024×1024，`tools/make-icon.js` 生成的铜钱图），**发布前请替换** |
-| `ledger-app.command` | 没装 Electron 时的替代：双击运行，用 Chrome 的 `--app` 窗口打开同一个地址 |
 | `tools/make-icon.js` | 占位图标生成器（纯 Node，无图像库） |
 | `test/main.test.js` | 不依赖 Electron 的冒烟测试（`npm test`） |
 | `package.json` | `npm start` / `npm run dist`，electron-builder 配置 |
@@ -94,9 +93,6 @@ npm run dist       # = electron-builder --mac → dist/ai-ledger-<version>.dmg
 | `LEDGER_SERVER_BIN` | `<工作区>/ai-ledger/target/release/ai-ledger` | 服务未运行时拉起的可执行文件 |
 | `LEDGER_SERVER_DIR` | `<工作区>/ai-ledger` | 拉起服务时的 cwd（`data/`、`static/` 相对它） |
 | `LEDGER_LOG_FILE` | `~/Library/Logs/ai-ledger-app/log.txt` | App 日志；超过 5MB 轮转为 `log.1.txt` |
-| `LEDGER_DSH_LOG` | `/tmp/ai-ledger-dsh.log` | 仅 `.command`：DSH 的 stdout/stderr |
-| `LEDGER_DSH_PIDFILE` | `/tmp/ai-ledger-dsh.pid` | 仅 `.command` |
-| `LEDGER_STARTUP_TIMEOUT` | `60` | 仅 `.command`：等 DSH 就绪的秒数 |
 
 `<工作区>` 指 `/Users/zxnap/研翎科技有限公司`。从 Finder / Dock 启动时继承的是 launchd 环境，shell profile（`.zshrc` 等）里 export 的变量不会生效，需要覆盖时请用 `launchctl setenv` 或改 `main.js` 里的 `DEFAULTS`。
 
@@ -105,28 +101,15 @@ npm run dist       # = electron-builder --mac → dist/ai-ledger-<version>.dmg
 - App 日志：`~/Library/Logs/ai-ledger-app/log.txt`。每行带本地时间戳和标签：`[app]` 壳自身的动作，`[server]` 账房服务探测/拉起，`[dsh]` DSH 的启动/退出，`[dsh:out]` / `[dsh:err]` 是 DSH 子进程 stdout / stderr 的原样转发（入口地址那行就在这里，含令牌，注意不要外传日志）。
 - `tail -f ~/Library/Logs/ai-ledger-app/log.txt` 看启动过程；`Console.app` 里搜 "ai-ledger-app" 也能看到 Electron 自身的输出。
 
-## 不装 Electron：`ledger-app.command`
-
-```bash
-cd ai-ledger/desktop
-chmod +x ledger-app.command     # 仓库里已带执行位；重新拷贝后可能要再执行一次
-open ledger-app.command         # 或在 Finder 里双击
-```
-
-脚本做的事和 Electron 壳一致：探测/拉起账房服务 → 结束上一次留下的 DSH（按 `/tmp/ai-ledger-dsh.pid`）→ 后台拉起 DSH（日志 `/tmp/ai-ledger-dsh.log`）→ 等入口地址出现（最多 60s）→ `POST 8790/api/dsh/connect` 交接入令牌 → `open -na "Google Chrome" --args --app=http://127.0.0.1:8790/ --window-size=1440,900`（打开的是网站，不是 DSH）；没有 Chrome 就 `open`。
-
-DSH 进程留在后台，关掉 Chrome 窗口不会结束它：`kill "$(cat /tmp/ai-ledger-dsh.pid)"`。再次双击脚本会先结束旧的再拉新的。
-
 ## 已知限制
 
 - **未签名、无公证、无自动更新**。`electron-builder` 的签名 / 升级配置都没做。
 - **DSH 升级后要先升级 `.dsh-tools` 里的 npm 包**（`cd <工作区>/.dsh-tools && npm install @deepseek-ai/dsh@<版本>`），否则壳拉起的还是旧版 DSH；Node 运行时路径（`LEDGER_DSH_NODE`）也可能随 DSH Desktop 的 runtime 目录变化。
 - **依赖绝对路径**：`DEFAULTS` 写死了 `<工作区>` 与 `~/.dsh/...`，换机器要用环境变量覆盖。
-- **端口冲突**：41790 被占用时自动改随机端口，App 能起来，但同一 profile 的两个 DSH 实例并存的行为没有验证过（`.command` 会先杀旧的，Electron 壳不会）。
-- **令牌**：入口地址里的 `token` 是 DSH 每次启动新生成的启动令牌，加载后换成 30 天有效的 cookie；它只在启动时打印一次，App 退出再进会拿到新的。`.command` 模式下 `/tmp/ai-ledger-dsh.log` 里会留下这个地址。
+- **端口冲突**：41790 被占用时自动改随机端口，App 能起来，但同一 profile 的两个 DSH 实例并存的行为没有验证过。
+- **令牌**：入口地址里的 `token` 是 DSH 每次启动新生成的启动令牌，加载后换成 30 天有效的 cookie；它只在启动时打印一次，App 退出再进会拿到新的。
 - **窗口遮挡**：`hiddenInset` 让内容延伸到红绿灯下方，网站给顶栏左侧留了 86px（`html.electron` 类，由 preload 暴露的 `window.aiLedgerApp` 触发）。
 - **一个窗口一条对话流**：DSH 规定一个 API Peer 只能挂一条 mux；后开的窗口会接管，先开的窗口对话页提示未连接，点「重新连接事件流」即可换回。
-- **`--app` 模式差异**：Chrome 的 app 窗口没有标签栏 / 地址栏，但 iframe、跨域、cookie 行为与 Electron 一致；Chrome 已在运行时 `open -na` 只是把参数交给已有实例，窗口仍按 app 模式打开。
 - **窗口内不新开窗口**：`window.open` 一律被拒；非 DSH 同源的 http(s) 链接交给系统浏览器（包括账房网站 8790 自己的链接）。
 - **账房服务的环境**：从 Finder 启动时服务继承不到 shell 里的 `AI_LEDGER_LLM_API_KEY` 等变量，会以 offline 模式运行；嵌入模式下对话走 DSH，不依赖服务端的 LLM 配置。
-- **只适配了 macOS**（日志路径、`.command`、红绿灯）；Windows / Linux 未处理。
+- **只适配了 macOS**（日志路径、`AI账房.command`、红绿灯）；Windows / Linux 未处理。

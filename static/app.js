@@ -1805,6 +1805,10 @@ async function viewSettings(root){
   const acctGroups = cats.map(([k,label]) => { const list = (S.boot.accounts || []).filter(a => a.category === k); return '<details class="fold mt8"><summary>' + label + ' · ' + list.length + ' 个</summary><div class="table-wrap mt8"><table class="table"><thead><tr><th>代码</th><th>名称</th><th>方向</th><th>启用</th></tr></thead><tbody>' + list.map(a => '<tr><td class="mono">' + esc(a.code) + '</td><td>' + esc(a.name) + '</td><td>' + (a.normal_balance === 'debit' ? '借' : '贷') + '</td><td>' + (a.is_active ? '✓' : '—') + '</td></tr>').join('') + '</tbody></table></div></details>'; }).join('');
   const evHtml = (ev.events || []).map(e => '<div class="kv"><span class="tiny">' + esc(e.at) + ' · ' + esc(e.actor) + ' · ' + esc(e.action) + ' · ' + esc(e.entity) + ' ' + esc(e.entity_id) + '</span><span class="mono tiny">' + esc((e.hash || '').slice(0,10)) + '</span></div>').join('');
   const evalCard = '<div class="card"><h3 class="h3">评测</h3><div class="tiny">检查账房回答与分类是否准确；模型评测最长约 1 分钟。</div><div class="row mt12"><button class="btn" data-act="eval-run">运行 100 条 AI 评测（离线规则）</button><button class="btn" data-act="eval-llm-run">用模型跑 21 条分类评测</button><span id="eval-result" class="tiny"></span><span id="eval-llm-result" class="tiny"></span></div></div>';
+  const policies = pol.policies || [];
+  const policyCard = '<details class="fold card settings-policy mt12"><summary>政策库（' + policies.length + ' 条 · 财税法规原文与适用口径）</summary><div class="settings-policy-body mt12">' +
+    policies.map(p => '<div class="policy-item"><div class="p-title">' + esc(p.doc_no) + '</div><div class="p-body">' + esc(p.title) + '<br>' + esc(p.summary) + '<br><span class="tiny">生效 ' + esc(p.effective_from) + ' → ' + esc(p.effective_to || '长期') + ' · 最后核对 ' + esc(p.last_checked_at) + ' · <a href="' + esc(p.url) + '" target="_blank" rel="noreferrer">官方原文 ↗</a></span></div></div>').join('') +
+  '</div></details>';
   const advanced = '<details class="fold card settings-advanced mt16"><summary>高级设置（连接 / 评测 / 科目表 / 审计日志）</summary><div class="settings-advanced-body mt12">' +
       DshChat.settingsCard() +
       '<div class="card"><h3 class="h3">科目表（66 个标准科目 + 二级明细）</h3>' + acctGroups + '</div>' +
@@ -1812,8 +1816,12 @@ async function viewSettings(root){
       '<div class="card"><h3 class="h3">审计日志 <span class="badge ' + (ev.chain_ok ? 'jade' : 'red') + '">' + (ev.chain_ok ? '哈希链完整' : '哈希链断裂') + '</span></h3>' + evHtml + '</div>' +
     '</div></details>';
   root.innerHTML = '<h1 class="h1">设置</h1>' +
-    '<div class="tiny settings-basic-hint">基础设置 · 公司档案、政策库、备份 / 恢复 / 导出</div>' +
+    '<div class="tiny settings-basic-hint">基础设置 · 记账模式、备份 / 恢复 / 导出、公司档案</div>' +
     '<div class="grid-2"><div>' +
+    ((window.Takeover && window.Takeover.settingsCardHtml) ? window.Takeover.settingsCardHtml(c) : '') +
+    backupCard +
+    aiCard +
+  '</div><div>' +
     '<div class="card"><h3 class="h3">公司档案</h3>' +
       '<div class="kv"><span>名称</span><span class="v">' + esc(c.name) + '</span></div>' +
       '<div class="kv"><span>统一社会信用代码</span><span class="v mono">' + esc(c.tax_no) + '</span></div>' +
@@ -1823,12 +1831,7 @@ async function viewSettings(root){
       '<div class="kv"><span>社保单位编号</span><span class="v">' + esc(c.social_unit || '—') + '</span></div>' +
       '<div class="kv"><span>从业人数 / 会计年度</span><span class="v">' + (c.employee_count || 1) + ' 人 · ' + c.fiscal_year + '</span></div>' +
     '</div>' +
-    ((window.Takeover && window.Takeover.settingsCardHtml) ? window.Takeover.settingsCardHtml(c) : '') +
-    aiCard +
-  '</div><div>' +
-    '<div class="card"><h3 class="h3">政策库（' + (pol.policies || []).length + ' 条）</h3>' + (pol.policies || []).map(p => '<div class="policy-item"><div class="p-title">' + esc(p.doc_no) + '</div><div class="p-body">' + esc(p.title) + '<br>' + esc(p.summary) + '<br><span class="tiny">生效 ' + esc(p.effective_from) + ' → ' + esc(p.effective_to || '长期') + ' · 最后核对 ' + esc(p.last_checked_at) + ' · <a href="' + esc(p.url) + '" target="_blank" rel="noreferrer">官方原文 ↗</a></span></div></div>').join('') + '</div>' +
-    backupCard +
-  '</div></div>' + advanced;
+  '</div></div>' + advanced + policyCard;
 }
 
 /* ───────────────────────── 提案卡 ───────────────────────── */
