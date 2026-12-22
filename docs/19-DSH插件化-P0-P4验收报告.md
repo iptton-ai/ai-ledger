@@ -106,10 +106,12 @@
 
 源 `~/.dsh/storages/opc-tax/state.json` 迁移前后 sha256 不变；迁移前备份在 `var/migration-backup/20261222-184226/`。
 
-## 5. 实机切换（desktop profile）
+## 5. 实机切换（desktop profile）与真实数据迁移
 
-- 安装：`plugin_manager install_bundle` → `dsh-ai-ledger`（link 到仓库 `dsh-bundle/`）；`dsh-opc-tax` 禁用（`state.json` + `files/` 保留）。
-- 当前 DSH 桌面实例：左栏「账房」→ 全站页面（`?shell=dsh`，无「问 AI」导航，提示在 DSH 会话提问）；28 个 `ai_ledger_*` 工具可用。
+- **真实数据已迁移**（先备份 `var/backup-20261222-190725/`，迁移前自动备份 `var/migration-backup/20261222-190738/`）：dry-run 将新增 packets=6 / receipts=8 / flows=2 / reconciliations=3 / obligations=1；首次执行新增 20 条（跳过 12）；二次执行新增 0（跳过 32）。真实库现在 `tax_packets=8`、`receipts=8`、`flows=2`、`tax_reconciliations=3`、`tax_obligations=85`、`documents=7`、`document_blobs=7`；三表不变（资产 75,574.80 / 负债 29,490.84 / 权益 46,083.96 / 净利 −55,285.65 / 试算 402,606.79）。
+- **8790 内核已用新 release 二进制重启**（旧进程 PID 38221 → 新进程 PID 63917；`/api/health` 返回 `shell=standalone`、`version=0.1.0`、`vouchers=99`）。
+- **插件已装进 desktop profile**：`plugin_manager install_bundle`（target=`ai-ledger/dsh-bundle`）→ `application: applied`；`set_bundle dsh-opc-tax enabled:false` → `application: applied`（其 `~/.dsh/storages/opc-tax/` 保留）。`~/.dsh/profiles/desktop/package.json` 的 bundles 含 `dsh-ai-ledger`。
+- **实机验证**：`ai_ledger_status`（2026-12）返回真实账套（凭证 99 张、试算平衡）；`ai_ledger_tax_reconciliation`（list，2026-11）返回迁移来的「增值税 83.61 / 代账 0 / 差异 83.61」；`cordis_inspect` Client `Slots.listSubTree(root=main)` 的 occupants 含 `ai-ledger`（active:true）。
 - 同一台机器上 DSH 插件与 Electron 桌面版共用内核/数据：先启动者占端口，后者 health 复用；只由拉起者负责退出清理。
 
 ## 6. 已知限制 / 遗留（不阻塞本期验收）

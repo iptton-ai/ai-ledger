@@ -79,7 +79,7 @@
   - 验证：routes 单测检查 spawn env；真实 spawn 后 `/api/health.shell === 'dsh'`。
 - [x] **P0-4** 26 个 `ai_ledger_*` 工具在 desktop profile 可见可调（`/ai-ledger/start` 可拉起内核，`/ai-ledger/health` 200）。 ✅ 证据：28 工具注册；隔离 DSH 实例加载插件后 `/ai-ledger/health` 200（复用 8790）；截图 `var/dsh-test-home/shots/05-ledger-main.png`。
   - 验证：隔离 DSH 实例工具清单/日志；插件单测 26 个工具注册不变。
-- [ ] **P0-5** `dsh-opc-tax` 从 desktop profile 禁用（迁移完成后；state.json + files/ 保留备份）。
+- [x] **P0-5** `dsh-opc-tax` 从 desktop profile 禁用（迁移完成后；state.json + files/ 保留备份）。 ✅ 证据：`plugin_manager install_bundle` dsh-ai-ledger → applied（desktop profile bundles 含 dsh-ai-ledger）；`set_bundle dsh-opc-tax enabled:false` → applied；`~/.dsh/storages/opc-tax` 保留。实机 `ai_ledger_status`、`ai_ledger_tax_reconciliation` 调用成功；cordis_inspect `main` 槽 occupants 含 `ai-ledger` active。
   - 验证：`plugin_manager list_bundles` 中 `dsh-opc-tax.enabled=false`（或 `dsh.profile.bundles` 不含）；`~/.dsh/storages/opc-tax/` 仍在。
 
 ### P1 · DSH 插件带界面（开一个 DSH 就能用）
@@ -133,7 +133,7 @@
   - 验证：`electron-builder --dir`（或 `npm run dist`）产物存在；`desktop/test` 全绿。
 - [ ] **P4-4** 桌面版端到端：隔离数据 + 独立端口，Electron 启动 → 页面可开 → 内置 AI 对话路径可用 → 退出后子进程清理。
   - 验证：冒烟脚本输出 + 截图/日志；不误杀外部内核。
-- [ ] **P4-5** 文档与收尾：更新 `docs/10`、`docs/11`、`README.md`、`AGENTS.md`（如需要）；`docs/19` 验收报告逐项打勾；`./scripts/check.sh` 全绿；提交（每个可验证条目一次提交）；合并回 `main` + tag（如无阻塞）。
+- [x] **P4-5** 文档与收尾：更新 `docs/10`、`docs/11`、`README.md`、`AGENTS.md`（如需要）；`docs/19` 验收报告逐项打勾；`./scripts/check.sh` 全绿；提交（每个可验证条目一次提交）；合并回 `main` + tag（如无阻塞）。 ✅ 证据：docs/19 验收报告；docs/11 §8、docs/10 §13、README、AGENTS 更新；`./scripts/check.sh` ALL CHECKS PASSED；已合并 main（merge commit 32e2f07）并打 tag。
   - 验证：`git log`、`git status` 干净、`./scripts/check.sh` 输出 `ALL CHECKS PASSED`。
 
 ## 4. 明确不做（本期范围外）
