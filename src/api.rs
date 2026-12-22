@@ -16,7 +16,9 @@ use crate::policy;
 use crate::prompt;
 use crate::proposal;
 use crate::proposal::NewProposalInput;
+use crate::reconcile;
 use crate::service;
+use crate::settlement;
 use crate::takeover;
 use crate::tax;
 use crate::tenant::{CreateCompanyInput, TenantContext, UpdateCompanyInput};
@@ -29,7 +31,7 @@ use axum::http::{HeaderValue, Method};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -299,6 +301,11 @@ fn build_inner_router(state: AppState) -> Router {
         .route("/api/statements", get(statements))
         .route("/api/account-ledger", get(account_ledger))
         .route("/api/tax/summary", get(tax_summary))
+        .route("/api/tax/reconciliations", get(tax_reconciliations).post(tax_reconciliation_save))
+        .route("/api/tax/reconciliations/{id}", delete(tax_reconciliation_delete))
+        .route("/api/settlements", get(settlements_list).post(settlement_add))
+        .route("/api/settlements/import", post(settlement_import))
+        .route("/api/settlements/{id}", delete(settlement_delete))
         .route("/api/close/checklist", get(close_checklist))
         .route("/api/close", post(close_period))
         .route("/api/close/year-end", post(close_year_end))
@@ -330,10 +337,13 @@ fn build_inner_router(state: AppState) -> Router {
         .route("/api/invoices/{id}/verification-task", get(invoice_verification_task))
         .route("/api/invoices/{id}/ignore", post(invoice_ignore))
         .route("/api/tax/packets", get(tax_packets).post(tax_packet_generate))
+        .route("/api/tax/packets/import", post(tax_packet_import))
         .route("/api/tax/packets/{id}", get(tax_packet_detail))
         .route("/api/tax/packets/{id}/submit", post(tax_packet_submit))
         .route("/api/tax/packets/{id}/receipt", post(tax_packet_receipt))
-        .route("/api/receipts", get(receipts_list))
+        .route("/api/receipts", get(receipts_list).post(receipt_create))
+        .route("/api/receipts/{id}", put(receipt_update).delete(receipt_delete))
+        .route("/api/receipts/{id}/file", get(receipt_file).post(receipt_file_upload))
         .route("/api/flows", get(flows_list).post(flow_save))
         .route("/api/flows/{system}", get(flow_detail).delete(flow_delete))
         .route("/api/assets", get(assets_list).post(asset_add))
@@ -520,6 +530,148 @@ async fn tax_summary(State(st): State<AppState>, Tenant(tenant): Tenant, Query(q
     Ok(Json(service::tax_summary(&conn, &period, special, unissued)?))
 }
 
+async fn tax_reconciliations(State(_st): State<AppState>, Tenant(tenant): Tenant, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
+    let conn = lock_tenant(&tenant);
+    let list = reconcile::list(&conn, qp(&q, "period").as_deref())?;
+    Ok(Json(json!({"reconciliations": list})))
+}
+
+async fn tax_reconciliation_save(State(_st): State<AppState>, Tenant(tenant): Tenant, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let conn = lock_tenant(&tenant);
+    let r = reconcile::save(&conn, &body, "user")?;
+    Ok(Json(json!({"ok": true, "reconciliation": r})))
+}
+
+async fn tax_reconciliation_delete(State(_st): State<AppState>, Tenant(tenant): Tenant, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let conn = lock_tenant(&tenant);
+    reconcile::delete(&conn, &id)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn tax_packet_import(State(_st): State<AppState>, Tenant(tenant): Tenant, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let conn = lock_tenant(&tenant);
+    let id = body["id"].as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 id"))?;
+    let obligation_id = body["obligation_id"].as_str().filter(|s| !s.is_empty());
+    if taxpacket::get_packet(&conn, id)?.is_some() {
+        return Ok(Json(json!({"ok": true, "created": false, "skipped": true, "id": id})));
+    }
+    if let Some(oid) = obligation_id {
+        let dup: Option<String> = conn.query_row("SELECT id FROM tax_packets WHERE obligation_id = ?1 LIMIT 1", rusqlite::params![oid], |r| r.get(0)).ok();
+        if let Some(existing) = dup {
+            return Ok(Json(json!({"ok": true, "created": false, "skipped": true, "id": existing, "reason": "obligation_has_packet"})));
+        }
+    }
+    let period = body["period"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 period"))?;
+    if ledger::parse_period(period).is_none() { return Err(ApiError::bad("invalid_arguments", "period 格式应为 YYYY-MM")); }
+    let title = body["title"].as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 title"))?;
+    let kind = body["kind"].as_str().filter(|s| !s.is_empty()).unwrap_or("manual");
+    let raw_status = body["status"].as_str().unwrap_or("ready");
+    let status = match raw_status { "ready" | "submitted" | "archived" => raw_status, _ => "ready" };
+    let fields_json = match body.get("fields_json") { Some(Value::String(s)) => s.clone(), Some(v) if !v.is_null() => v.to_string(), _ => "{}".to_string() };
+    let steps_json = match body.get("steps_json") { Some(Value::String(s)) => s.clone(), Some(v) if !v.is_null() => v.to_string(), _ => "[]".to_string() };
+    let checklist_json = match body.get("checklist_json") { Some(Value::String(s)) => s.clone(), Some(v) if !v.is_null() => v.to_string(), _ => "[]".to_string() };
+    let notes = body["notes"].as_str().unwrap_or("");
+    let flow_system = body["flow_system"].as_str().filter(|s| !s.is_empty());
+    let now = db::now();
+    let created_at = body["created_at"].as_str().filter(|s| !s.is_empty()).unwrap_or(&now);
+    let updated_at = body["updated_at"].as_str().filter(|s| !s.is_empty()).unwrap_or(&now);
+    let submitted_at = body["submitted_at"].as_str().filter(|s| !s.is_empty());
+    conn.execute(
+        "INSERT INTO tax_packets (id, obligation_id, kind, period, title, status, fields_json, steps_json, checklist_json, notes, flow_system, created_at, updated_at, submitted_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+        rusqlite::params![id, obligation_id, kind, period, title, status, fields_json, steps_json, checklist_json, notes, flow_system, created_at, updated_at, submitted_at],
+    )?;
+    db::append_event(&conn, "user", "packet.import", "tax_packet", id, &json!({"obligation_id": obligation_id, "status": status, "source": body["source"].as_str().unwrap_or("import")}))?;
+    Ok(Json(json!({"ok": true, "created": true, "id": id, "packet": taxpacket::get_packet(&conn, id)?})))
+}
+
+async fn receipt_create(State(_st): State<AppState>, Tenant(tenant): Tenant, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let conn = lock_tenant(&tenant);
+    let id_in = body["id"].as_str().filter(|s| !s.trim().is_empty());
+    if let Some(id) = id_in {
+        if let Some(existing) = taxpacket::get_receipt(&conn, id)? {
+            return Ok(Json(json!({"ok": true, "created": false, "receipt": existing})));
+        }
+    }
+    let rid = id_in.map(|s| s.to_string()).unwrap_or_else(|| format!("rcp_{}", &uuid::Uuid::new_v4().simple().to_string()[..10]));
+    let name = body["name"].as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| ApiError::bad("invalid_arguments", "缺少 name"))?;
+    let packet_id = body["packet_id"].as_str().filter(|s| !s.is_empty());
+    let obligation_id = body["obligation_id"].as_str().filter(|s| !s.is_empty());
+    let receipt_no = body["receipt_no"].as_str().unwrap_or("");
+    let amount_cents = body["amount_cents"].as_i64().unwrap_or(0);
+    let paid_at = body["paid_at"].as_str().filter(|s| !s.is_empty()).map(|s| s.to_string()).unwrap_or_else(db::today);
+    let note = body["note"].as_str().unwrap_or("");
+    let ts = db::now();
+    conn.execute(
+        "INSERT INTO receipts (id, packet_id, obligation_id, name, receipt_no, amount_cents, paid_at, note, doc_id, sha256, filename, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,NULL,NULL,NULL,?9)",
+        rusqlite::params![rid, packet_id, obligation_id, name, receipt_no, amount_cents, paid_at, note, ts],
+    )?;
+    let mut receipt = taxpacket::get_receipt(&conn, &rid)?.ok_or_else(|| ApiError::not_found("receipt_not_found", "回执不存在"))?;
+    if let Some(b64) = body["file_base64"].as_str().filter(|s| !s.trim().is_empty()) {
+        let bytes = b64_field(&body, "file_base64")?;
+        let filename = body["filename"].as_str().unwrap_or("receipt.bin");
+        let mime = body["mime"].as_str().unwrap_or("application/octet-stream");
+        receipt = taxpacket::set_receipt_file(&conn, &rid, &bytes, filename, mime, "user")?;
+    }
+    db::append_event(&conn, "user", "receipt.import", "receipt", &rid, &json!({"packet_id": packet_id, "obligation_id": obligation_id, "name": name, "source": body["source"].as_str().unwrap_or("import")}))?;
+    Ok(Json(json!({"ok": true, "created": true, "receipt": receipt})))
+}
+
+async fn receipt_update(State(_st): State<AppState>, Tenant(tenant): Tenant, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let conn = lock_tenant(&tenant);
+    let receipt = taxpacket::update_receipt(&conn, &id, &body, "user")?;
+    Ok(Json(json!({"ok": true, "receipt": receipt})))
+}
+
+async fn receipt_delete(State(_st): State<AppState>, Tenant(tenant): Tenant, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let conn = lock_tenant(&tenant);
+    taxpacket::delete_receipt(&conn, &id)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn receipt_file_upload(State(_st): State<AppState>, Tenant(tenant): Tenant, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let conn = lock_tenant(&tenant);
+    let bytes = b64_field(&body, "file_base64")?;
+    let filename = body["filename"].as_str().unwrap_or("receipt.bin");
+    let mime = body["mime"].as_str().unwrap_or("application/octet-stream");
+    let receipt = taxpacket::set_receipt_file(&conn, &id, &bytes, filename, mime, "user")?;
+    Ok(Json(json!({"ok": true, "receipt": receipt})))
+}
+
+async fn receipt_file(State(_st): State<AppState>, Tenant(tenant): Tenant, Path(id): Path<String>) -> ApiResult<Response> {
+    let conn = lock_tenant(&tenant);
+    let (filename, mime, bytes) = taxpacket::get_receipt_file(&conn, &id)?.ok_or_else(|| ApiError::not_found("file_not_found", "回执没有附件"))?;
+    let mut resp = Response::new(axum::body::Body::from(bytes));
+    if let Ok(v) = HeaderValue::from_str(&mime) { resp.headers_mut().insert(axum::http::header::CONTENT_TYPE, v); }
+    let disp = format!("inline; filename*=UTF-8''{}", urlencoding(&filename));
+    if let Ok(v) = HeaderValue::from_str(&disp) { resp.headers_mut().insert(axum::http::header::CONTENT_DISPOSITION, v); }
+    Ok(resp)
+}
+
+async fn settlements_list(State(_st): State<AppState>, Tenant(tenant): Tenant, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
+    let conn = lock_tenant(&tenant);
+    let list = settlement::list(&conn, qp(&q, "period").as_deref())?;
+    Ok(Json(json!({"settlements": list})))
+}
+
+async fn settlement_add(State(_st): State<AppState>, Tenant(tenant): Tenant, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let conn = lock_tenant(&tenant);
+    let s = settlement::add(&conn, &body, "user")?;
+    Ok(Json(json!({"ok": true, "settlement": s})))
+}
+
+async fn settlement_import(State(_st): State<AppState>, Tenant(tenant): Tenant, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let conn = lock_tenant(&tenant);
+    let format = body["format"].as_str().unwrap_or("csv");
+    let text = body["text"].as_str().unwrap_or("");
+    Ok(Json(settlement::import(&conn, format, text, "user")?))
+}
+
+async fn settlement_delete(State(_st): State<AppState>, Tenant(tenant): Tenant, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let conn = lock_tenant(&tenant);
+    settlement::delete(&conn, &id)?;
+    Ok(Json(json!({"ok": true})))
+}
+
 async fn close_checklist(State(st): State<AppState>, Tenant(tenant): Tenant, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {    let conn = lock_tenant(&tenant);
     let period = require_period(qp(&q, "period"))?;
     Ok(Json(service::checklist(&conn, &period)?))
@@ -685,7 +837,7 @@ async fn obligation_import_missing(State(_st): State<AppState>, Tenant(tenant): 
     let evidence = body["evidence"].as_str().unwrap_or("");
     let priority = body["priority"].as_str().filter(|s| !s.is_empty()).unwrap_or("P1");
     let raw_status = body["status"].as_str().unwrap_or("pending");
-    let status = if takeover::is_valid_status(raw_status) { takeover::normalize_status(raw_status) } else { "pending".to_string() };
+    let status = if takeover::is_valid_status(raw_status) { takeover::normalize_status(raw_status).to_string() } else { "pending".to_string() };
     let note = body["note"].as_str().unwrap_or("");
     let (ps, pe) = crate::tax::derive_period_months(id, code, kind, period, due_at);
     conn.execute(

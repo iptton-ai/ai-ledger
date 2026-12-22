@@ -25,6 +25,8 @@ pub struct ReceiptInput {
 #[derive(Deserialize, Clone, Debug, Default)]
 pub struct FlowInput {
     pub system: String,
+    #[serde(default)] pub id: Option<String>,
+    #[serde(default)] pub updated_at: Option<String>,
     #[serde(default)] pub name: Option<String>,
     #[serde(default)] pub url: Option<String>,
     #[serde(default)] pub script: Option<String>,
@@ -32,6 +34,41 @@ pub struct FlowInput {
 }
 
 fn short(prefix: &str) -> String { format!("{}_{}", prefix, &uuid::Uuid::new_v4().simple().to_string()[..10]) }
+
+/// 回执附件大小上限：8MB（与 /api/receipts/{id}/file 契约一致）。
+pub const MAX_RECEIPT_FILE_BYTES: usize = 8 * 1024 * 1024;
+
+/// 建回执字节表（幂等）。lead 在 DB 初始化处调用；各回执文件读写函数内部也会兜底调用。
+pub fn ensure_schema(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS document_blobs (
+            doc_id TEXT PRIMARY KEY,
+            bytes BLOB NOT NULL,
+            created_at TEXT NOT NULL
+        );",
+    )?;
+    Ok(())
+}
+
+/// 按 sha256 去重写 documents，并同步写 document_blobs（同 doc_id 覆盖字节）。返回 (doc_id, sha256)。
+fn store_document_bytes(conn: &Connection, bytes: &[u8], filename: &str, mime: &str, kind: &str, source: &str, meta: &Value) -> Result<(String, String)> {
+    use sha2::{Digest, Sha256};
+    let digest = hex::encode(Sha256::digest(bytes));
+    let ts = now();
+    let existing: Option<String> = conn.query_row("SELECT id FROM documents WHERE sha256 = ?1", params![digest], |r| r.get(0)).optional()?;
+    let doc_id = match existing {
+        Some(d) => d,
+        None => {
+            let d = short("doc");
+            conn.execute("INSERT INTO documents (id, sha256, filename, mime, kind, size_bytes, uploaded_at, source, meta_json) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                params![d, digest, filename, mime, kind, bytes.len() as i64, ts, source, meta.to_string()])?;
+            d
+        }
+    };
+    conn.execute("INSERT INTO document_blobs (doc_id, bytes, created_at) VALUES (?1,?2,?3) ON CONFLICT(doc_id) DO UPDATE SET bytes = excluded.bytes",
+        params![doc_id, bytes, ts])?;
+    Ok((doc_id, digest))
+}
 
 fn packet_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let fields: String = r.get(5)?; let steps: String = r.get(6)?; let checklist: String = r.get(7)?;
@@ -223,6 +260,7 @@ pub fn submit_packet(conn: &mut Connection, packet_id: &str, actor: &str) -> Res
 }
 
 pub fn archive_receipt(conn: &mut Connection, packet_id: &str, input: ReceiptInput, actor: &str) -> Result<Value> {
+    ensure_schema(conn)?;
     let p = get_packet(conn, packet_id)?.ok_or_else(|| anyhow!("packet_not_found: 申报包不存在"))?;
     if p["status"].as_str() == Some("archived") { bail!("invalid_state: 该申报包已归档回执"); }
     let name = input.name.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| format!("{} 回执", p["title"].as_str().unwrap_or("")));
@@ -232,20 +270,11 @@ pub fn archive_receipt(conn: &mut Connection, packet_id: &str, input: ReceiptInp
     let mut filename: Option<String> = None;
     if let Some(b64) = input.file_base64.as_ref().filter(|s| !s.trim().is_empty()) {
         let data = base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|e| anyhow!("invalid_arguments: 回执文件 base64 解码失败 {}", e))?;
-        use sha2::{Digest, Sha256};
-        let digest = hex::encode(Sha256::digest(&data));
-        let fname = input.filename.clone().unwrap_or_else(|| format!("{}.bin", packet_id));
-        let mime = input.mime.clone().unwrap_or_else(|| "application/octet-stream".into());
-        let existing: Option<String> = conn.query_row("SELECT id FROM documents WHERE sha256 = ?1", params![digest], |r| r.get(0)).optional()?;
-        let did = match existing {
-            Some(d) => d,
-            None => {
-                let d = short("doc");
-                conn.execute("INSERT INTO documents (id, sha256, filename, mime, kind, size_bytes, uploaded_at, source, meta_json) VALUES (?1,?2,?3,?4,'receipt',?5,?6,'receipt',?7)",
-                    params![d, digest, fname, mime, data.len() as i64, ts, json!({"packet_id": packet_id, "obligation_id": p["obligation_id"]}).to_string()])?;
-                d
-            }
-        };
+        if data.is_empty() { bail!("invalid_arguments: 回执文件内容为空"); }
+        if data.len() > MAX_RECEIPT_FILE_BYTES { bail!("invalid_arguments: 回执文件超过 8MB 上限"); }
+        let fname = input.filename.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| format!("{}.bin", packet_id));
+        let mime = input.mime.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "application/octet-stream".into());
+        let (did, digest) = store_document_bytes(conn, &data, &fname, &mime, "receipt", "receipt", &json!({"packet_id": packet_id, "obligation_id": p["obligation_id"]}))?;
         doc_id = Some(did); sha = Some(digest); filename = Some(fname);
     }
     let rid = short("rcp");
@@ -263,7 +292,8 @@ pub fn archive_receipt(conn: &mut Connection, packet_id: &str, input: ReceiptInp
 }
 
 pub fn get_receipt(conn: &Connection, id: &str) -> Result<Option<Value>> {
-    let mut stmt = conn.prepare("SELECT id, packet_id, obligation_id, name, receipt_no, amount_cents, paid_at, note, doc_id, sha256, filename, created_at FROM receipts WHERE id = ?1")?;
+    ensure_schema(conn)?;
+    let mut stmt = conn.prepare("SELECT id, packet_id, obligation_id, name, receipt_no, amount_cents, paid_at, note, doc_id, sha256, filename, created_at, EXISTS(SELECT 1 FROM document_blobs b WHERE b.doc_id = receipts.doc_id) FROM receipts WHERE id = ?1")?;
     let mut rows = stmt.query_map(params![id], receipt_json)?;
     Ok(rows.next().and_then(|r| r.ok()))
 }
@@ -274,14 +304,16 @@ fn receipt_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         "name": r.get::<_, String>(3)?, "receipt_no": r.get::<_, String>(4)?, "amount_cents": r.get::<_, i64>(5)?,
         "paid_at": r.get::<_, Option<String>>(6)?, "note": r.get::<_, String>(7)?, "doc_id": r.get::<_, Option<String>>(8)?,
         "sha256": r.get::<_, Option<String>>(9)?, "filename": r.get::<_, Option<String>>(10)?, "created_at": r.get::<_, String>(11)?,
+        "has_file": r.get::<_, i64>(12)? != 0,
     }))
 }
 
 pub fn list_receipts(conn: &Connection, obligation_id: Option<&str>) -> Result<Vec<Value>> {
+    ensure_schema(conn)?;
     let mut out = Vec::new();
     let sql = match obligation_id {
-        Some(_) => "SELECT id, packet_id, obligation_id, name, receipt_no, amount_cents, paid_at, note, doc_id, sha256, filename, created_at FROM receipts WHERE obligation_id = ?1 ORDER BY created_at DESC",
-        None => "SELECT id, packet_id, obligation_id, name, receipt_no, amount_cents, paid_at, note, doc_id, sha256, filename, created_at FROM receipts ORDER BY created_at DESC LIMIT 200",
+        Some(_) => "SELECT id, packet_id, obligation_id, name, receipt_no, amount_cents, paid_at, note, doc_id, sha256, filename, created_at, EXISTS(SELECT 1 FROM document_blobs b WHERE b.doc_id = receipts.doc_id) FROM receipts WHERE obligation_id = ?1 ORDER BY created_at DESC",
+        None => "SELECT id, packet_id, obligation_id, name, receipt_no, amount_cents, paid_at, note, doc_id, sha256, filename, created_at, EXISTS(SELECT 1 FROM document_blobs b WHERE b.doc_id = receipts.doc_id) FROM receipts ORDER BY created_at DESC LIMIT 200",
     };
     let mut stmt = conn.prepare(sql)?;
     if let Some(oid) = obligation_id {
@@ -290,6 +322,143 @@ pub fn list_receipts(conn: &Connection, obligation_id: Option<&str>) -> Result<V
         for r in stmt.query_map([], receipt_json)? { out.push(r?); }
     }
     Ok(out)
+}
+
+/// 局部更新回执元数据：body 可含 name / receipt_no / amount_cents / paid_at / note（缺省字段保持不变）。
+/// paid_at 传 null 或 "" 表示清空；非空必须为 YYYY-MM-DD。写 events 审计。
+pub fn update_receipt(conn: &Connection, id: &str, input: &Value, actor: &str) -> Result<Value> {
+    let existing = get_receipt(conn, id)?.ok_or_else(|| anyhow!("receipt_not_found: 回执不存在"))?;
+    if !input.is_object() { bail!("invalid_arguments: 请求体必须为 JSON 对象"); }
+    let mut name = existing["name"].as_str().unwrap_or("").to_string();
+    let mut receipt_no = existing["receipt_no"].as_str().unwrap_or("").to_string();
+    let mut amount_cents = existing["amount_cents"].as_i64().unwrap_or(0);
+    let mut paid_at: Option<String> = existing["paid_at"].as_str().map(|s| s.to_string());
+    let mut note = existing["note"].as_str().unwrap_or("").to_string();
+    let mut changed: Vec<&str> = Vec::new();
+    if let Some(v) = input.get("name") {
+        let s = v.as_str().ok_or_else(|| anyhow!("invalid_arguments: name 必须为字符串"))?.trim().to_string();
+        if s.is_empty() { bail!("invalid_arguments: name 不能为空"); }
+        name = s; changed.push("name");
+    }
+    if let Some(v) = input.get("receipt_no") {
+        receipt_no = v.as_str().ok_or_else(|| anyhow!("invalid_arguments: receipt_no 必须为字符串"))?.trim().to_string();
+        changed.push("receipt_no");
+    }
+    if let Some(v) = input.get("amount_cents") {
+        if v.is_null() {
+            amount_cents = 0;
+        } else {
+            let a = v.as_i64().ok_or_else(|| anyhow!("invalid_arguments: amount_cents 必须为整数分"))?;
+            if a < 0 { bail!("invalid_arguments: amount_cents 不能为负"); }
+            amount_cents = a;
+        }
+        changed.push("amount_cents");
+    }
+    if let Some(v) = input.get("paid_at") {
+        match v {
+            Value::Null => { paid_at = None; }
+            Value::String(s) if s.trim().is_empty() => { paid_at = None; }
+            Value::String(s) => {
+                let t = s.trim();
+                let strict_date = t.len() == 10
+                    && t.is_ascii()
+                    && t.as_bytes()[4] == b'-'
+                    && t.as_bytes()[7] == b'-'
+                    && chrono::NaiveDate::parse_from_str(t, "%Y-%m-%d").is_ok();
+                if !strict_date {
+                    bail!("invalid_arguments: paid_at 格式应为 YYYY-MM-DD");
+                }
+                paid_at = Some(t.to_string());
+            }
+            _ => bail!("invalid_arguments: paid_at 必须为 YYYY-MM-DD 字符串"),
+        }
+        changed.push("paid_at");
+    }
+    if let Some(v) = input.get("note") {
+        note = match v { Value::Null => String::new(), Value::String(s) => s.clone(), _ => bail!("invalid_arguments: note 必须为字符串") };
+        changed.push("note");
+    }
+    if changed.is_empty() { return Ok(existing); }
+    conn.execute("UPDATE receipts SET name = ?1, receipt_no = ?2, amount_cents = ?3, paid_at = ?4, note = ?5 WHERE id = ?6",
+        params![name, receipt_no, amount_cents, paid_at, note, id])?;
+    append_event(conn, actor, "receipt.update", "receipt", id, &json!({
+        "fields": changed, "name": name, "receipt_no": receipt_no, "amount_cents": amount_cents, "paid_at": paid_at, "note": note
+    }))?;
+    get_receipt(conn, id)?.ok_or_else(|| anyhow!("receipt_not_found: 回执不存在"))
+}
+
+/// 清理不再被引用的回执文档与字节：仅当没有其他回执引用、kind='receipt'、且没有发票引用时删除。
+/// 返回 (文档是否删除, 字节是否删除)。
+fn cleanup_orphan_receipt_doc(conn: &Connection, doc_id: &str) -> Result<(bool, bool)> {
+    let refs: i64 = conn.query_row("SELECT COUNT(*) FROM receipts WHERE doc_id = ?1", params![doc_id], |r| r.get(0))?;
+    if refs > 0 { return Ok((false, false)); }
+    let kind: Option<String> = conn.query_row("SELECT kind FROM documents WHERE id = ?1", params![doc_id], |r| r.get(0)).optional()?;
+    if kind.is_none() { return Ok((false, false)); }
+    if kind.as_deref() != Some("receipt") { return Ok((false, false)); }
+    let inv_refs: i64 = conn.query_row("SELECT COUNT(*) FROM invoices WHERE doc_id = ?1", params![doc_id], |r| r.get(0)).unwrap_or(0);
+    if inv_refs > 0 { return Ok((false, false)); }
+    let blob_deleted = conn.execute("DELETE FROM document_blobs WHERE doc_id = ?1", params![doc_id])? > 0;
+    let doc_deleted = conn.execute("DELETE FROM documents WHERE id = ?1", params![doc_id])? > 0;
+    Ok((doc_deleted, blob_deleted))
+}
+
+/// 删除回执；文档/字节仅在没有其他回执引用且不是被发票共享时删除。不存在时幂等返回 Ok。
+pub fn delete_receipt(conn: &Connection, id: &str) -> Result<()> {
+    ensure_schema(conn)?;
+    let Some(r) = get_receipt(conn, id)? else { return Ok(()); };
+    let doc_id = r["doc_id"].as_str().map(|s| s.to_string());
+    conn.execute("DELETE FROM receipts WHERE id = ?1", params![id])?;
+    let (doc_deleted, blob_deleted) = match doc_id.as_deref() {
+        Some(did) => cleanup_orphan_receipt_doc(conn, did)?,
+        None => (false, false),
+    };
+    append_event(conn, "user", "receipt.delete", "receipt", id, &json!({
+        "doc_id": doc_id, "doc_deleted": doc_deleted, "blob_deleted": blob_deleted
+    }))?;
+    Ok(())
+}
+
+/// 给回执上传/替换附件：sha256 去重 documents，写 document_blobs；≤8MB（8*1024*1024）。
+/// 返回更新后的回执 JSON（含 has_file）。
+pub fn set_receipt_file(conn: &Connection, id: &str, bytes: &[u8], filename: &str, mime: &str, actor: &str) -> Result<Value> {
+    ensure_schema(conn)?;
+    let receipt = get_receipt(conn, id)?.ok_or_else(|| anyhow!("receipt_not_found: 回执不存在"))?;
+    if bytes.is_empty() { bail!("invalid_arguments: 文件内容为空"); }
+    if bytes.len() > MAX_RECEIPT_FILE_BYTES { bail!("invalid_arguments: 文件超过 8MB 上限"); }
+    let fname = filename.trim();
+    let fname = if fname.is_empty() { format!("{}.bin", id) } else { fname.to_string() };
+    let mime_t = mime.trim();
+    let mime = if mime_t.is_empty() { "application/octet-stream".to_string() } else { mime_t.to_string() };
+    let old_doc_id = receipt["doc_id"].as_str().map(|s| s.to_string());
+    let (doc_id, digest) = store_document_bytes(conn, bytes, &fname, &mime, "receipt", "receipt", &json!({"receipt_id": id, "packet_id": receipt["packet_id"]}))?;
+    conn.execute("UPDATE receipts SET doc_id = ?1, sha256 = ?2, filename = ?3 WHERE id = ?4", params![doc_id, digest, fname, id])?;
+    if let Some(old) = old_doc_id.as_deref() {
+        if old != doc_id {
+            cleanup_orphan_receipt_doc(conn, old)?;
+        }
+    }
+    append_event(conn, actor, "receipt.file", "receipt", id, &json!({
+        "doc_id": doc_id, "sha256": digest, "filename": fname, "mime": mime, "size_bytes": bytes.len()
+    }))?;
+    get_receipt(conn, id)?.ok_or_else(|| anyhow!("receipt_not_found: 回执不存在"))
+}
+
+/// 读取回执附件字节：返回 (filename, mime, bytes)；回执不存在或没有附件时返回 None。
+pub fn get_receipt_file(conn: &Connection, id: &str) -> Result<Option<(String, String, Vec<u8>)>> {
+    ensure_schema(conn)?;
+    let row: Option<(Option<String>, String, String, Vec<u8>)> = conn.query_row(
+        "SELECT r.filename, d.filename, d.mime, b.bytes FROM receipts r JOIN documents d ON d.id = r.doc_id JOIN document_blobs b ON b.doc_id = r.doc_id WHERE r.id = ?1",
+        params![id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    ).optional()?;
+    Ok(row.map(|(rf, df, mime, bytes)| {
+        let fname = rf
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| if df.trim().is_empty() { None } else { Some(df) })
+            .unwrap_or_else(|| format!("{}.bin", id));
+        let mime = if mime.trim().is_empty() { "application/octet-stream".to_string() } else { mime };
+        (fname, mime, bytes)
+    }))
 }
 
 // ───────────────────────────── ego-browser 任务协议（flow 注册表） ─────────────────────────────
@@ -318,6 +487,9 @@ pub fn save_flow(conn: &Connection, input: FlowInput) -> Result<Value> {
     let system = input.system.trim().to_string();
     if system.is_empty() { bail!("invalid_arguments: system 必填"); }
     let name = input.name.unwrap_or_else(|| system.clone());
+    // 迁移可保留原 id / updated_at（仅新建时生效；已存在 system 的 upsert 保持原 id 并刷新 updated_at）。
+    let input_id = input.id.as_deref().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let input_updated_at = input.updated_at.as_deref().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let existing: Option<String> = conn.query_row("SELECT id FROM flows WHERE system = ?1", params![system], |r| r.get(0)).optional()?;
     let ts = now();
     match existing {
@@ -326,9 +498,19 @@ pub fn save_flow(conn: &Connection, input: FlowInput) -> Result<Value> {
                 params![name, input.url.unwrap_or_default(), input.script.unwrap_or_default(), input.note.unwrap_or_default(), ts, id])?;
         }
         None => {
-            let id = short("flow");
+            let id = match input_id {
+                Some(id) => {
+                    let taken: Option<String> = conn.query_row("SELECT system FROM flows WHERE id = ?1", params![id], |r| r.get(0)).optional()?;
+                    if let Some(other) = taken {
+                        bail!("invalid_arguments: flow id 已被 system={} 占用", other);
+                    }
+                    id
+                }
+                None => short("flow"),
+            };
+            let updated_at = input_updated_at.unwrap_or_else(|| ts.clone());
             conn.execute("INSERT INTO flows (id, system, name, url, script, note, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-                params![id, system, name, input.url.unwrap_or_default(), input.script.unwrap_or_default(), input.note.unwrap_or_default(), ts])?;
+                params![id, system, name, input.url.unwrap_or_default(), input.script.unwrap_or_default(), input.note.unwrap_or_default(), updated_at])?;
         }
     }
     append_event(conn, "user", "flow.save", "flow", &system, &json!({"system": system}))?;

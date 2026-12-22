@@ -308,6 +308,11 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         )?;
     }
 
+    // P3 新表：代账对账 / 跨境结算 / 回执附件字节（幂等 CREATE TABLE IF NOT EXISTS）
+    crate::reconcile::ensure_schema(conn)?;
+    crate::settlement::ensure_schema(conn)?;
+    crate::taxpacket::ensure_schema(conn)?;
+
     Ok(())
 }
 
