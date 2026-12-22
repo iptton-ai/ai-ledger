@@ -23,6 +23,14 @@ CARGO_HOME="$PWD/.cargo-home" cargo run --release
 
 首次启动自动 seed：66 个《小企业会计准则》科目 + 30 个二级明细、12 条政策、95 张迁移凭证、义务日历、1 张演示数电票、1 个待确认提案（华为云 ¥100）。重置演示：停服后删除 `data/ai-ledger.db*` 再启动。**2026-12-18 已清掉 E2E 测试遗留和演示票，当前正式账套只保留 95 张迁移凭证**（删库重置会重新 seed 出演示票/提案，仅供演示与测试）。
 
+## DSH 插件 / 桌面独立版（2026-12-22）
+
+- **DSH 插件 `dsh-ai-ledger`**（`dsh-bundle/`）：Host 28 个 `ai_ledger_*` 工具（只读 + 非过账写，无 confirm）+ `/ai-ledger/start|health`；Client `main` 槽全高 iframe（`?shell=dsh`）+ 侧栏「账房」；`apply` 后自动拉起/复用内核（二进制解析：config > env > 包内 `bin/` > repo `target/release|debug`）；`scripts/package-dsh-plugin.mjs` 可打可分发包。装进 `desktop` profile 后打开 DSH 即可用。
+- **独立桌面版**（`desktop/`）：默认 **standalone**（不依赖 DSH，内置 AI 对话），自带内核与 `static/`；`LEDGER_WITH_DSH=1` 回旧 DSH 路径；`CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --dir` 产出未签名 `.app`（签名/公证留待发版）。
+- **壳模式**：`AI_LEDGER_SHELL=dsh|standalone`（默认 standalone）或 URL `?shell=` 覆盖；`dsh` 模式隐藏「问 AI」导航、对话交给 DSH 会话。
+- **P3 新增能力**：代账对账（税种级）、跨境结算（CSV/JSON 导入 + 入账建议）、回执库（编辑/删除/附件上传预览，`document_blobs`）、义务「怎么做」指引、自动化 flow UI；迁移脚本 `scripts/import_opc_tax_state.mjs`。
+- 计划与验收：[docs/18](docs/18-DSH插件化-P0-P4实施计划.md)、[docs/19](docs/19-DSH插件化-P0-P4验收报告.md)；桥接修订 [docs/11 §8](docs/11-账房App-桥接协议.md)。
+
 ## 已实现
 
 | 模块 | 内容 |
@@ -71,7 +79,7 @@ CARGO_HOME="$PWD/.cargo-home" cargo run --release
 | `scripts/` | build_seed.mjs、gen_eval_cases.py、e2e*.py、parse_bank.py、backup.sh / restore.sh；DSH 接入回归：test_dsh_client.test.mjs（转录模型 / mux）、e2e_dsh.mjs（真实 DSH 走线）、e2e_dsh_ui.py（对话页假帧回归） |
 | `src/dsh.rs` | DSH 同源网关：换 API Cookie、转发一元 RPC、透传 remote.mux WebSocket |
 | `static/dsh.js` | 网站 DSH 客户端：mux、会话存储、转录模型、对话页、审批 / 提问应答 |
-| `desktop/`、`dsh-bundle/` | Electron 薄壳（加载网站 + 交接入口令牌）；DSH bundle（只有 ai_ledger_* 工具，无界面） |
+| `desktop/`、`dsh-bundle/` | Electron 桌面版（默认 standalone：自带内核 + 内置 AI；`LEDGER_WITH_DSH=1` 回旧 DSH 壳）；DSH 插件（Host 28 工具 + Client main 槽页面 + 侧栏「账房」） |
 
 ## 核心数字（与代账一致，差异 0）
 

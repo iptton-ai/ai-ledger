@@ -96,3 +96,16 @@ Electron 专属：网站检测到 `window.aiLedgerApp` 时给 `<html>` 加 `elec
 ## 7. 看完整 DSH Web 界面
 
 `dsh --profile ledger --patch <bundle>/overlays/full-dsh.yml --port 41791 --no-open`，只对这一次启动生效。
+
+
+## 8. 2026-12-22 修订：DSH 插件即壳 + 壳模式 + 桌面 standalone
+
+> 详见 `docs/18`（P0–P4 计划与验收清单）与 `docs/19`（验收报告）。
+
+- **`dsh-ai-ledger` bundle 现在是 Host + Client 完整插件**：不再按 `DSH_PROFILE=ledger` 开关，可装进 `desktop` profile（P0-5 已禁用 `dsh-opc-tax`）。Host 注册 **28 个 `ai_ledger_*` 工具**（新增 `ai_ledger_tax_reconciliation`、`ai_ledger_settlement`，仍无 confirm/过账）+ `/ai-ledger/start`、`/ai-ledger/health`；Client 注册 `main` 槽（全高 iframe → `baseUrl/?shell=dsh`）与 `sidebar.panellist`「账房」。
+- **内核生命周期**：插件 `apply` 后自动 probe `/api/health`；未运行则拉起内核（二进制解析：config `serverCommand` > `AI_LEDGER_SERVER_BIN` > 包内 `bin/ai-ledger-<os>-<arch>` > repo `target/release` > `target/debug`）；已在运行则复用、不杀；卸载只终止自己拉起的子进程；`/ai-ledger/health` 返回 `baseUrl/compatible/minCoreVersion/managed/lastStartError`。
+- **路径配置化**：`serverDir/serverCommand/staticDir/dataDir` 均可 config/env 覆盖，不再写死 `/Users/...`。spawn 注入 `AI_LEDGER_DATA_DIR`、`AI_LEDGER_STATIC_DIR`、`AI_LEDGER_SHELL=dsh`、`AI_LEDGER_PORT`。
+- **壳模式（`AI_LEDGER_SHELL`）**：内核 `/api/health`、`/api/bootstrap` 返回 `shell`（默认 `standalone`）；前端 `?shell=dsh|standalone` 覆盖（同一内核被两个壳共用时各用各的）。`dsh` 模式：隐藏「问 AI」导航、chat 页提示去 DSH 会话提问、不加载 DSH 网关；`standalone` 模式：「问 AI」走内置 `/api/chat` + `/api/conversations`（离线规则或设置页模型 Key），不再要求连接 DSH。`Dsh.connected` 时仍保留旧 DSH 对话优先（旧壳兼容）。
+- **桌面版**：`desktop/` 默认 **standalone**（不拉 DSH、不连网关），拉起/复用内核并加载 `/?shell=standalone`；`LEDGER_WITH_DSH=1` 回旧路径。打包 `extraResources` 带内核二进制、`static/` 与种子 JSON（`desktop/dist/mac-arm64/AI 账房.app`，未签名/未公证）。
+- **数据**：DSH 插件与桌面版同机共用数据目录（源码运行默认 `<repo>/data`；打包后插件默认 `$DSH_HOME/storages/ai-ledger/data`，桌面用 userData/data）；同一端口只跑一个内核，先启动者占用、后启动者 health 复用。
+- **旧网关**（`src/dsh.rs` + `static/dsh.js`）只保留给旧壳/`Dsh.connected` 兼容路径，DSH 插件模式不再依赖它。

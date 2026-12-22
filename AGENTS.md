@@ -45,7 +45,7 @@ python3 scripts/e2e_v11.py          # 需要 8790 运行中
 python3 scripts/e2e_ux_audit.py     # 新手体验验收（见 docs/13）
 ```
 
-**当前基线状态**：`./scripts/check.sh`（含全部 Rust 集成测试、DSH 单测、`dsh-bundle` 31 项、`desktop` 15 项）**100% 绿灯**。绝不允许长期红灯测试留在主干。
+**当前基线状态**：`./scripts/check.sh`（含全部 Rust 集成测试 156 项、DSH 单测、`dsh-bundle` 45 项、`desktop` 23 项、P3/P4 新单测）**100% 绿灯**。绝不允许长期红灯测试留在主干。DSH 插件化（一套内核两个壳：`dsh-ai-ledger` 插件 + 桌面 standalone）的契约与验收见 `docs/18`、`docs/19`、`docs/11 §8`。
 
 ### 防踩坑铁律（提交前必查，详情见 `docs/16-代码审查与防腐化指引.md`）
 
