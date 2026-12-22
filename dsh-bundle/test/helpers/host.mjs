@@ -36,6 +36,7 @@ export function networkError(code = 'ECONNREFUSED') {
 export function mockFetch(t) {
   const calls = []
   const responders = []
+  const persistent = []
   const impl = async (input, init = {}) => {
     const url = new URL(String(input))
     const call = {
@@ -49,7 +50,7 @@ export function mockFetch(t) {
       signal: init.signal,
     }
     calls.push(call)
-    const respond = responders.shift()
+    const respond = responders.shift() ?? persistent[0]
     if (respond === undefined) throw new Error(`unexpected fetch ${call.method} ${call.url}`)
     // Like the real fetch, an already-aborted signal rejects before any I/O.
     if (init.signal && init.signal.aborted) throw init.signal.reason
@@ -62,6 +63,14 @@ export function mockFetch(t) {
     on(respond) {
       if (typeof respond === 'function') responders.push(respond)
       else responders.push(() => respond)
+    },
+    /** Reuse one responder whenever the one-shot queue is empty. */
+    always(respond) {
+      persistent.length = 0
+      if (typeof respond === 'function') persistent.push(respond)
+      else if (respond && typeof respond.clone === 'function') persistent.push(() => respond.clone())
+      else persistent.push(() => respond)
+      return this
     },
     get last() {
       return calls.at(-1)
@@ -76,8 +85,16 @@ export function fakeChild(pid = 4242) {
     pid,
     exitCode: null,
     unrefCalls: 0,
+    killCalls: 0,
+    killSignals: [],
     unref() {
       this.unrefCalls += 1
+    },
+    kill(signal) {
+      this.killCalls += 1
+      this.killSignals.push(signal)
+      this.exitCode = 0
+      return true
     },
     on(event, listener) {
       listeners.set(event, [...(listeners.get(event) || []), listener])
@@ -105,8 +122,11 @@ function mockResponse() {
 
 /**
  * Build a fake ctx and apply the plugin.
- * @param config  plugin row config (baseUrl / serverCommand / serverCwd / timeoutMs)
- * @param deps    { spawn } for the start route
+ * @param config  plugin row config (baseUrl / serverCommand / serverDir / timeoutMs ...)
+ * @param deps    { spawn, env, fetch, onLifecycle }
+ *
+ * Auto-start is off by default here so ordinary tool/route tests never probe
+ * or spawn anything; pass `{ autoStart: true }` in config to exercise it.
  */
 export async function makeHost(config = {}, deps = {}) {
   const routes = []
@@ -131,7 +151,17 @@ export async function makeHost(config = {}, deps = {}) {
       },
     },
   }
-  apply(ctx, config, deps)
+  const baseConfig = config && typeof config === 'object' ? config : {}
+  const mergedConfig = { autoStart: false, ...baseConfig }
+  let lifecycle = null
+  const mergedDeps = {
+    ...deps,
+    onLifecycle(pending) {
+      lifecycle = pending
+      if (typeof deps.onLifecycle === 'function') deps.onLifecycle(pending)
+    },
+  }
+  apply(ctx, mergedConfig, mergedDeps)
   const route = routes[0]
   async function request(method, path, body) {
     const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))])
@@ -147,7 +177,7 @@ export async function makeHost(config = {}, deps = {}) {
     }
     return { status: res.out.status, json, raw: res.out.body, headers: res.out.headers }
   }
-  return { ctx, routes, tools, effects, route, request }
+  return { ctx, routes, tools, effects, route, request, lifecycle }
 }
 
 export { BASE }

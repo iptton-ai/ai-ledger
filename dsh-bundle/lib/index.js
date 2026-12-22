@@ -7,34 +7,179 @@
 //   POST /ai-ledger/start   spawn the service (detached) unless it is already up
 //   GET  /ai-ledger/health  forwards /api/health so the shell can show status
 //
+// After apply() the Host probes the kernel, starts it when needed and waits
+// for /api/health. Only the child it spawned itself is stopped on unload; an
+// externally started kernel is always reused and left alone.
+//
 // Red line (docs/11 §4): nothing here posts to the ledger. Proposal confirm /
 // reject / revise, voucher reversal and period close only happen on the website.
 //
-// Plugin row config (all optional): { baseUrl, serverCommand, serverCwd, timeoutMs }.
+// Plugin row config (all optional):
+//   { baseUrl, serverCommand, serverDir, serverCwd, staticDir, dataDir,
+//     timeoutMs, minCoreVersion, startTimeoutMs, pollIntervalMs, autoStart }
 
 import { spawn } from 'node:child_process'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 export const inject = ['webServer', 'tools']
 
+const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url))
+const BUNDLE_DIR = path.resolve(MODULE_DIR, '..')
+const REPO_ROOT = path.resolve(BUNDLE_DIR, '..')
+
 const DEFAULT_BASE_URL = 'http://127.0.0.1:8790'
-const DEFAULT_SERVER_DIR = '/Users/zxnap/研翎科技有限公司/ai-ledger'
-const DEFAULT_SERVER_COMMAND = [`${DEFAULT_SERVER_DIR}/target/release/ai-ledger`]
+const DEFAULT_MIN_CORE_VERSION = '0.1.0'
 const REQUEST_TIMEOUT_MS = 30_000
 const PROBE_TIMEOUT_MS = 3_000
+const START_TIMEOUT_MS = 15_000
+const POLL_INTERVAL_MS = 250
 const ROUTE_ROOT = '/ai-ledger'
 const MAX_TABLE_ROWS = 30
 const OBLIGATION_STATUSES = ['pending', 'doing', 'done', 'done_self', 'done_by_agency', 'agency_unverified', 'skipped']
 const PACKET_STATUSES = ['ready', 'submitted', 'archived']
 const CONFIDENCE_LEVELS = ['high', 'medium', 'low']
 
-/** Defaults for the plugin row config (exported for tests and tooling). */
+/** Packaged binary name for a platform/arch pair (matches scripts/package-dsh-plugin.mjs). */
+export function binaryName(platform = process.platform, arch = process.arch) {
+  return `ai-ledger-${platform}-${arch}${platform === 'win32' ? '.exe' : ''}`
+}
+
+function isExecutable(file) {
+  try {
+    if (!fs.statSync(file).isFile()) return false
+    fs.accessSync(file, fs.constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Resolve the kernel command line.
+ * Priority: config.serverCommand > env AI_LEDGER_SERVER_BIN > packaged
+ * bin/ai-ledger-<platform>-<arch> > <repo>/target/release > <repo>/target/debug.
+ */
+export function resolveServerCommand(config = {}, options = {}) {
+  const cfg = config && typeof config === 'object' ? config : {}
+  const env = options.env || process.env
+  const bundleDir = options.bundleDir || BUNDLE_DIR
+  const repoRoot = options.repoRoot || path.resolve(bundleDir, '..')
+  const platform = options.platform || process.platform
+  const arch = options.arch || process.arch
+  if (Array.isArray(cfg.serverCommand)) {
+    const parts = cfg.serverCommand.map((part) => String(part)).filter((part) => part !== '')
+    if (parts.length > 0) return parts
+  }
+  const envBin = optString(env.AI_LEDGER_SERVER_BIN)
+  if (envBin) return [envBin]
+  const exe = platform === 'win32' ? 'ai-ledger.exe' : 'ai-ledger'
+  const candidates = [
+    path.join(bundleDir, 'bin', binaryName(platform, arch)),
+    path.join(repoRoot, 'target', 'release', exe),
+    path.join(repoRoot, 'target', 'debug', exe),
+  ]
+  for (const candidate of candidates) {
+    if (isExecutable(candidate)) return [candidate]
+  }
+  // Nothing exists yet: point at the packaged path so the error is diagnostic.
+  return [candidates[0]]
+}
+
+function defaultStaticDir(repoRoot = REPO_ROOT, bundleDir = BUNDLE_DIR) {
+  const repoStatic = path.join(repoRoot, 'static')
+  if (fs.existsSync(repoStatic)) return repoStatic
+  return path.join(bundleDir, 'static')
+}
+
+function defaultDataDir(repoRoot = REPO_ROOT, env = process.env) {
+  // Source checkout keeps the repo's own data/ (never moves the real ledger).
+  if (fs.existsSync(path.join(repoRoot, 'Cargo.toml')) || fs.existsSync(path.join(repoRoot, 'data'))) {
+    return path.join(repoRoot, 'data')
+  }
+  const dshHome = optString(env.DSH_HOME) || path.join(os.homedir(), '.dsh')
+  return path.join(dshHome, 'storages', 'ai-ledger', 'data')
+}
+
+/** Defaults derived from the plugin package location (never a hard-coded user path). */
 export const DEFAULTS = Object.freeze({
   baseUrl: DEFAULT_BASE_URL,
-  serverDir: DEFAULT_SERVER_DIR,
-  serverCommand: Object.freeze([...DEFAULT_SERVER_COMMAND]),
+  serverDir: REPO_ROOT,
+  serverCommand: Object.freeze(resolveServerCommand({}, { env: {} })),
+  staticDir: defaultStaticDir(),
+  dataDir: defaultDataDir(REPO_ROOT, {}),
   timeoutMs: REQUEST_TIMEOUT_MS,
+  minCoreVersion: DEFAULT_MIN_CORE_VERSION,
 })
+
+/** Resolve plugin row config + environment into concrete runtime options. */
+export function resolveOptions(config = {}, deps = {}) {
+  const cfg = config && typeof config === 'object' ? config : {}
+  const env = deps.env || process.env
+  const bundleDir = deps.bundleDir || BUNDLE_DIR
+  const repoRoot = deps.repoRoot || path.resolve(bundleDir, '..')
+  let baseUrl = (optString(cfg.baseUrl) || DEFAULT_BASE_URL).replace(/\/+$/, '')
+  let parsed = null
+  try {
+    parsed = new URL(baseUrl)
+  } catch {
+    baseUrl = DEFAULT_BASE_URL
+    parsed = new URL(baseUrl)
+  }
+  const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80')
+  const serverCommand = resolveServerCommand(cfg, { env, bundleDir, repoRoot })
+  const serverDir = optString(cfg.serverDir) || optString(cfg.serverCwd) || repoRoot
+  const staticDir = optString(cfg.staticDir) || optString(env.AI_LEDGER_STATIC_DIR) || defaultStaticDir(repoRoot, bundleDir)
+  const dataDir = optString(cfg.dataDir) || optString(env.AI_LEDGER_DATA_DIR) || optString(env.LEDGER_DATA_DIR) || defaultDataDir(repoRoot, env)
+  const configuredTimeout = optInt(cfg.timeoutMs, 'timeoutMs')
+  const timeoutMs = configuredTimeout !== undefined && configuredTimeout > 0 ? configuredTimeout : REQUEST_TIMEOUT_MS
+  const configuredStartTimeout = optInt(cfg.startTimeoutMs, 'startTimeoutMs')
+  const startTimeoutMs = configuredStartTimeout !== undefined && configuredStartTimeout > 0 ? configuredStartTimeout : START_TIMEOUT_MS
+  const configuredPoll = optInt(cfg.pollIntervalMs, 'pollIntervalMs')
+  const pollIntervalMs = configuredPoll !== undefined && configuredPoll > 0 ? configuredPoll : POLL_INTERVAL_MS
+  const minCoreVersion = optString(cfg.minCoreVersion) || DEFAULT_MIN_CORE_VERSION
+  const autoStartRaw = cfg.autoStart !== undefined ? cfg.autoStart : env.AI_LEDGER_AUTOSTART
+  const autoStart = !(autoStartRaw === false || autoStartRaw === 'false' || autoStartRaw === '0' || autoStartRaw === 0)
+  const childEnv = {
+    ...env,
+    AI_LEDGER_DATA_DIR: dataDir,
+    AI_LEDGER_STATIC_DIR: staticDir,
+    AI_LEDGER_SHELL: 'dsh',
+    AI_LEDGER_PORT: String(port),
+  }
+  return { baseUrl, port, serverCommand, serverDir, timeoutMs, staticDir, dataDir, minCoreVersion, startTimeoutMs, pollIntervalMs, autoStart, childEnv }
+}
+
+function parseVersion(value) {
+  if (typeof value !== 'string') return null
+  const match = value.trim().replace(/^v/i, '').match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/)
+  if (!match) return null
+  return { core: [Number(match[1]), Number(match[2] || 0), Number(match[3] || 0)], pre: match[4] || '' }
+}
+
+/** Compare two semver-like versions; returns -1 / 0 / 1, or null when unparsable. */
+export function compareVersions(a, b) {
+  const pa = parseVersion(a)
+  const pb = parseVersion(b)
+  if (!pa || !pb) return null
+  for (let i = 0; i < 3; i += 1) {
+    if (pa.core[i] !== pb.core[i]) return pa.core[i] < pb.core[i] ? -1 : 1
+  }
+  if (pa.pre === pb.pre) return 0
+  if (!pa.pre) return 1
+  if (!pb.pre) return -1
+  return pa.pre < pb.pre ? -1 : 1
+}
+
+/** Version handshake: is the kernel version at least minVersion? */
+export function isVersionCompatible(version, minVersion) {
+  if (!minVersion) return true
+  const cmp = compareVersions(version, minVersion)
+  return cmp !== null && cmp >= 0
+}
 
 // ---------------------------------------------------------------------------
 // Errors and small pure helpers (no I/O)
@@ -98,6 +243,18 @@ function optInt(value, name) {
     : typeof value === 'string' && /^\s*-?\d+\s*$/.test(value) ? Number(value) : Number.NaN
   if (!Number.isInteger(n)) {
     throw new LedgerError('invalid_arguments', `${name} 必须是整数（金额单位是分），收到：${JSON.stringify(value) ?? String(value)}`)
+  }
+  return n
+}
+
+/** Finite number (amounts in major units, exchange rates) from a number or numeric string. */
+function optNumber(value, name) {
+  if (value === undefined || value === null || value === '') return undefined
+  const n = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && value.trim() !== '' ? Number(value) : Number.NaN
+  if (!Number.isFinite(n)) {
+    throw new LedgerError('invalid_arguments', `${name} 必须是数字，收到：${JSON.stringify(value) ?? String(value)}`)
   }
   return n
 }
@@ -230,14 +387,10 @@ const objectParams = (properties, required = []) => ({ type: 'object', additiona
 
 export function apply(ctx, config, deps = {}) {
   const cfg = config && typeof config === 'object' ? config : {}
-  const baseUrl = (optString(cfg.baseUrl) || DEFAULT_BASE_URL).replace(/\/+$/, '')
-  const configuredTimeout = optInt(cfg.timeoutMs, 'timeoutMs')
-  const timeoutMs = configuredTimeout !== undefined && configuredTimeout > 0 ? configuredTimeout : REQUEST_TIMEOUT_MS
-  const command = Array.isArray(cfg.serverCommand) && cfg.serverCommand.length > 0
-    ? cfg.serverCommand.map((part) => String(part))
-    : [...DEFAULT_SERVER_COMMAND]
-  const cwd = optString(cfg.serverCwd) || DEFAULT_SERVER_DIR
+  const options = resolveOptions(cfg, deps)
+  const { baseUrl, serverCommand: command, serverDir: cwd, staticDir, dataDir, timeoutMs, minCoreVersion, startTimeoutMs, pollIntervalMs, autoStart, childEnv } = options
   const spawnFn = deps.spawn || spawn
+  const fetchFn = typeof deps.fetch === 'function' ? deps.fetch : (...args) => globalThis.fetch(...args)
 
   // ---- REST client -------------------------------------------------------
 
@@ -273,7 +426,7 @@ export function apply(ctx, config, deps = {}) {
     try {
       let res
       try {
-        res = await fetch(url, {
+        res = await fetchFn(url, {
           method,
           signal: controller.signal,
           headers: hasHeaders ? headers : undefined,
@@ -1024,6 +1177,157 @@ export function apply(ctx, config, deps = {}) {
     { system: str('系统标识') },
   )
 
+  const reconciliationTool = tool(
+    'ai_ledger_tax_reconciliation',
+    '代账对账（税种级）：action=list 查看账房测算金额与代账申报金额的差异；action=save 按期间+税种保存对账（upsert）。金额单位为分。只读或非过账写，不过账、不改账。',
+    objectParams(
+      {
+        action: { type: 'string', enum: ['list', 'save'], description: 'list 查看对账记录；save 保存一条对账（按 period + tax_type upsert）' },
+        period: str('期间 YYYY-MM（list 可选过滤；save 必填）'),
+        tax_type: str('税种，如 增值税 / 企税 / 个税 / 社保（save 必填）'),
+        plugin_amount_cents: { type: 'integer', description: '账房测算金额（分；save 可选，默认 0）' },
+        accountant_amount_cents: { type: 'integer', description: '代账申报金额（分；save 可选，默认 0）' },
+        note: str('差异说明（可选；save 省略时保留原备注）'),
+      },
+      ['action'],
+    ),
+    async (a, { signal }) => {
+      const action = needString(a.action, 'action')
+      if (!['list', 'save'].includes(action)) {
+        throw new LedgerError('invalid_arguments', 'action 必须是 list 或 save 之一')
+      }
+      if (action === 'list') {
+        const period = optString(a.period)
+        const data = await request('GET', '/api/tax/reconciliations', { query: { period }, signal })
+        const list = Array.isArray(data.reconciliations) ? data.reconciliations : []
+        const text = [
+          `代账对账${period ? ` · ${period}` : ''}（${list.length} 条）`,
+          '',
+          renderTable(
+            ['期间', '税种', '账房测算', '代账申报', '差异', '说明'],
+            list,
+            (r) => [cell(r.period), cell(r.tax_type), yuan(r.plugin_amount_cents), yuan(r.accountant_amount_cents), yuan(r.diff_cents), clipCell(r.note, 30)],
+            '— 还没有对账记录（可用 action=save 记录差异）',
+          ),
+        ].join('\n')
+        return success(text, { period, count: list.length, reconciliations: list })
+      }
+      const period = needString(a.period, 'period')
+      const taxType = needString(a.tax_type, 'tax_type')
+      const pluginCents = optInt(a.plugin_amount_cents, 'plugin_amount_cents') ?? 0
+      const accountantCents = optInt(a.accountant_amount_cents, 'accountant_amount_cents') ?? 0
+      const body = prune({
+        period,
+        tax_type: taxType,
+        plugin_amount_cents: pluginCents,
+        accountant_amount_cents: accountantCents,
+        note: optString(a.note),
+      })
+      const data = await request('POST', '/api/tax/reconciliations', { body, signal })
+      const rec = data.reconciliation || {}
+      const text = `已保存代账对账：${cell(rec.period ?? period)} · ${cell(rec.tax_type ?? taxType)} · 账房测算 ${yuan(rec.plugin_amount_cents)} · 代账申报 ${yuan(rec.accountant_amount_cents)} · 差异 ${yuan(rec.diff_cents)}。仅记录对账差异，不过账、不改账。`
+      return success(text, { id: rec.id, reconciliation: data.reconciliation })
+    },
+    {
+      id: str('对账记录 id（save）'),
+      period: str('期间 YYYY-MM'),
+      count: int('条数（list）'),
+      reconciliations: any('对账记录数组：id / period / tax_type / plugin_amount_cents / accountant_amount_cents / diff_cents / note / created_at / updated_at'),
+      reconciliation: any('保存后的对账记录'),
+    },
+  )
+
+  const settlementTool = tool(
+    'ai_ledger_settlement',
+    '跨境平台结算：查看/新增/导入/删除平台结算单，按汇率折算 CNY 并给出入账建议与风险提示。金额为原币主单位数字。只读或非过账写，不过账、不改账。',
+    objectParams(
+      {
+        action: { type: 'string', enum: ['list', 'add', 'import', 'delete'], description: 'list 列表；add 新增；import 批量导入 CSV/JSON；delete 删除' },
+        id: str('结算单 id（delete 必填）'),
+        period: str('结算周期 YYYY-MM（list 可选过滤；add 必填）'),
+        platform: str('平台 google-play / rustore / other（add 可选）'),
+        currency: str('币种，如 USD / RUB（add 可选）'),
+        fx_rate: { type: 'number', description: '折算汇率（1 外币 = 多少 CNY；add 必填且 > 0）' },
+        gross: { type: 'number', description: '结算总额（原币主单位；add）' },
+        commission: { type: 'number', description: '平台佣金/手续费（原币主单位；add 可选）' },
+        tax: { type: 'number', description: '代扣税（原币主单位；add 可选）' },
+        net: { type: 'number', description: '净到账（原币主单位；add 可选，省略按总额-佣金-税）' },
+        note: str('备注（add 可选）'),
+        format: { type: 'string', enum: ['csv', 'json'], description: '导入格式（import 可选，默认 csv）' },
+        text: str('CSV/JSON 文本（import 必填）'),
+      },
+      ['action'],
+    ),
+    async (a, { signal }) => {
+      const action = needString(a.action, 'action')
+      if (!['list', 'add', 'import', 'delete'].includes(action)) {
+        throw new LedgerError('invalid_arguments', 'action 必须是 list / add / import / delete 之一')
+      }
+      if (action === 'list') {
+        const period = optString(a.period)
+        const data = await request('GET', '/api/settlements', { query: { period }, signal })
+        const list = Array.isArray(data.settlements) ? data.settlements : []
+        const text = [
+          `跨境结算${period ? ` · ${period}` : ''}（${list.length} 条）`,
+          '',
+          renderTable(
+            ['id', '期间', '平台', '币种', '原币总额', '原币净额', 'CNY 折算总额', 'CNY 到账', '风险提示'],
+            list,
+            (s) => [cell(s.id), cell(s.period), cell(s.platform_name ?? s.platform), cell(s.currency), cell(s.gross), cell(s.net), yuan(s.gross_cny_cents), yuan(s.net_cny_cents), clipCell(s.warning, 24)],
+            '— 还没有跨境结算记录（可用 action=add 或 action=import 新增）',
+          ),
+        ].join('\n')
+        return success(text, { period, count: list.length, settlements: list })
+      }
+      if (action === 'add') {
+        const period = needString(a.period, 'period')
+        const fxRate = optNumber(a.fx_rate, 'fx_rate')
+        if (fxRate === undefined) throw new LedgerError('invalid_arguments', 'add 需要 fx_rate（1 外币 = 多少 CNY）')
+        if (fxRate <= 0) throw new LedgerError('invalid_arguments', 'fx_rate 必须大于 0')
+        const body = prune({
+          period,
+          platform: optString(a.platform),
+          currency: optString(a.currency),
+          fx_rate: fxRate,
+          gross: optNumber(a.gross, 'gross'),
+          commission: optNumber(a.commission, 'commission'),
+          tax: optNumber(a.tax, 'tax'),
+          net: optNumber(a.net, 'net'),
+          note: optString(a.note),
+        })
+        const data = await request('POST', '/api/settlements', { body, signal })
+        const s = data.settlement || {}
+        const warning = s.warning ? `风险提示：${s.warning}` : '无风险提示'
+        const text = `已新增结算单 ${cell(s.id)}：${cell(s.platform_name ?? s.platform)} · ${cell(s.period)} · ${cell(s.currency)} 总额 ${cell(s.gross)} / 净到账 ${cell(s.net)} → CNY 到账 ${yuan(s.net_cny_cents)}（折算总额 ${yuan(s.gross_cny_cents)}）。${warning}。仅生成入账建议，不会入账。`
+        return success(text, { id: s.id, settlement: data.settlement })
+      }
+      if (action === 'import') {
+        const format = optString(a.format) || 'csv'
+        if (!['csv', 'json'].includes(format)) throw new LedgerError('invalid_arguments', 'format 仅支持 csv 或 json')
+        const textInput = needString(a.text, 'text')
+        const data = await request('POST', '/api/settlements/import', { body: { format, text: textInput }, signal })
+        const errors = Array.isArray(data.errors) ? data.errors : []
+        const lines = [`已导入跨境结算（${format}）：新增 ${data.added ?? 0} 条，跳过 ${data.skipped ?? 0} 条${errors.length ? `，错误 ${errors.length} 条` : ''}。不会入账、不改账。`]
+        if (errors.length) lines.push(...errors.slice(0, 10).map((e) => `- ${e}`))
+        return success(lines.join('\n'), { format, added: data.added, skipped: data.skipped, errors, result: data })
+      }
+      const id = needString(a.id, 'id')
+      await request('DELETE', `/api/settlements/${encodePath(id)}`, { signal })
+      return success(`已删除结算单 ${id}。不会入账、不改账。`, { id })
+    },
+    {
+      id: str('结算单 id（add / delete）'),
+      period: str('结算周期 YYYY-MM'),
+      count: int('条数（list）'),
+      added: int('新增条数（import）'),
+      skipped: int('跳过条数（import）'),
+      errors: any('导入错误说明数组（import）'),
+      settlements: any('结算单数组：id / platform / period / currency / fx_rate / gross / commission / tax / net / gross_cny_cents / commission_cny_cents / tax_cny_cents / net_cny_cents / warning / entry / note'),
+      settlement: any('新增后的结算单'),
+      result: any('POST /api/settlements/import 的原始响应'),
+    },
+  )
+
   const verifyAgencyTasksTool = tool(
     'ai_ledger_verify_agency_tasks',
     '将核验通过的原代账历史期任务标记为 done_by_agency，并关联完税证明/回执引用。须经用户二次确认后调用。不过账。',
@@ -1184,17 +1488,24 @@ export function apply(ctx, config, deps = {}) {
     reopenTasksTool,
     updateChecklistTool,
     completeHandoverTool,
+    reconciliationTool,
+    settlementTool,
   ]
 
   // ---- Service lifecycle for the Client shell -----------------------------
 
-  const startState = { at: null, pid: null, alive: false, error: null }
+  const startState = { at: null, pid: null, alive: false, error: null, owned: false }
   let childProcess = null
+  let disposed = false
+  let lifecycle = null
+  let waitTimer = null
+  let waitResolve = null
+  let waitLoop = null
 
   /** Whether the ledger service answers /api/health (any HTTP status counts as running). */
   async function probeHealth() {
     try {
-      const res = await fetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
+      const res = await fetchFn(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
       const raw = await res.text()
       let json = null
       try {
@@ -1208,23 +1519,110 @@ export function apply(ctx, config, deps = {}) {
     }
   }
 
+  function sleep(ms) {
+    return new Promise((resolve) => {
+      waitResolve = resolve
+      waitTimer = setTimeout(() => {
+        waitTimer = null
+        waitResolve = null
+        resolve()
+      }, Math.max(0, ms))
+    })
+  }
+
   function startService() {
-    const child = spawnFn(command[0], command.slice(1), { cwd, detached: true, stdio: 'ignore' })
+    if (disposed) return null
+    const child = spawnFn(command[0], command.slice(1), { cwd, detached: true, stdio: 'ignore', env: childEnv })
     startState.at = new Date().toISOString()
     startState.pid = child.pid ?? null
     startState.alive = true
     startState.error = null
+    startState.owned = true
     child.on('error', (error) => {
-      startState.alive = false
+      if (childProcess === child) startState.alive = false
       startState.error = `spawn ${command[0]} 失败：${(error && error.message) || error}`
       console.error('[ai-ledger]', startState.error)
     })
     child.on('exit', (code, signal) => {
-      startState.alive = false
-      if (code !== 0) startState.error = `账房服务已退出（code=${code ?? 'null'} signal=${signal ?? 'null'}）`
+      if (childProcess === child) startState.alive = false
+      if (code !== 0 && !disposed) startState.error = `账房服务已退出（code=${code ?? 'null'} signal=${signal ?? 'null'}）`
     })
     if (typeof child.unref === 'function') child.unref()
     childProcess = child
+    return child
+  }
+
+  /** Poll /api/health until the kernel is up, the child dies, or the budget runs out. */
+  async function waitForHealthy(budgetMs) {
+    const deadline = Date.now() + budgetMs
+    let last = null
+    while (!disposed) {
+      const probe = await probeHealth()
+      if (probe.running) {
+        startState.error = null
+        return { running: true, health: probe.json }
+      }
+      last = probe
+      if (!startState.alive) {
+        return { running: false, error: startState.error || probe.message }
+      }
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) {
+        startState.error = `账房服务启动超时（${budgetMs}ms）：${last.message}`
+        console.error('[ai-ledger]', startState.error)
+        return { running: false, timeout: true, error: startState.error }
+      }
+      await sleep(Math.min(pollIntervalMs, remaining))
+    }
+    return { running: false, error: startState.error || '插件已卸载' }
+  }
+
+  function trackWaitLoop() {
+    if (!waitLoop) {
+      waitLoop = waitForHealthy(startTimeoutMs).finally(() => {
+        waitLoop = null
+      })
+    }
+    return waitLoop
+  }
+
+  /** Probe, reuse an external kernel, or spawn our own and wait for health. */
+  function ensureStarted() {
+    if (lifecycle) return lifecycle
+    lifecycle = (async () => {
+      const probe = await probeHealth()
+      if (probe.running) {
+        return { running: true, health: probe.json, external: true }
+      }
+      if (!(startState.alive && childProcess)) startService()
+      return trackWaitLoop()
+    })()
+    return lifecycle
+  }
+
+  /** Unload cleanup: stop only the child this plugin spawned itself. */
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    if (waitTimer) {
+      clearTimeout(waitTimer)
+      waitTimer = null
+      if (waitResolve) {
+        const resolve = waitResolve
+        waitResolve = null
+        resolve()
+      }
+    }
+    if (startState.owned && startState.alive && childProcess) {
+      try {
+        if (typeof childProcess.kill === 'function') childProcess.kill('SIGTERM')
+      } catch (error) {
+        console.error('[ai-ledger] 无法结束账房服务：', error)
+      }
+      startState.alive = false
+      startState.owned = false
+      childProcess = null
+    }
   }
 
   function send(res, status, value) {
@@ -1241,27 +1639,51 @@ export function apply(ctx, config, deps = {}) {
     handler: async (req, res) => {
       try {
         const url = new URL(req.url, 'http://x')
-        const path = url.pathname.slice(ROUTE_ROOT.length) || '/'
-        if (req.method === 'POST' && path === '/start') {
+        const subPath = url.pathname.slice(ROUTE_ROOT.length) || '/'
+        if (req.method === 'POST' && subPath === '/start') {
           const probe = await probeHealth()
           if (probe.running) {
-            return send(res, 200, { ok: true, running: true, health: probe.json })
+            return send(res, 200, {
+              ok: true,
+              running: true,
+              health: probe.json,
+              baseUrl,
+              compatible: isVersionCompatible(probe.json && probe.json.version, minCoreVersion),
+              minCoreVersion,
+              managed: Boolean(startState.alive && childProcess),
+            })
           }
           if (startState.alive && childProcess) {
-            return send(res, 200, { ok: true, running: false, starting: true, pid: startState.pid, startedAt: startState.at })
+            return send(res, 200, { ok: true, running: false, starting: true, pid: startState.pid, startedAt: startState.at, baseUrl })
           }
           startService()
-          return send(res, 200, { ok: true, running: false, started: true, pid: startState.pid, startedAt: startState.at })
+          if (autoStart) trackWaitLoop()
+          return send(res, 200, { ok: true, running: false, started: true, pid: startState.pid, startedAt: startState.at, baseUrl })
         }
-        if (req.method === 'GET' && path === '/health') {
+        if (req.method === 'GET' && subPath === '/health') {
           const probe = await probeHealth()
           if (probe.running) {
-            return send(res, probe.status, { ok: probe.status === 200, running: true, status: probe.status, health: probe.json })
+            return send(res, probe.status, {
+              ok: probe.status === 200,
+              running: true,
+              status: probe.status,
+              health: probe.json,
+              baseUrl,
+              compatible: isVersionCompatible(probe.json && probe.json.version, minCoreVersion),
+              minCoreVersion,
+              managed: Boolean(startState.alive && childProcess),
+              startedAt: startState.at,
+              lastStartError: startState.error,
+            })
           }
           return send(res, 502, {
             ok: false,
             running: false,
             error: probe.message,
+            baseUrl,
+            compatible: false,
+            minCoreVersion,
+            managed: false,
             startedAt: startState.at,
             lastStartError: startState.error,
           })
@@ -1274,6 +1696,13 @@ export function apply(ctx, config, deps = {}) {
     },
   }
 
+  ctx.effect(() => {
+    if (autoStart) {
+      const pending = ensureStarted()
+      if (typeof deps.onLifecycle === 'function') deps.onLifecycle(pending)
+    }
+    return dispose
+  }, 'ai-ledger: lifecycle')
   ctx.effect(() => ctx.webServer.register(route), 'ai-ledger: http routes')
   for (const definition of tools) {
     ctx.effect(() => ctx.tools.register(definition), `ai-ledger: tool ${definition.name}`)
