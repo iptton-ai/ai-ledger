@@ -4,6 +4,7 @@ AI 账房 × DeepSeek Harness 的完整插件（Host + Client），**任意 prof
 
 - **Host（`lib/index.js`）**：28 个 `ai_ledger_*` 工具（只读 + 非过账写；没有 confirm），`/ai-ledger/start`、`/ai-ledger/health`，以及内核生命周期（自动探测/拉起/等待健康/卸载清理）。
 - **Client（`lib/client.js`）**：`main` 槽全高 iframe 加载账房 SPA（`<baseUrl>/?shell=dsh`），`sidebar.panellist` 注册「账房」入口；内核未起时显示「启动账房」按钮，POST `/ai-ledger/start` 并轮询 `/ai-ledger/health`。
+  - 从仓库安装后，若源码的 `static/` 可读，插件使用它；独立打包版才使用插件内的 `static/` 快照。`--tar` 不包含插件外修改，发布前须重新打包。
 - **`cordis.patch.yml`**：无条件插入 `ai-ledger` 行（`dsh-ai-ledger`），不再有 `disabled` 表达式。
 - **`overlays/full-dsh.yml`**：临时停掉本插件、只看原版 DSH 界面：`dsh --profile <profile> --patch overlays/full-dsh.yml --port 41791 --no-open`。
 
@@ -64,6 +65,8 @@ node scripts/e2e_dsh_plugin.mjs
 ```bash
 dsh plugin --profile <profile> add link:"$PWD/dsh-bundle"
 ```
+
+> 新设备从源码开发或只装插件时，先编译本平台的账房内核。插件本身不包含内核或 DSH 宿主。源码模式默认数据目录为仓库 `data/`；独立安装默认 `~/.dsh/storages/ai-ledger/data`。要避免碰到其他账套，显式设置 `dataDir`、`baseUrl`、`serverCommand` 等（见上表），并先清除从宿主继承的 `AI_LEDGER_DB`。
 
 ## 红线
 

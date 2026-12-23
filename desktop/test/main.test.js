@@ -183,7 +183,7 @@ test('resolveConfig：默认值、LEDGER_WITH_DSH 显式开关与 auto 自动探
   assert.equal(main.resolveConfig({ LEDGER_SERVER_URL: 'not a url' }).serverUrl, 'http://127.0.0.1:8790');
 });
 
-test('detectProjectRoot：源码/worktree 使用当前仓库根，.asar 回退主仓库', () => {
+test('detectProjectRoot：源码/worktree 使用当前仓库根，.asar 回退应用的同级项目路径', () => {
   const repoRoot = path.resolve(__dirname, '../..');
   assert.equal(main.DEFAULTS.serverDir, repoRoot);
   assert.equal(main.DEFAULTS.serverBin, path.join(repoRoot, 'target/release/ai-ledger'));
@@ -191,8 +191,15 @@ test('detectProjectRoot：源码/worktree 使用当前仓库根，.asar 回退�
   assert.equal(main.DEFAULTS.dataDir, path.join(repoRoot, 'data'));
   assert.equal(
     main.detectProjectRoot('/Applications/AI 账房.app/Contents/Resources/app.asar'),
-    '/Users/zxnap/研翎科技有限公司/ai-ledger',
+    path.join(path.dirname(repoRoot), path.basename(repoRoot)),
   );
+});
+
+test('serverEnv：隔离显式继承的 AI_LEDGER_DB，使用当前配置的数据目录', () => {
+  const cfg = main.resolveConfig({ LEDGER_DATA_DIR: '/tmp/new-device/data', LEDGER_WITH_DSH: '0' });
+  const env = main.serverEnv(cfg, { AI_LEDGER_DB: '/tmp/old-device/ai-ledger.db' });
+  assert.equal(env.AI_LEDGER_DB, undefined);
+  assert.equal(env.AI_LEDGER_DATA_DIR, '/tmp/new-device/data');
 });
 
 test('resolveConfig：打包后优先识别 resourcesPath/dsh-runtime 与 skills，并隔离 DSH_HOME', () => {

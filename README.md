@@ -1,4 +1,4 @@
-# AI 账房（AI Ledger）· Rust 后端
+# AI 账房（AI Ledger）
 
 > 对象：深圳市研翎科技有限公司（一人公司 / 增值税小规模纳税人 / 深圳）  
 > 日期：2026-12-18 · 版本：v1.1（V1 + V1.1 后续开发）  
@@ -9,7 +9,70 @@
 一句话 + 数据源  →  AI 调工具（查重/查政策/算税）  →  提案卡  →  你确认  →  确定性引擎过账  →  三表/税务/月结
 ```
 
-## 快速开始
+## 新电脑部署（给接手部署的 agent）
+
+**先定入口与数据目录，再启动。** 这是源码仓库，不含可跨平台复制的运行时包、个人账套或模型密钥。新设备从空白账套开始；不要把源机的 `data/`、`var/`、数据库或浏览器登录态复制到公开仓库。
+
+| 需要的能力 | 使用入口 | 不包含 / 需自备 |
+|---|---|---|
+| 本机浏览器记账、离线 AI 规则、普通模型对话 | `cargo build --release` 后运行 `target/release/ai-ledger` | Rust 工具链、Cargo 联网下载依赖；模型可选 |
+| 独立桌面窗口 | `desktop/` 的 Electron 应用 | Node/npm、Electron 依赖；先构建内核，再按桌面入口启动 |
+| DSH 宿主内打开账房并让 agent 调工具 | `dsh-bundle/` 插件 + 同一份内核二进制 | 对应平台/架构的已安装 DSH；源码仓不提供便携 DSH Runtime |
+
+### 1. 准备源码和构建依赖
+
+```bash
+gh repo clone iptton-ai/ai-ledger
+cd ai-ledger
+# 需要 Rust stable / Cargo；下面从 crates.io 取依赖，不用源机私有 Cargo 缓存。
+cargo build --release
+```
+
+- 内核由 Rust 编译，含 SQLite 等本地依赖；换系统或 CPU 架构要重新编译。`target/` 和 `.cargo-home/` 均不入库，现有发布只提供源码。
+- 浏览器版无需 npm install 或前端构建；DSH 插件运行时要求 Node ≥ 22，`dsh-bundle` 当前没有额外的 npm 生产依赖，仍须安装并配置 DSH 宿主。桌面版安装后再次修改源码，需重新构建内核；前端由 `static/` 直接读取。
+- 桌面端单独安装：`cd desktop && npm ci && npm start`。普通终端中运行；它会清掉从宿主继承的 `ELECTRON_RUN_AS_NODE` 再开 Electron。首次安装可能需要能访问 Electron 二进制下载源；macOS 首次启动可能弹出麦克风授权。
+- 可选的浏览器检查依赖 Playwright 及对应浏览器，运行测试脚本还需 `python3`。验收在隔离数据副本上执行，见下文；不建议在新设备上直接对正式账套跑写操作 E2E。
+
+### 2. 启动并验证（以 macOS / Linux 的 bash 为例）
+
+浏览器/后端优先尝试离线模式。下面是独立的数据目录；不要沿用父 shell 的 `AI_LEDGER_DB` 指向旧设备。
+
+```bash
+DATA_DIR="$(mktemp -d)"
+(
+  unset AI_LEDGER_DB AI_LEDGER_LLM_API_KEY AI_LEDGER_LLM_BASE_URL AI_LEDGER_LLM_MODEL
+  export AI_LEDGER_HOME="$PWD" AI_LEDGER_DATA_DIR="$DATA_DIR" AI_LEDGER_STATIC_DIR="$PWD/static"
+  export AI_LEDGER_PORT=8790 AI_LEDGER_SHELL=standalone
+  ./target/release/ai-ledger
+)
+```
+
+另开终端：`curl -fsS http://127.0.0.1:8790/api/health`。预期 `ok: true`、`service: "ai-ledger"`、`shell: "standalone"`、`ai_mode: "offline"`；打开 `http://127.0.0.1:8790`。首次初始化应在**空目录**完成，会创建本机 `ai-ledger.db`、`agency.db` 和子账套目录。需要模型时，在「设置 → 模型配置」使用新设备自己的 Key；也可以给该进程设 `AI_LEDGER_LLM_BASE_URL`、`AI_LEDGER_LLM_API_KEY`、`AI_LEDGER_LLM_MODEL`。
+
+**权限与网络边界**：内核当前只监听 `127.0.0.1`，没有内置账号登录；不要直接改绑 `0.0.0.0` 或做路由器端口转发。同一台新电脑用浏览器即可，无需把 8790 暴露给公网。远程访问须由你另行配置 TLS 和认证反向代理。模型 API Key 存于本地 SQLite 的配置表，接口只回显后 4 位，**不是磁盘加密**；不要上传账套 DB、备份、日志或环境变量文件，已在别处保存的 Key 要独立轮换。
+
+### 3. 桌面版：用独立数据目录，不要把 DSH 模式当必选项
+
+1. 确认 `target/release/ai-ledger` 已构建，且在仓库根执行 `cd desktop && npm ci`。默认是 `standalone`；若明确不启用 DSH，设 `LEDGER_WITH_DSH=0`。
+2. 源码运行时先设置 `LEDGER_DATA_DIR`（或者 `AI_LEDGER_DATA_DIR`）到一个新的空目录；如果进程继承 `AI_LEDGER_DB`，手动 `unset AI_LEDGER_DB`。打包态未覆盖数据路径时会用应用自己的 `userData/data`，macOS 下为 `~/Library/Application Support/AI 账房/data`；这不等于源码模式，源码默认是仓库的 `data/`。未随包携带 DSH Runtime 时，默认自动降级 standalone，使用内置的离线/模型对话。
+3. 再运行 `npm start`。要同时避开已有实例，先看端口是否空闲；独立演示请同时设置 `LEDGER_PORT`（DSH 端口，默认 41790）和 `LEDGER_SERVER_URL=http://127.0.0.1:<空闲端口>`（内核端口，默认 8790），前者要与 `LEDGER_SERVER_URL` 的端口不同。
+4. 若 Windows 使用，`desktop/main.js` 默认二进制名、POSIX 日志路径与原生构建未在这个仓库验证；Windows 需重新构建内核并设置 `LEDGER_SERVER_BIN`、`LEDGER_LOG_FILE`、`LEDGER_STATIC_DIR`、`LEDGER_DATA_DIR`，不要直接复用 macOS 二进制。其他路径见 [desktop/README.md](desktop/README.md)。
+
+**要 DSH 的完整 Agent 能力时**：新设备独立安装 DSH 并确认其 `--profile ledger` 可用，再在宿主中安装 `dsh-bundle/`；Linux/macOS 的 `dsh plugin --profile ledger add link:"$PWD/dsh-bundle"` 是开发链接安装方式，路径必须是新设备上的仓库路径。也可在 DSH 的 Plugins 页面添加。默认会探测/复用 `http://127.0.0.1:8790` 的内核；没运行就尝试拉起，二进制查找顺序为 config → `AI_LEDGER_SERVER_BIN` → 包内平台二进制 → 源码的 release/debug 构建。**源码模式默认连接仓库 `data/`，插件独立安装默认落 `~/.dsh/storages/ai-ledger/data`，都不是桌面独立隔离目录。** 要统一隔离，把插件配置的 `baseUrl`、`dataDir`、`serverDir`、`staticDir` 指向本设备对应位置，并确认 `AI_LEDGER_DB` 不指向旧账本。
+
+当前插件是 DSH 侧的 Host 工具 + Client iframe，不是另一种打包好的账房服务端；DSH 的版本兼容性和浏览器技能（如 `ego-browser`）由宿主及你安装的 Skill 提供，不在账房二进制内。首次启用先看 `/ai-ledger/health`（DSH 路由）的 `compatible`、`managed`、`lastStartError`，排障时勿打印带 token 的入口 URL。细节见 [dsh-bundle/README.md](dsh-bundle/README.md) 与 [docs/11](docs/11-账房App-桥接协议.md)。
+
+**不要假定源码仓库就是可分发安装包**：`desktop/package.json` 只打包当前平台的二进制、静态资源；[docs/20](docs/20-独立桌面App跨设备部署方案.md) 中的 `dsh-runtime/`、`skills/`、`ego lite` 和签名/公证仍是发布时的额外事项，不能通过 npm 命令自动获得。macOS 当前产物未签名、未公证，开发自用启动需自行核对产物；不要把开发者环境变量、个人账本或密钥带进 `.app`。
+
+### 4. 新电脑上线前的安全验收
+
+1. `curl` 检查 `/api/health` 的版本、模式、公司数；打开「今天」「账本」「报表」确认是空白新账，而不是旧公司账本。先备份，再做任何业务写入。
+2. 在设置里填入本设备的模型凭据、测试连接。是否启用模型不影响税务结论的适用性；仍按实际地区、纳税人身份和当期政策核对。
+3. 若要对真实数据升级或迁移，先停旧实例、备份旧库和附件；不要同时开两个服务指向同一个 SQLite 文件。仅 `git pull` 或重新打包不迁移私有账套；迁移数据库与备份文件不要放进 Git。
+4. 后续排查、单测和 E2E 用临时数据目录 + 非 8790 端口；备份/导出入口与日常运行见 [docs/05](docs/05-运行与部署.md)。
+
+## 源开发机的原始开发笔记
+
 
 ```bash
 cd ai-ledger
@@ -17,7 +80,7 @@ CARGO_HOME="$PWD/.cargo-home" cargo run --release
 # → http://127.0.0.1:8790
 ```
 
-- **模型配置在「设置 → 模型配置」里**：选国内大模型预设（DeepSeek / 通义千问 / 智谱 GLM / Kimi / 豆包 / 腾讯混元 / 百度文心 / MiniMax / 硅基流动 / 讯飞星火 / 零一万物 / 自定义），填 API Key → 测试连接 → 保存并启用。立即生效、重启后仍在（存 SQLite `app_settings`，接口只回显后 4 位，key 不写审计日志）。
+- **模型配置在「设置 → 模型配置」里**：选国内大模型预设（DeepSeek / 通义千问 / 智谱 GLM / Kimi / 豆包 / 腾讯混元 / 百度文心 / MiniMax / 硅基流动 / 讯飞星火 / 零一万物 / 自定义），填 API Key → 测试连接 → 保存并启用。立即生效、重启后仍在（存本地 SQLite 配置，接口只回显后 4 位，key 不写审计日志）。
 - 未配置模型时用离线规则引擎（同一套工具/提案/护栏，数字仍来自确定性引擎）；也可用环境变量 `AI_LEDGER_LLM_BASE_URL` / `AI_LEDGER_LLM_API_KEY` / `AI_LEDGER_LLM_MODEL`，设置页保存的配置优先于环境变量。
 - 评测：`GET /api/eval` 是 100 条离线规则 + 确定性引擎回归；`POST /api/eval/llm` 只重跑需要模型判断的 21 条（9 条意图分类 + 12 条费用科目分类），设置页有「用模型跑 21 条分类评测」按钮（需先配置模型）。
 
@@ -26,7 +89,7 @@ CARGO_HOME="$PWD/.cargo-home" cargo run --release
 ## DSH 插件 / 桌面独立版（2026-12-22）
 
 - **DSH 插件 `dsh-ai-ledger`**（`dsh-bundle/`）：Host 28 个 `ai_ledger_*` 工具（只读 + 非过账写，无 confirm）+ `/ai-ledger/start|health`；Client `main` 槽全高 iframe（`?shell=dsh`）+ 侧栏「账房」；`apply` 后自动拉起/复用内核（二进制解析：config > env > 包内 `bin/` > repo `target/release|debug`）；`scripts/package-dsh-plugin.mjs` 可打可分发包。装进 `desktop` profile 后打开 DSH 即可用。
-- **独立桌面版**（`desktop/`）：默认 **standalone**（不依赖 DSH，内置 AI 对话），自带内核与 `static/`；`LEDGER_WITH_DSH=1` 回旧 DSH 路径；`CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --dir` 产出未签名 `.app`（签名/公证留待发版）。
+- **独立桌面版**（`desktop/`）：默认为 **standalone**（不依赖 DSH，内置 AI 对话），以当前平台的内核与 `static/` 提供页面；`LEDGER_WITH_DSH=1` 回旧 DSH 路径；`CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --dir` 产出未签名 `.app`（签名/公证留待发版）。
 - **壳模式**：`AI_LEDGER_SHELL=dsh|standalone`（默认 standalone）或 URL `?shell=` 覆盖；`dsh` 模式隐藏「问 AI」导航、对话交给 DSH 会话。
 - **P3 新增能力**：代账对账（税种级）、跨境结算（CSV/JSON 导入 + 入账建议）、回执库（编辑/删除/附件上传预览，`document_blobs`）、义务「怎么做」指引、自动化 flow UI；迁移脚本 `scripts/import_opc_tax_state.mjs`。
 - 计划与验收：[docs/18](docs/18-DSH插件化-P0-P4实施计划.md)、[docs/19](docs/19-DSH插件化-P0-P4验收报告.md)；桥接修订 [docs/11 §8](docs/11-账房App-桥接协议.md)。
@@ -88,16 +151,20 @@ CARGO_HOME="$PWD/.cargo-home" cargo run --release
 - 季度 VAT 31 万（普票）：VAT 3,100 + 城建 108.50 + 附加 186 = **3,394.50**（全额 1%，不是只对超出部分）。
 - release 二进制 **≈9.5 MB**（v1.1 新增 zip/quick-xml 等解析依赖）。
 
-## 测试
+## 测试与维护状态
 
 ```bash
-CARGO_HOME="$PWD/.cargo-home" cargo test     # 默认在 bank_tests 停；--no-fail-fast 看全量（4 个既有基线失败见 AGENTS.md）
+./scripts/check.sh                           # 前端语法、JS 单测、桌面/插件单测和 Rust 测试
 python3 scripts/e2e_v11.py                   # 服务运行中 + playwright（V1.1 新能力全链路，已适配工资预览确认/设置高级折叠）
-python3 scripts/e2e_full.py                  # V1.0 全链路（需较干净的演示账套）
+python3 scripts/e2e_full.py                  # V1.0 全链路（需较干净的演示账套，脚本默认使用源机路径）
 bash scripts/run_ux_qa.sh                    # 新手体验整改验收：隔离 DB 副本 + 8791，A1–A6 + U1–U14（20 项）
 python3 scripts/e2e_ux_audit.py --base-url http://127.0.0.1:8790 --read-only   # 真实账套只读复验（不写库）
-curl -s http://127.0.0.1:8790/api/eval        # 100 条评测结果
+curl -s http://127.0.0.1:8790/api/eval        # 离线规则及确定性引擎的回归结果（不是在线模型评测）
 ```
+
+> 历史文档中的「37/91/156 项测试」「100% 通过」和绝对金额都是当时的开发记录，不能当作新设备的数据或当前门禁结果。以当次命令输出为准。
+
+> 以下是早期 V1.0/V1.1 的术语与验收记录，架构部分以代码和 [docs/03](docs/03-架构与API.md)、[docs/11](docs/11-账房App-桥接协议.md) 为准。
 
 ## 备份 / 恢复 / 导出
 

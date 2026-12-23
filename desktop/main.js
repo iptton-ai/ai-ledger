@@ -27,25 +27,27 @@ const os = require('os');
 const path = require('path');
 
 const APP_NAME = 'AI 账房';
-const FALLBACK_WORKSPACE_ROOT = '/Users/zxnap/研翎科技有限公司';
-const FALLBACK_PROJECT_ROOT = path.join(FALLBACK_WORKSPACE_ROOT, 'ai-ledger');
+const PROJECT_ROOT_PATH = path.resolve(__dirname, '..');
+const PROJECT_PARENT = path.dirname(PROJECT_ROOT_PATH);
+const PROJECT_NAME = path.basename(PROJECT_ROOT_PATH);
 
 /**
  * 源码/worktree 运行时自动使用当前仓库根目录（desktop 的上一级，需存在 Cargo.toml 且不在 .asar 内）；
- * 打包成 .app 后 __dirname 位于 app.asar 内，回退到默认主仓库目录。
+ * 打包成 .app 后 __dirname 位于 app.asar 内，回退到当前应用所在工作区的项目名；
+ * 打包态服务、静态资源和数据由 resolveConfig 从 resourcesPath / userDataPath 解析。
  */
 function detectProjectRoot(baseDir = __dirname) {
   if (typeof baseDir === 'string' && !baseDir.includes('.asar')) {
     const candidate = path.resolve(baseDir, '..');
     if (fs.existsSync(path.join(candidate, 'Cargo.toml'))) return candidate;
   }
-  return FALLBACK_PROJECT_ROOT;
+  return path.join(PROJECT_PARENT, PROJECT_NAME);
 }
 
 function detectWorkspaceRoot(projectRoot) {
   const parent = path.dirname(projectRoot);
   if (fs.existsSync(path.join(parent, '.dsh-tools'))) return parent;
-  return FALLBACK_WORKSPACE_ROOT;
+  return PROJECT_PARENT;
 }
 
 const PROJECT_ROOT = detectProjectRoot(__dirname);
@@ -272,6 +274,8 @@ function siteUrl(config) {
 function serverEnv(config, base = process.env) {
   const env = Object.assign({}, base);
   env.AI_LEDGER_DATA_DIR = config.dataDir;
+  // AI_LEDGER_DB 的优先级高于 AI_LEDGER_DATA_DIR；避免沿用父进程指向的旧账套。
+  delete env.AI_LEDGER_DB;
   env.AI_LEDGER_STATIC_DIR = config.staticDir;
   env.AI_LEDGER_SHELL = 'standalone';
   env.AI_LEDGER_PORT = String(config.serverPort);
