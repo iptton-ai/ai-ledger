@@ -1,7 +1,7 @@
 /* static/styles-chat.css — 对话页新手化（P1-8 / P1-9 / P2b）新增样式；由 index.html 在 styles.css 之后引入 */
 
 /* 简洁档位：默认只显示「标准」之类的回答档位 */
-.tier-chip{display:inline-flex;align-items:center;color:var(--jade-deep);background:var(--jade-soft);border:1px solid #d3e4da;border-radius:99px;padding:1px 8px;font-size:11px;line-height:1.5;white-space:nowrap}
+.tier-chip{display:inline-flex;align-items:center;color:var(--jade-deep);background:var(--jade-soft);border:1px solid var(--jade-line);border-radius:99px;padding:1px 8px;font-size:11.5px;line-height:1.5;white-space:nowrap}
 
 /* 高级设置：默认收起；点开才露出 模式 / 权限 / 模型 / 推理强度 */
 .chat-adv{position:relative;display:inline-block;font-size:11.5px;color:var(--faint)}
@@ -42,7 +42,7 @@
 /* 「高级 → 查看全部 DSH 会话」浮层 */
 .all-sessions-pop{width:min(360px,calc(100vw - 24px))}
 .adv-tag{font-size:10.5px;border:1px solid var(--line);border-radius:99px;padding:0 6px;color:var(--muted);flex:0 0 auto;line-height:1.6}
-.adv-tag.ledger{color:var(--jade-deep);background:var(--jade-soft);border-color:#d3e4da}
+.adv-tag.ledger{color:var(--jade-deep);background:var(--jade-soft);border-color:var(--jade-line)}
 
 @media (max-width:760px){
   .chat-adv-panel{left:auto;right:0}

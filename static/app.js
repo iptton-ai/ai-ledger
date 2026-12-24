@@ -129,14 +129,14 @@ function visibleNavItems(){
 function booksSubTabsHtml(active){
   const cid = S.companyId ? '#/c/' + encodeURIComponent(S.companyId) : '#';
   const tabs = [['ledger','账本'], ['reports','报表'], ['assets','资产与折旧']];
-  return '<div class="tabbar" style="margin:-4px 0 14px" role="tablist">' +
+  return '<div class="tabbar tight" role="tablist">' +
     tabs.map(([k, lbl]) => '<a class="tab' + (active === k ? ' active' : '') + '" href="' + cid + '/' + k + '" role="tab">' + lbl + '</a>').join('') +
   '</div>';
 }
 function taxCloseSubTabsHtml(active){
   const cid = S.companyId ? '#/c/' + encodeURIComponent(S.companyId) : '#';
   const tabs = [['tax','税务与申报'], ['close','月结锁定']];
-  return '<div class="tabbar" style="margin:-4px 0 14px" role="tablist">' +
+  return '<div class="tabbar tight" role="tablist">' +
     tabs.map(([k, lbl]) => '<a class="tab' + (active === k ? ' active' : '') + '" href="' + cid + '/' + k + '" role="tab">' + lbl + '</a>').join('') +
   '</div>';
 }
@@ -245,7 +245,7 @@ function buildNav(){
     const href = (n.key === 'agency' || n.key === 'companies' || n.key === 'guide' || !S.companyId)
       ? n.href
       : '#/c/' + encodeURIComponent(S.companyId) + '/' + n.key;
-    const sep = (multi && idx === AGENCY_NAV.length) ? '<div style="height:1px;background:var(--line,#e2ddd1);margin:8px 10px;"></div>' : '';
+    const sep = (multi && idx === AGENCY_NAV.length) ? '<div class="nav-sep"></div>' : '';
     return sep + '<a class="nav-item" data-view="' + n.key + '" href="' + href + '">' + ICONS[n.icon] + '<span>' + n.label + '</span><span class="nav-badge hidden" data-badge="' + n.key + '"></span></a>';
   }).join('');
 }
@@ -273,7 +273,7 @@ function updateNavBadge(){
 }
 function buildSideFoot(){
   const c = S.boot.company;
-  $('#side-foot').innerHTML = '<b>' + esc(c.name) + '</b>' + (c.taxpayer_type === 'small_scale' ? '小规模纳税人' : esc(c.taxpayer_type)) + ' · ' + periodLabel(S.period) + '<br><span style="opacity:.7">' + esc(S.boot.ai.prompt_version) + '</span>';
+  $('#side-foot').innerHTML = '<b>' + esc(c.name) + '</b>' + (c.taxpayer_type === 'small_scale' ? '小规模纳税人' : esc(c.taxpayer_type)) + ' · ' + periodLabel(S.period) + '<br><span class="side-foot-ver">' + esc(S.boot.ai.prompt_version) + '</span>';
 }
 async function loadPolicies(){
   try { const p = await api('/api/policies'); S.policies = p.policies || []; } catch(e) { S.policies = []; }
@@ -610,7 +610,7 @@ async function viewToday(root){
   const pending = d.pending_proposals || [];
   const readyPending = pending.filter(p => p.status === 'ready');
   const pendingHtml = pending.length
-    ? readyBatchBarHtml(readyPending) + pending.map(p => '<div class="card decide-row"><div class="decide-main"><div class="decide-title">' + esc(p.title) + '</div><div class="decide-sub">' + esc(p.summary || '') + ' · 置信度 ' + confLabel(p.confidence) + ' · ' + statusLabel(p.status) + '</div></div><button class="btn primary" data-act="open-proposal" data-id="' + esc(p.id) + '">看提案</button></div>').join('')
+    ? readyBatchBarHtml(readyPending) + pending.map(p => '<div class="card decide-row"><div class="decide-main"><div class="decide-title">' + esc(p.title) + '</div><div class="decide-sub">' + esc(p.summary || '') + ' · 置信度 ' + confLabel(p.confidence) + ' · ' + statusLabel(p.status) + '</div></div><button class="btn" data-act="open-proposal" data-id="' + esc(p.id) + '">看提案</button></div>').join('')
     : '<div class="card empty">今天没有待你确认的事。说一句话，或去资料收集上传本月资料。</div>';
   // P0-4 逾期不随账期消失：Today 首屏列前 3 条
   const overdueList = Array.isArray(d.overdue) ? d.overdue : (d.next_obligation && obOverdue(d.next_obligation) ? [d.next_obligation] : []);
@@ -652,15 +652,13 @@ async function viewToday(root){
       { n: '3', label: '核税报税', href: cid + '/tax', done: hasAct && pendingN === 0 && odN === 0 },
       { n: '4', label: '月结锁定', href: cid + '/close', done: false }
     ];
-    return '<div class="card mt12" id="monthly-flow-bar" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">' +
-      '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+    return '<div class="flow-bar" id="monthly-flow-bar">' +
+      '<div class="flow-steps">' +
         steps.map((st, i) => {
           const isCur = i === activeIdx;
-          const style = isCur
-            ? 'font-weight:600;color:var(--jade,#256b51);background:rgba(37,107,81,.09);padding:4px 10px;border-radius:999px;text-decoration:none;'
-            : (st.done ? 'color:var(--jade,#256b51);padding:4px 8px;text-decoration:none;' : 'color:var(--muted,#667085);padding:4px 8px;text-decoration:none;');
-          const arrow = i < steps.length - 1 ? '<span class="muted tiny">→</span>' : '';
-          return '<a class="small" style="' + style + '" href="' + st.href + '">' + (st.done && !isCur ? '✓ ' : st.n + '. ') + esc(st.label) + '</a>' + arrow;
+          const cls = 'flow-step' + (isCur ? ' cur' : (st.done ? ' done' : ''));
+          const arrow = i < steps.length - 1 ? '<span class="flow-arrow" aria-hidden="true">→</span>' : '';
+          return '<a class="' + cls + '" href="' + st.href + '">' + (st.done && !isCur ? '✓ ' : st.n + '. ') + esc(st.label) + '</a>' + arrow;
         }).join('') +
       '</div>' +
       '<a class="btn sm primary" href="' + ctaHref + '">' + esc(ctaLabel) + '</a>' +
@@ -668,19 +666,22 @@ async function viewToday(root){
   })();
   // 壳模式：dsh 壳的提问在 DSH 会话里完成，不展示今天页的内置问账房输入框与快捷提问
   const quickUi = S.shell === 'dsh' ? '' :
-    '<div class="quick-wrap mt12"><input id="quick-input" placeholder="说一句话，问账房…" autocomplete="off"><button class="send-btn" id="quick-send" title="发送">↑</button></div>' +
+    '<div class="quick-wrap mt16"><input id="quick-input" placeholder="说一句话，问账房…" autocomplete="off"><button class="send-btn" id="quick-send" title="发送">↑</button></div>' +
     '<div class="chips">' + (function(){ const _cm = Number(String(S.period || '').slice(5, 7)) || 12; return ['华为云 ' + _cm + ' 月发票，帮我记一下','这个月要交什么税？','帮我月结', _cm + ' 月工资还是 5000'].map(t => '<button class="chip" data-act="quick" data-text="' + esc(t) + '">' + esc(t) + '</button>').join(''); })() + '</div>';
-  root.innerHTML = '<h1 class="h1">' + headline + '</h1>' + flowSteps + overdueHtml + onboardingHtml() + quickUi +
-    '<div class="stat-grid">' +
+  root.innerHTML = '<h1 class="h1">' + headline + '</h1>' + overdueHtml + flowSteps + onboardingHtml() +
+    '<div class="stat-grid mt12">' +
       '<div class="card stat"><div class="stat-top"><span>账上还有</span>' + whyLink('cash', '#/reports') + '</div><div class="num">' + fmt(d.cash_cents) + '</div><div class="stat-sub">库存现金 + 银行存款 + 其他货币资金 · ' + (dataThrough ? '截至 ' + esc(dataThrough) + '（最新凭证日）' : '暂无已过账凭证') + '</div></div>' +
       '<div class="card stat"><div class="stat-top"><span>这个月赚了多少</span>' + whyLink('profit', '#/reports') + '</div><div class="num' + (hasAct ? '' : ' no-data') + '">' + profitNum + '</div><div class="stat-sub">' + profitSub + '</div></div>' +
       '<div class="card stat"><div class="stat-top"><span>本季估算应缴（' + esc(taxQuarter) + '）</span>' + whyLink('tax', '#/tax') + '</div><div class="num">' + fmt(taxDue) + '</div>' +
         (taxMiniHtml ? '<div class="tax-mini">' + taxMiniHtml + '</div>' : '') +
         '<div class="stat-sub">估算，不等于申报表</div></div>' +
     '</div>' +
-    '<div class="card compliance-card mt12"><div class="row between"><div><div class="tiny">合规事项 · 不是税</div><div class="small">' + nextTxt + '</div></div><a class="small" href="#/tax">去税务页看全部 →</a></div></div>' +
+    quickUi +
     '<h2 class="h2">今天要你决定</h2>' + pendingHtml +
-    '<div class="card briefing mt24"><div class="brief-label">每日简报</div><p>' + esc(d.briefing) + '</p></div>' +
+    '<div class="info-strip">' +
+      '<div class="info-strip-col"><div class="info-strip-label">合规事项 · 不是税</div><p>' + nextTxt + ' · <a href="#/tax">查看全部 →</a></p></div>' +
+      '<div class="info-strip-col"><div class="info-strip-label">每日简报</div><p>' + esc(d.briefing) + '</p></div>' +
+    '</div>' +
     '<div class="section-row"><h2>最近入账</h2><a class="small" href="#/ledger/all">查看全部 ' + d.posted_count + ' 张凭证 →</a></div>' + voucherTable(d.recent_vouchers);
   const input = $('#quick-input');
   if (input) {
@@ -758,8 +759,8 @@ function readyBatchBarHtml(readyList){
   if (!readyList || !readyList.length) return '';
   const total = readyList.reduce((s, p) => s + proposalTotalCents(p), 0);
   const ids = readyList.map(p => p.id).join(',');
-  return '<div class="card" id="ready-batch-bar" style="margin-bottom:12px;border-color:rgba(37,107,81,.35);background:rgba(37,107,81,.04);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">' +
-    '<div><div class="strong" style="color:var(--jade,#256b51);">' + readyList.length + ' 笔绿灯提案已通过全部规则校验' + (total > 0 ? ' · 合计 ' + fmt(total) : '') + '</div>' +
+  return '<div class="card batch-bar" id="ready-batch-bar">' +
+    '<div><div class="batch-bar-title">' + readyList.length + ' 笔绿灯提案已通过全部规则校验' + (total > 0 ? ' · 合计 ' + fmt(total) : '') + '</div>' +
     '<div class="tiny">借贷平衡、日期在开放期间、小规模进项不可抵扣等规则已核对，可一次性确认入账。</div></div>' +
     '<button type="button" class="btn primary" data-act="proposals-confirm-all" data-ids="' + esc(ids) + '" data-total="' + total + '">一键确认全部 ' + readyList.length + ' 笔</button>' +
   '</div>';
@@ -1038,47 +1039,51 @@ async function viewInbox(root){
   const payStatusTxt = !runs.length ? '待生成' : (payPosted === runs.length ? '已全部入账' : (payProposed ? (payProposed + ' 条待确认') : (payDraft + ' 条待出提案')));
   const payBadge = !runs.length ? '' : (payPosted === runs.length ? 'jade' : 'amber');
 
-  const summaryHtml = '<div class="collect-summary">' +
-    '<button type="button" class="card collect-card' + (tab === 'invoices' ? ' active' : '') + '" data-act="inbox-tab" data-tab="invoices">' +
-      '<div class="collect-card-head"><span>发票</span><span class="badge ' + invBadge + '">' + esc(invStatusTxt) + '</span></div>' +
-      '<div class="collect-card-num">' + invoices.length + ' <span class="tiny">张</span></div>' +
-      '<div class="collect-card-sub">XML / OFD / PDF / JSON</div>' +
+  const openBadge = open.length ? 'amber' : 'jade';
+  const openStatusTxt = open.length ? (open.length + ' 笔待确认') : '暂无待办';
+
+  const summaryHtml = '<div class="collect-strip collect-tabs" role="tablist">' +
+    '<button type="button" class="collect-tab' + (tab === 'proposals' ? ' active' : '') + '" data-act="inbox-tab" data-tab="proposals" role="tab" aria-selected="' + (tab === 'proposals' ? 'true' : 'false') + '">' +
+      '<div class="collect-tab-head"><span>待确认提案</span><span class="badge ' + openBadge + '">' + esc(openStatusTxt) + '</span></div>' +
+      '<div class="collect-tab-num">' + open.length + ' <span class="tiny">笔</span></div>' +
+      '<div class="collect-tab-sub">规则校验后待你拍板</div>' +
     '</button>' +
-    '<button type="button" class="card collect-card' + (tab === 'bank' ? ' active' : '') + '" data-act="inbox-tab" data-tab="bank">' +
-      '<div class="collect-card-head"><span>银行流水</span><span class="badge ' + bankBadge + '">' + esc(bankStatusTxt) + '</span></div>' +
-      '<div class="collect-card-num">' + txns.length + ' <span class="tiny">笔</span></div>' +
-      '<div class="collect-card-sub">' + esc(acc ? acc.name : '未设置账户') + ' · 本期</div>' +
+    '<button type="button" class="collect-tab' + (tab === 'invoices' ? ' active' : '') + '" data-act="inbox-tab" data-tab="invoices" role="tab" aria-selected="' + (tab === 'invoices' ? 'true' : 'false') + '">' +
+      '<div class="collect-tab-head"><span>发票</span><span class="badge ' + invBadge + '">' + esc(invStatusTxt) + '</span></div>' +
+      '<div class="collect-tab-num">' + invoices.length + ' <span class="tiny">张</span></div>' +
+      '<div class="collect-tab-sub">XML / OFD / PDF / JSON</div>' +
     '</button>' +
-    '<div class="card collect-card collect-card-payroll' + (tab === 'payroll' ? ' active' : '') + '" data-act="inbox-tab" data-tab="payroll" role="button" tabindex="0">' +
-      '<div class="collect-card-head"><span>工资</span><span class="badge ' + payBadge + '">' + esc(payStatusTxt) + '</span></div>' +
-      '<div class="collect-card-num">' + runs.length + ' <span class="tiny">条</span></div>' +
-      '<div class="collect-card-sub row between"><span>花名册 ' + emps.length + ' 人</span>' + (!runs.length ? '<button type="button" class="btn sm primary collect-card-act" data-act="payroll-carry-forward">一键沿用</button>' : '') + '</div>' +
-    '</div>' +
+    '<button type="button" class="collect-tab' + (tab === 'bank' ? ' active' : '') + '" data-act="inbox-tab" data-tab="bank" role="tab" aria-selected="' + (tab === 'bank' ? 'true' : 'false') + '">' +
+      '<div class="collect-tab-head"><span>银行流水</span><span class="badge ' + bankBadge + '">' + esc(bankStatusTxt) + '</span></div>' +
+      '<div class="collect-tab-num">' + txns.length + ' <span class="tiny">笔</span></div>' +
+      '<div class="collect-tab-sub">' + esc(acc ? acc.name : '未设置账户') + ' · 本期</div>' +
+    '</button>' +
+    '<button type="button" class="collect-tab' + (tab === 'payroll' ? ' active' : '') + '" data-act="inbox-tab" data-tab="payroll" role="tab" aria-selected="' + (tab === 'payroll' ? 'true' : 'false') + '">' +
+      '<div class="collect-tab-head"><span>工资</span><span class="badge ' + payBadge + '">' + esc(payStatusTxt) + '</span></div>' +
+      '<div class="collect-tab-num">' + runs.length + ' <span class="tiny">条</span></div>' +
+      '<div class="collect-tab-sub">花名册 ' + emps.length + ' 人</div>' +
+    '</button>' +
   '</div>';
 
   const cm = Number(String(S.period || '').slice(5, 7)) || 12;
-  const dropHtml = '<div class="card drop-zone mt12" id="invoice-drop">' +
-    '<div class="strong">把发票、银行流水或工资表拖到这里</div>' +
-    '<div class="tiny mt8">自动识别文件类型并分流：发票（XML / OFD / PDF / JSON）、银行流水（CSV / XLSX / JSON）、工资表（CSV / JSON）</div>' +
-    '<div class="row" style="justify-content:center;margin-top:12px">' +
-      '<label class="btn primary" style="display:inline-block;cursor:pointer">上传发票（可多选）<input id="invoice-file" type="file" multiple accept=".xml,.ofd,.pdf,.json" style="display:none"></label>' +
-      '<label class="btn" style="display:inline-block;cursor:pointer">导入银行流水<input id="bank-quick-file" type="file" accept=".csv,.json,.xlsx,.xls" style="display:none"></label>' +
-      '<button type="button" class="btn" data-act="payroll-carry-forward">工资一键沿用</button>' +
-      '<button type="button" class="btn" data-act="reimburse-open">填报销单</button>' +
+  const dropHtml = '<div class="card drop-zone compact mt12" id="invoice-drop">' +
+    '<div class="drop-zone-row">' +
+      '<div class="drop-zone-info"><div class="strong">把发票、银行流水或工资表拖到这里</div><div class="tiny">自动识别：发票（XML/OFD/PDF/JSON）、流水（CSV/XLSX/JSON）、工资表（CSV/JSON）</div></div>' +
+      '<div class="drop-zone-actions">' +
+        '<label class="btn sm primary">上传发票<input id="invoice-file" type="file" multiple accept=".xml,.ofd,.pdf,.json" class="hidden"></label>' +
+        '<label class="btn sm">导入银行流水<input id="bank-quick-file" type="file" accept=".csv,.json,.xlsx,.xls" class="hidden"></label>' +
+        '<button type="button" class="btn sm" data-act="payroll-carry-forward">工资一键沿用</button>' +
+        '<button type="button" class="btn sm" data-act="reimburse-open">填报销单</button>' +
+      '</div>' +
     '</div>' +
-    '<div id="upload-status" class="tiny mt8"></div>' +
-    '<div class="chips" style="justify-content:center;margin-bottom:0">' +
-      '<button class="chip" data-act="quick" data-text="华为云 ' + cm + ' 月发票，帮我记一下">华为云 ' + cm + ' 月发票，帮我记一下</button>' +
+    '<div id="upload-status" class="tiny"></div>' +
+    '<div class="drop-zone-chips"><span class="tiny">快捷记账：</span>' +
+      '<button class="chip" data-act="quick" data-text="华为云 ' + cm + ' 月发票，帮我记一下">华为云 ' + cm + ' 月发票</button>' +
       '<button class="chip" data-act="quick" data-text="' + cm + ' 月工资还是 5000">' + cm + ' 月工资还是 5000</button>' +
     '</div>' +
   '</div>';
 
-  const tabbarHtml = '<div class="tabbar collect-tabs" role="tablist">' +
-    '<button type="button" class="tab' + (tab === 'proposals' ? ' active' : '') + '" data-act="inbox-tab" data-tab="proposals" role="tab">待确认提案 (' + open.length + ')</button>' +
-    '<button type="button" class="tab' + (tab === 'invoices' ? ' active' : '') + '" data-act="inbox-tab" data-tab="invoices" role="tab">发票 (' + invoices.length + ')</button>' +
-    '<button type="button" class="tab' + (tab === 'bank' ? ' active' : '') + '" data-act="inbox-tab" data-tab="bank" role="tab">银行流水 (' + txns.length + ')</button>' +
-    '<button type="button" class="tab' + (tab === 'payroll' ? ' active' : '') + '" data-act="inbox-tab" data-tab="payroll" role="tab">工资 (' + runs.length + ')</button>' +
-  '</div>';
+  const tabbarHtml = '';
 
   let panelHtml = '';
   if (tab === 'proposals') {
@@ -1099,7 +1104,7 @@ async function viewInbox(root){
     panelHtml = payrollSectionHtml(runs, emps);
   }
 
-  root.innerHTML = '<h1 class="h1">资料收集</h1><div class="sub" style="margin:-8px 0 14px">' + periodLabel(S.period) + ' · 收齐发票、银行流水、工资三样资料，确认提案后入账</div>' +
+  root.innerHTML = '<h1 class="h1">资料收集</h1><div class="sub sub-inline">' + periodLabel(S.period) + ' · 收齐发票、银行流水、工资三样资料，确认提案后入账</div>' +
     summaryHtml + dropHtml + tabbarHtml + '<div class="panel">' + panelHtml + '</div>';
 
   const fileEl = $('#invoice-file');
@@ -1201,14 +1206,13 @@ async function viewLedger(root){
     return tokens.every(t => raw.indexOf(t) >= 0 || compact.indexOf(t.replace(/[,\s¥￥]/g, '')) >= 0);
   };
   root.innerHTML = '<h1 class="h1">账与表</h1>' + booksSubTabsHtml('ledger') +
-    '<div class="row between" style="margin-bottom:12px"><div class="row">' +
+    '<div class="ledger-toolbar"><div class="ledger-filters">' +
       (allPeriods ? '<a class="chip" href="#/ledger">只看本期</a>' : '<a class="chip" href="#/ledger/all">全部期间</a>') +
       '<button class="chip ' + (filter === 'all' ? 'active' : '') + '" data-act="ledger-filter" data-filter="all">全部 ' + all.length + '</button>' +
       '<button class="chip ' + (filter === 'posted' ? 'active' : '') + '" data-act="ledger-filter" data-filter="posted">已过账 ' + posted + '</button>' +
       '<button class="chip ' + (filter === 'reversed' ? 'active' : '') + '" data-act="ledger-filter" data-filter="reversed">已冲销 ' + reversed + '</button>' +
-    '</div><div class="tiny">已过账不可改；只能冲销 + 更正 · 审计链可验证</div></div>' +
-    '<div class="ledger-tools"><div class="ledger-search">' + ICONS.search + '<input id="ledger-search" class="form-input" type="search" autocomplete="off" aria-label="搜索凭证" placeholder="搜索摘要 / 金额 / 科目 / 凭证号" value="' + esc(q0) + '"></div><button type="button" class="btn sm" id="ledger-clear">清空</button><span id="ledger-count" class="tiny"></span></div>' +
-    '<div id="ledger-table"></div>';
+    '</div><div class="ledger-search-group"><div class="ledger-search">' + ICONS.search + '<input id="ledger-search" class="form-input" type="search" autocomplete="off" aria-label="搜索凭证" placeholder="搜索摘要 / 金额 / 科目 / 凭证号" value="' + esc(q0) + '"></div><button type="button" class="btn sm" id="ledger-clear">清空</button><span id="ledger-count" class="tiny"></span></div></div>' +
+    '<div id="ledger-table"></div><div class="tiny mt12">已过账不可改；只能冲销 + 更正 · 审计链可验证</div>';
   const input = $('#ledger-search');
   const renderList = q => {
     const base = statusRows();
@@ -1282,8 +1286,8 @@ async function viewReports(root){
       '<details class="fold mt12"><summary>按科目明细（收入 ' + is.revenue_lines.length + ' 项 / 费用 ' + is.expense_lines.length + ' 项）</summary><div class="card mt8"><div class="row" style="gap:24px;align-items:flex-start"><div class="grow"><div class="tiny">收入</div>' + (is.revenue_lines.length ? is.revenue_lines.map(l => '<div class="kv"><span>' + esc(l.code) + ' ' + esc(l.name) + '</span><span class="v">' + fmt(l.amount_cents) + '</span></div>').join('') : '<div class="tiny">无</div>') + '</div><div class="grow"><div class="tiny">费用</div>' + (is.expense_lines.length ? is.expense_lines.map(l => '<div class="kv"><span>' + esc(l.code) + ' ' + esc(l.name) + '</span><span class="v">' + fmt(l.amount_cents) + '</span></div>').join('') : '<div class="tiny">无</div>') + '</div></div></div></details>';
   } else if (tab === 'bs') {
     const list = arr => arr.map(l => '<div class="kv"><span>' + esc(l.code) + ' ' + esc(l.name) + '</span><span class="v">' + fmt(l.amount_cents) + '</span></div>').join('');
-    panel = '<div class="grid-2" style="grid-template-columns:1fr 1fr"><div class="card"><h3 class="h3">资产</h3>' + list(bs.assets) + '<div class="kv" style="font-weight:700"><span>资产总计</span><span class="v">' + fmt(bs.asset_total_cents) + '</span></div></div>' +
-      '<div class="card"><h3 class="h3">负债和所有者权益</h3>' + list(bs.liabilities) + '<div class="kv" style="font-weight:700"><span>负债合计</span><span class="v">' + fmt(bs.liability_total_cents) + '</span></div>' + list(bs.equity) + '<div class="kv"><span>本年利润（计算）</span><span class="v">' + fmt(bs.current_year_profit_cents) + '</span></div><div class="kv" style="font-weight:700"><span>所有者权益合计</span><span class="v">' + fmt(bs.equity_total_cents) + '</span></div><div class="kv" style="font-weight:700"><span>负债和所有者权益总计</span><span class="v">' + fmt(bs.liability_total_cents + bs.equity_total_cents) + '</span></div></div></div>' +
+    panel = '<div class="grid-2 equal"><div class="card"><h3 class="h3">资产</h3>' + list(bs.assets) + '<div class="kv total"><span>资产总计</span><span class="v">' + fmt(bs.asset_total_cents) + '</span></div></div>' +
+      '<div class="card"><h3 class="h3">负债和所有者权益</h3>' + list(bs.liabilities) + '<div class="kv total"><span>负债合计</span><span class="v">' + fmt(bs.liability_total_cents) + '</span></div>' + list(bs.equity) + '<div class="kv"><span>本年利润（计算）</span><span class="v">' + fmt(bs.current_year_profit_cents) + '</span></div><div class="kv total"><span>所有者权益合计</span><span class="v">' + fmt(bs.equity_total_cents) + '</span></div><div class="kv total"><span>负债和所有者权益总计</span><span class="v">' + fmt(bs.liability_total_cents + bs.equity_total_cents) + '</span></div></div></div>' +
       '<div class="row mt12"><span class="badge ' + (bs.balanced ? 'jade' : 'red') + '">' + (bs.balanced ? '资产负债表平衡' : '资产负债表不平衡') + '</span><span class="tiny">资产 = 负债 + 所有者权益（含本年利润）</span></div>';
   } else if (tab === 'tb') {
     panel = '<div class="card"><div class="row between"><div>借方合计 <b class="num">' + fmt(tb.total_debit_cents) + '</b> · 贷方合计 <b class="num">' + fmt(tb.total_credit_cents) + '</b></div><span class="badge ' + (tb.balanced ? 'jade' : 'red') + '">' + (tb.balanced ? '试算平衡' : '不平衡') + '</span></div></div>' +
@@ -1298,7 +1302,7 @@ async function viewReports(root){
     ? '<div class="small"><span class="badge jade">AI 解释</span> <span class="muted">' + esc(explain) + '</span>' + (explainExtra ? ' <span class="muted">' + esc(explainExtra) + '</span>' : '') + '</div>'
     : '<div class="small report-empty"><span class="badge amber">本月提示</span> <span>' + esc(monthTxt) + '还没有凭证，本月报表暂无数据。</span><div class="tiny mt8">本月净利润和各项费用暂为 ¥0.00；记一笔凭证或导入流水后，这里会自动更新。' + (prev ? '上月报表仅作历史对比，不代表本月发生额。' : '') + '</div></div>';
   root.innerHTML = '<h1 class="h1">账与表</h1>' + booksSubTabsHtml('reports') +
-    '<div class="card"><div class="row between"><div><div class="tiny">' + periodLabel(S.period) + ' · 小企业会计准则</div><div style="font-size:21px;font-weight:700;margin-top:4px">本月净利润 ' + fmt(is.net_profit_cents) + '</div></div><div class="right"><div class="tiny">本年累计净利润</div><div class="strong num" style="font-size:18px">' + fmt(st.ytd_net_profit_cents) + '</div></div></div><div class="divider"></div>' + explainHtml + '</div>' +
+    '<div class="card"><div class="row between"><div><div class="tiny">' + periodLabel(S.period) + ' · 小企业会计准则</div><div class="report-hero-amt">本月净利润 ' + fmt(is.net_profit_cents) + '</div></div><div class="right"><div class="tiny">本年累计净利润</div><div class="report-hero-ytd">' + fmt(st.ytd_net_profit_cents) + '</div></div></div><div class="divider"></div>' + explainHtml + '</div>' +
     '<div class="tabbar">' + tabs + '</div><div class="panel">' + panel + '</div>' + budgetHtml(budget);
 }
 function budgetHtml(b){
@@ -1389,7 +1393,7 @@ async function viewTax(root){
   const pols = t.policies || [];
   const allNotes = Array.isArray(t.notes) ? t.notes : [];
   const vatNotes = (vat.notes || []).filter(n => !allNotes.includes(n));
-  root.innerHTML = '<div class="tk-tax-head"><div><h1 class="h1">报税与月结</h1><div class="sub" style="margin:-8px 0 14px">' + esc(S.boot.company.region) + ' · 小规模纳税人 · ' + periodLabel(S.period) + ' · 按季申报</div></div>' +
+  root.innerHTML = '<div class="tk-tax-head"><div><h1 class="h1">报税与月结</h1><div class="sub sub-inline">' + esc(S.boot.company.region) + ' · 小规模纳税人 · ' + periodLabel(S.period) + ' · 按季申报</div></div>' +
     '<div class="tk-head-actions"><button type="button" class="btn sm" data-act="tk-open-wizard">接管设置</button><button type="button" class="btn sm" data-act="tk-bulk-agency">批量处理历史逾期</button></div></div>' +
     taxCloseSubTabsHtml('tax') +
     verifyBannerHtml +
@@ -1412,16 +1416,16 @@ async function viewTax(root){
         '<div class="kv"><span>个人所得税 · 工资薪金</span><span class="v"><span class="tiny">随工资预扣</span></span></div>' +
         '<div class="kv"><span>印花税</span><span class="v"><span class="num">' + amt('stamp') + '</span> <span class="tiny">0.03% / 0.025%</span></span></div>' +
       '</div>' +
-      '<div class="card"><h3 class="h3">税额分项 · 为什么是 ' + fmt(taxDue) + '？</h3>' +
+      '<div class="card"><h3 class="h3">重算：专票 / 未开票销售额（元）</h3><div class="form-row"><input id="tax-special" class="form-input" type="number" step="0.01" min="0" value="' + (t.special_cents / 100).toFixed(2) + '" placeholder="专票销售额"><input id="tax-unissued" class="form-input" type="number" step="0.01" min="0" value="' + (t.unissued_cents / 100).toFixed(2) + '" placeholder="未开票销售额"></div><div class="form-row"><button class="btn" data-act="tax-recalc">重新估算</button><span class="tiny" style="align-self:center">不修改账本，仅重算估算</span></div></div>' +
+      '<details class="tax-ref-fold"><summary>查看口径依据与政策原文（' + pols.length + ' 条）</summary>' +
         (vatNotes.length ? '<div class="small">' + vatNotes.map(esc).join('<br>') + '</div><div class="divider"></div>' : '') +
         '<div class="tiny">本季销售额 ' + fmt(t.sales_cents) + '（普票 ' + fmt(t.general_cents) + ' · 专票 ' + fmt(t.special_cents) + ' · 未开票 ' + fmt(t.unissued_cents) + '）</div>' +
         '<div class="tiny mt8">企业所得税（累计利润口径）' + fmt((t.cit || {}).tax_cents) + ' · ' + esc(((t.cit || {}).notes || [])[0] || '') + '</div>' +
         (allNotes.length ? '<div class="tiny mt8">' + allNotes.map(esc).join('<br>') + '</div>' : '') +
         '<div class="mt8">' + (vat.policy_ids || []).map(id => { const p = policyById(id); return p ? '<span class="ev-chip" title="' + esc(p.article) + '">' + esc(p.doc_no) + '</span>' : ''; }).join(' ') + '</div>' +
-      '</div>' +
-      '<div class="card"><h3 class="h3">重算：专票 / 未开票销售额（元）</h3><div class="form-row"><input id="tax-special" class="form-input" type="number" step="0.01" min="0" value="' + (t.special_cents / 100).toFixed(2) + '" placeholder="专票销售额"><input id="tax-unissued" class="form-input" type="number" step="0.01" min="0" value="' + (t.unissued_cents / 100).toFixed(2) + '" placeholder="未开票销售额"></div><div class="form-row"><button class="btn" data-act="tax-recalc">重新估算</button><span class="tiny" style="align-self:center">不修改账本，仅重算估算</span></div></div>' +
-      '<div class="card"><h3 class="h3">政策提醒</h3><div class="small">小规模减免执行至 2027-12-31<br>2027 年社保基数待公布<br><span class="tiny">政策库最后核对 2026-12-18</span></div></div>' +
-      '<div class="card"><h3 class="h3">政策引用</h3>' + pols.map(p => '<div class="policy-item"><div class="p-title">' + esc(p.doc_no) + '</div><div class="p-body">' + esc(p.summary) + ' <a href="' + esc(p.url) + '" target="_blank" rel="noreferrer">官方原文 ↗</a></div></div>').join('') + '</div>' +
+        '<div class="divider"></div><div class="small"><b>政策提醒</b><br>小规模减免执行至 2027-12-31 · 2027 年社保基数待公布<br><span class="tiny">政策库最后核对 2026-12-18</span></div>' +
+        (pols.length ? '<div class="divider"></div>' + pols.map(p => '<div class="policy-item"><div class="p-title">' + esc(p.doc_no) + '</div><div class="p-body">' + esc(p.summary) + ' <a href="' + esc(p.url) + '" target="_blank" rel="noreferrer">官方原文 ↗</a></div></div>').join('') : '') +
+      '</details>' +
     '</div></div>';
   // P3 前端扩展（对账 / 跨境结算 / 回执库 / 自动化脚本）由独立文件提供，这里只做挂载钩子
   if (window.TaxTools && typeof window.TaxTools.mountTaxPage === 'function') {
@@ -1444,7 +1448,7 @@ function checkRow(it){
   const href = checkActionHref(it);
   let inlineAct = '';
   if (st === 'fail' && it.code === 'proposals') {
-    inlineAct = '<button type="button" class="btn sm primary" data-act="close-fix-proposals" style="margin-right:6px;">原地确认绿灯提案</button>';
+    inlineAct = '<button type="button" class="btn sm primary" data-act="close-fix-proposals">原地确认绿灯提案</button>';
   }
   const act = inlineAct + (href ? '<a class="check-action" href="' + href + '">去处理 →</a>' : '');
   return '<div class="check-row ' + st + '">' + ico + '<div class="check-main"><div class="check-title">' + esc(it.title) + '</div><div class="check-detail">' + esc(it.detail) + '</div></div>' + act + '</div>';
@@ -1465,9 +1469,9 @@ async function viewClose(root){
     }).join('') + '</div>' : '';
   const onlyVouchersMissing = !closed && blockers.length === 1 && blockers[0].code === 'vouchers';
   const quickFixBar = !closed
-    ? '<div class="row" style="gap:8px;flex-wrap:wrap;margin:10px 0;"><button type="button" class="btn sm" data-act="asset-depreciation">一键计提折旧提案</button><button type="button" class="btn sm" data-act="prepaid-amortize">一键摊销费用提案</button></div>'
+    ? '<div class="close-quick-bar"><button type="button" class="btn sm" data-act="asset-depreciation">一键计提折旧提案</button><button type="button" class="btn sm" data-act="prepaid-amortize">一键摊销费用提案</button></div>'
     : '';
-  root.innerHTML = '<h1 class="h1">报税与月结</h1><div class="sub" style="margin:-8px 0 14px">' + periodLabel(S.period) + ' · ' + (closed ? '已结账' : '待结账') + '</div>' +
+  root.innerHTML = '<h1 class="h1">报税与月结</h1><div class="sub sub-inline">' + periodLabel(S.period) + ' · ' + (closed ? '已结账' : '待结账') + '</div>' +
     taxCloseSubTabsHtml('close') +
     '<div class="grid-2"><div class="card"><h3 class="h3">结账检查清单</h3>' + blockersHtml + items.map(checkRow).join('') + quickFixBar + '<div class="divider"></div>' +
       '<div class="row between"><div class="tiny">结账后期间锁定，不能过账；重开需填写原因并留痕。' + (!closed && !canClose ? '<br>先处理上面未完成项，按钮才能点。' : '') + '</div><div class="row">' + (closed ? '<button class="btn" data-act="reopen-period">重开期间</button>' : ((onlyVouchersMissing ? '<button class="btn" data-act="close-zero-period">本月无业务 · 零业务结账</button>' : '') + '<button class="btn primary" data-act="close-period" ' + (canClose ? '' : 'disabled') + '>一键结账</button>')) + '</div></div></div>' +
