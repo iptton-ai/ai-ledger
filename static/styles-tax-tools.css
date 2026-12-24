@@ -82,7 +82,8 @@
 .tt-guide-label{flex:0 0 76px;color:var(--muted);font-size:12px;padding-top:1px}
 .tt-guide-steps{margin:0;padding-left:20px}
 .tt-guide-steps li{margin:2px 0}
-.tt-guide-foot{margin-top:16px;display:flex;justify-content:flex-end}
+.tt-guide-foot{margin-top:16px;display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap}
+.tt-guide-flow{margin-right:auto;color:var(--muted,#888)}
 
 /* dsh 壳 chat 页提示 */
 .tt-dsh-prompt{text-align:center}

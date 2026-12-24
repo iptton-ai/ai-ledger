@@ -273,7 +273,10 @@
       (how.length ? '<div class="tt-guide-row"><span class="tt-guide-label">办理步骤</span><ol class="tt-guide-steps">' +
         how.map(function(h){ return '<li>' + esc(guideStepText(h)) + '</li>'; }).join('') + '</ol></div>' : '') +
       (g.receipt_name ? '<div class="tt-guide-row"><span class="tt-guide-label">回执名称</span><span>' + esc(g.receipt_name) + '</span></div>' : '') +
-      '<div class="tt-guide-foot"><button type="button" class="btn" data-act="close-modal">知道了</button></div>' +
+      '<div class="tt-guide-foot">' +
+        '<span class="tiny tt-guide-flow" id="tt-guide-flow">' + (needsBrowser(g) ? '正在检查是否录过这个流程…' : '') + '</span>' +
+        '<button type="button" class="btn primary" data-act="tt-guide-ai">让 AI 带我办</button>' +
+        '<button type="button" class="btn" data-act="close-modal">知道了</button></div>' +
     '</div>';
   }
 
@@ -794,7 +797,72 @@
       } catch(e) {}
     }
     if (!guide) { toast('这条义务暂时没有操作指引', 'err'); return; }
+    TT.guideCtx = { o: o, guide: guide, flow: null, checked: false };
     root.openModal(renderGuideHtml(guide, o && o.title), false);
+    if (needsBrowser(guide)) {
+      var ctx = TT.guideCtx;
+      ctx.flow = await fetchFlow(guide.system_id);
+      ctx.checked = true;
+      var tip = elById('tt-guide-flow');
+      if (tip && TT.guideCtx === ctx) {
+        tip.textContent = ctx.flow
+          ? '已录过流程「' + (ctx.flow.name || guide.system_id) + '」，AI 会按流程办理'
+          : '还没录过这个流程，AI 会先办一次并同时录下';
+      }
+    }
+  }
+
+  /* 需要操作浏览器：有官方系统标识且有网址（「本地」类义务不需要） */
+  function needsBrowser(g){
+    return !!(g && g.system_id && safeHttpUrl(g.url));
+  }
+
+  async function fetchFlow(system){
+    if (!system) return null;
+    try {
+      var r = await api('/api/flows/' + encodeURIComponent(system));
+      var f = r && (r.flow || r);
+      return (f && (f.script || f.system)) ? f : null;
+    } catch(e) { return null; }   // 404 = 未录制
+  }
+
+  function buildGuidePrompt(ctx){
+    var o = ctx.o || {}, g = ctx.guide || {};
+    var how = (Array.isArray(g.how) ? g.how : []).map(function(h, i){ return (i + 1) + '. ' + guideStepText(h); }).join('\n');
+    var base = (root.location && root.location.origin) || 'http://127.0.0.1:8790';
+    var lines = [
+      '请带我办理这件事：「' + (o.title || g.system_name || '') + '」' + (o.due_date ? '（截止 ' + o.due_date + '）' : '') + '。',
+      g.system_name ? '办理系统：' + g.system_name + (g.entry ? '；入口：' + g.entry : '') : '',
+      g.url ? '官方链接：' + g.url : '',
+      how ? '参考步骤：\n' + how : '',
+      g.receipt_name ? '完成后需要保存的回执：' + g.receipt_name : ''
+    ];
+    if (needsBrowser(g)) {
+      var sys = g.system_id;
+      var body = JSON.stringify({ system: sys, name: o.title || g.system_name || sys, url: g.url, script: '<ego-browser 脚本>', note: '<前置条件与注意事项>' });
+      lines.push('',
+        '这件事需要操作浏览器，请按以下规则执行（用 ego-browser，使用我已登录的浏览器）：',
+        '1. 先检查是否录过流程：GET ' + base + '/api/flows/' + encodeURIComponent(sys) + '（404 表示没录过）。' +
+          (ctx.checked ? '（页面刚查过：' + (ctx.flow ? '已录过，名称「' + (ctx.flow.name || sys) + '」' : '没有录过') + '）' : ''),
+        '2. 如果没录过：先实际办一次，同时把每一步（打开的网址、点击/填写的元素与取值来源、等待条件）录成可复跑的 ego-browser 脚本；办完后 POST ' + base + '/api/flows 保存，body 形如 ' + body + '。',
+        '3. 如果录过：读取返回的 script 与 note，严格按流程执行。',
+        '4. 如果按流程受阻（页面改版、元素找不到、多了弹窗或步骤等）：设法完成这次办理，然后把修正后的完整脚本用同一个 system 重新 POST 保存覆盖旧流程，并在 note 里写明改了什么、为什么。',
+        '5. 安全边界：遇到验证码、人脸/短信验证、扫码登录时停下来请我亲自完成；正式「提交申报 / 缴款 / 确认」前，先把要提交的关键数字列给我，得到我明确同意后再点。数字以本系统 API 为准，不要自己估算。',
+        '6. 办完后告诉我结果，并提醒我保存回执、在待办里标记完成。');
+    } else {
+      lines.push('', '这件事不需要操作外部网站，请结合本系统账本数据（' + base + '/api/…）告诉我具体该怎么办；任何入账只出提案，等我确认。');
+    }
+    return lines.filter(function(s){ return s !== ''; }).join('\n');
+  }
+
+  async function guideToAI(){
+    var ctx = TT.guideCtx;
+    if (!ctx) return;
+    if (needsBrowser(ctx.guide) && !ctx.checked) { ctx.flow = await fetchFlow(ctx.guide.system_id); ctx.checked = true; }
+    var prompt = buildGuidePrompt(ctx);
+    if (typeof root.closeModal === 'function') root.closeModal();
+    if (typeof root.quickSend === 'function') { await root.quickSend(prompt); return; }
+    toast('AI 对话暂不可用', 'err');
   }
 
   /* ───────────────────────── data-act 路由 ───────────────────────── */
@@ -804,6 +872,7 @@
     if (act === 'tt-open-receipts') { openReceiptsModal(); return true; }
     if (act === 'tt-open-flows' || act === 'tt-flows-open') { openFlowsModal(); return true; }
     if (act === 'tt-guide') { await openGuideModal(ds.id); return true; }
+    if (act === 'tt-guide-ai') { await guideToAI(); return true; }
     if (act === 'tt-recon-reload') { await loadReconciliations(); return true; }
     if (act === 'tt-recon-save') { await saveReconciliation(); return true; }
     if (act === 'tt-recon-edit') { editReconciliation(ds.id); return true; }
