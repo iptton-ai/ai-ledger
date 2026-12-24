@@ -13,15 +13,16 @@
 ## 1. Git 数据保存纪律（硬规则，用户明确要求）
 
 1. **动手前先确认基线**：先 `git status --short` 与 `git log --oneline -5`。有未提交改动先判断归属；**绝不覆盖、回退或丢弃别人未提交的改动**。需要开工快照时先提交（或至少 `git stash push -u` 并告知）。
-2. **小步增量提交，不等里程碑**：每完成一个可验证的任务条目（含对应门禁通过）就立刻 `git add` + `git commit`，提交信息引用任务编号（如 `ux: P0-1 空账期文案 + P0-2 数据截至日`）并写明验证结果。中断/崩溃时已提交的就是无需对账的事实。
-3. **分支 + tag 留痕**：整改在独立分支（当前 `ux-fix-20261221`，基线 tag `baseline-ux-review-20261221`，基线提交 `ea340df`）上进行；每个阶段收口打 tag（如 `ux-p0`）。完成后合并回 `main`。
-4. **子代理禁 git 写操作**：并行子代理不执行 `git add/commit/checkout/reset/stash` 等任何写操作（只读查看 `git status/diff` 也不做）；**由主协调者（lead）独占提交权**。子代理用文件列举与 `git diff` 之外的只读方式盘点现状；提交前 lead 必须复核 `git diff` 并独立跑门禁。
-5. **禁止破坏性命令**：`git reset --hard`、`git checkout -- .`、`git clean -fd`、`git push --force`、改写已提交历史（rebase/amend）一律禁止；要回滚用 `git revert` 或新提交。删除/移动文件前确认绝对路径。
-6. **提交前门禁**：前端 `node --check static/*.js`；后端 `CARGO_HOME="$PWD/.cargo-home" cargo test`；集成用隔离 DB 的 Playwright E2E。门禁不过的改动不入库（可留在工作区或 WIP 分支并说明）。
-7. **数据不丢**：改库前先快照 `cp data/ai-ledger.db var/ai-ledger.db.$(date +%Y%m%d-%H%M%S).bak`（WAL 模式下同时拷 `-wal`/`-shm`，或用 `sqlite3 .backup`）；E2E / 走查一律用 **DB 副本 + 独立端口**（见 §4），不许拿真实 `data/ai-ledger.db` 做破坏性试验。
-8. **不提交敏感物 / 产物**：`target/`、`data/ai-ledger.db*`、`var/`、`shots/`、`.cargo-home/`、`node_modules/` 已在 `.gitignore`，不要 `git add -f`。提交前检查 diff 里没有 token / API Key / 绝对个人路径。
-9. **有 remote 就推送**：若配置了 remote，每个里程碑提交后 `git push -u origin <branch>`；无 remote 时本地提交 + tag 即算保存。
-10. **收尾**：合并前 `git status` 必须干净（或有明确说明）；在 `docs/13` 的进度日志里记录提交号、门禁结果与遗留项。
+2. **任务完成主动提交（无需用户催促）**：AI 每完成一项用户交办的代码、配置或文档任务并通过门禁（`./scripts/check.sh`）后，**应主动执行 `git add` + `git commit`**，在最终回复中注明提交号与验证结果，不把已完成改动滞留在未提交工作区（并行子代理按第 5 条由主协调者统一提交）。
+3. **小步增量提交，不等里程碑**：每完成一个可验证的任务条目（含对应门禁通过）就立刻 `git add` + `git commit`，提交信息引用任务编号（如 `ux: P0-1 空账期文案 + P0-2 数据截至日`）并写明验证结果。中断/崩溃时已提交的就是无需对账的事实。
+4. **分支 + tag 留痕**：整改在独立分支（当前 `ux-fix-20261221`，基线 tag `baseline-ux-review-20261221`，基线提交 `ea340df`）上进行；每个阶段收口打 tag（如 `ux-p0`）。完成后合并回 `main`。
+5. **子代理禁 git 写操作**：并行子代理不执行 `git add/commit/checkout/reset/stash` 等任何写操作（只读查看 `git status/diff` 也不做）；**由主协调者（lead）独占提交权**。子代理用文件列举与 `git diff` 之外的只读方式盘点现状；提交前 lead 必须复核 `git diff` 并独立跑门禁。
+6. **禁止破坏性命令**：`git reset --hard`、`git checkout -- .`、`git clean -fd`、`git push --force`、改写已提交历史（rebase/amend）一律禁止；要回滚用 `git revert` 或新提交。删除/移动文件前确认绝对路径。
+7. **提交前门禁**：前端 `node --check static/*.js`；后端 `CARGO_HOME="$PWD/.cargo-home" cargo test`；集成用隔离 DB 的 Playwright E2E。门禁不过的改动不入库（可留在工作区或 WIP 分支并说明）。
+8. **数据不丢**：改库前先快照 `cp data/ai-ledger.db var/ai-ledger.db.$(date +%Y%m%d-%H%M%S).bak`（WAL 模式下同时拷 `-wal`/`-shm`，或用 `sqlite3 .backup`）；E2E / 走查一律用 **DB 副本 + 独立端口**（见 §4），不许拿真实 `data/ai-ledger.db` 做破坏性试验。
+9. **不提交敏感物 / 产物**：`target/`、`data/ai-ledger.db*`、`var/`、`shots/`、`.cargo-home/`、`node_modules/` 已在 `.gitignore`，不要 `git add -f`。提交前检查 diff 里没有 token / API Key / 绝对个人路径。
+10. **有 remote 就推送**：若配置了 remote，每个里程碑提交后 `git push -u origin <branch>`；无 remote 时本地提交 + tag 即算保存。
+11. **收尾**：合并前 `git status` 必须干净（或有明确说明）；在 `docs/13` 的进度日志里记录提交号、门禁结果与遗留项。
 
 ## 2. 并行协作与文件所有权
 
