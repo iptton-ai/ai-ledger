@@ -203,3 +203,52 @@ test('归档会话：workspace/follow 的 archivedSessionIds 过滤 session/list
   assert.equal(Dsh.S.sessions.get('s4').agentPreset, 'ptc');
   Dsh.S.mux.disconnect();
 });
+
+test('Dsh.answer：遇到 Remote event result belongs to another Peer 时重建 mux 并用新 clientId 重试成功', async () => {
+  Dsh.S.status = { connected: true, cwd: '/x' };
+  Dsh.S.pending.clear();
+  Dsh.S.clientId = null;
+  let attempts = 0;
+  const seenClientIds = [];
+  sandbox.fetch = async (url, init) => {
+    const body = init && init.body ? JSON.parse(init.body) : {};
+    if (body.method === '$events/result') {
+      attempts += 1;
+      seenClientIds.push(body.args.clientId);
+      if (attempts === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            type: 'server-response',
+            result: { ok: false, error: { code: 'gateway/interactions-forbidden', message: 'typert gateway: $events/result: Remote event result belongs to another Peer' } },
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ type: 'server-response', result: { ok: true } }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ type: 'server-response', result: { ok: true, value: { items: [] } } }) };
+  };
+  Dsh.S.mux = null;
+  await Dsh.start();
+  const ws1 = FakeWebSocket.last;
+  ws1.open();
+  const evOpen1 = sent.findLast((f) => f.type === 'open' && f.endpoint === '$events');
+  ws1.frame({ type: 'item', streamId: evOpen1.streamId, value: { type: 'ready', clientId: 'client-old', host: { home: '/h' } } });
+  ws1.frame({ type: 'item', streamId: evOpen1.streamId, value: { type: 'waterfall', eventId: 'ev-q1', agentId: 's1', event: 'user-questions/request', request: { questions: [] } } });
+  assert.equal(Dsh.S.clientId, 'client-old');
+  assert.equal(Dsh.S.pending.has('ev-q1'), true);
+
+  const ansPromise = Dsh.answer('ev-q1', { kind: 'result', value: { answers: [] } });
+  // 等待首次 RPC 失败并触发 mux.reconnect() 建新 WS
+  await new Promise((r) => setTimeout(r, 20));
+  const ws2 = FakeWebSocket.last;
+  assert.notEqual(ws2, ws1, 'Peer 漂移后应强制新建 mux WebSocket');
+  ws2.open();
+  const evOpen2 = sent.findLast((f) => f.type === 'open' && f.endpoint === '$events');
+  ws2.frame({ type: 'item', streamId: evOpen2.streamId, value: { type: 'ready', clientId: 'client-new', host: { home: '/h' } } });
+  await ansPromise;
+  assert.deepEqual(seenClientIds, ['client-old', 'client-new']);
+  assert.equal(Dsh.S.pending.has('ev-q1'), false);
+  Dsh.S.mux.disconnect();
+});

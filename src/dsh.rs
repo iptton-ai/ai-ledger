@@ -52,6 +52,10 @@ struct Inner {
 pub struct DshGateway {
     http: reqwest::Client,
     inner: RwLock<Inner>,
+    /// 串行化 Cookie / Peer 切换（connect / open_upstream / rpc 401 恢复），
+    /// 保证活动 mux 与一元 RPC 始终共享同一 Peer（否则 $events/result 会报
+    /// "Remote event result belongs to another Peer"）。
+    auth_lock: Mutex<()>,
     active: Mutex<Option<(mpsc::Sender<Message>, watch::Sender<bool>)>>,
 }
 
@@ -75,6 +79,7 @@ impl DshGateway {
                 cwd: std::env::var("AI_LEDGER_DSH_CWD").ok().or_else(|| std::env::current_dir().ok().map(|p| p.display().to_string())),
                 mux_open: false,
             }),
+            auth_lock: Mutex::new(()),
             active: Mutex::new(None),
         }
     }
@@ -95,29 +100,60 @@ impl DshGateway {
     }
 
     /// 记录入口地址并用启动令牌换取 API Cookie。`url` 为空时沿用已记录的地址。
+    /// 若已有同源同令牌的活动 mux 连接，保留当前 Peer/Cookie，避免与活动事件流发生 Peer 漂移。
     pub async fn connect(&self, url: Option<&str>, cwd: Option<&str>) -> Result<Value, String> {
-        {
+        let _auth = self.auth_lock.lock().await;
+        let (changed, keep_active_peer) = {
             let mut g = self.inner.write().unwrap();
             if let Some(cwd) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
                 g.cwd = Some(cwd.to_string());
             }
+            let mut changed = false;
             if let Some(url) = url.map(str::trim).filter(|s| !s.is_empty()) {
                 let (origin, token) = parse_launch_url(url)
                     .ok_or_else(|| "DSH 地址无效：需要 http(s)://127.0.0.1:<端口>/…?token=…".to_string())?;
-                if g.origin.as_deref() != Some(origin.as_str()) {
+                if g.origin.as_deref() != Some(origin.as_str()) || g.token.as_deref() != Some(token.as_str()) {
+                    changed = true;
                     g.cookie = None;
                 }
                 g.origin = Some(origin);
                 g.token = Some(token);
             }
+            let keep = !changed && g.mux_open && g.cookie.is_some();
+            (changed, keep)
+        };
+        if keep_active_peer {
+            let g = self.inner.read().unwrap();
+            return Ok(json!({ "ok": true, "origin": g.origin, "connected": true }));
         }
-        self.reconnect().await?;
-        let g = self.inner.read().unwrap();
-        Ok(json!({ "ok": true, "origin": g.origin, "connected": g.cookie.is_some() }))
+        if changed {
+            self.supersede_active().await;
+        }
+        let cookie = self.fetch_cookie().await?;
+        let origin = {
+            let mut g = self.inner.write().unwrap();
+            g.cookie = Some(cookie);
+            if changed {
+                g.mux_open = false;
+            }
+            g.origin.clone()
+        };
+        Ok(json!({ "ok": true, "origin": origin, "connected": true }))
+    }
+
+    async fn supersede_active(&self) {
+        let old = self.active.lock().await.take();
+        if let Some((old_tx, old_flag)) = old {
+            let _ = old_flag.send(true);
+            let _ = old_tx
+                .send(Message::Close(Some(axum::extract::ws::CloseFrame { code: CLOSE_SUPERSEDED, reason: "已被新的连接取代".into() })))
+                .await;
+        }
     }
 
     /// 调 `GET /connect` 换取新的 API Cookie（每次都新建 Peer；旧 Cookie 在其 mux 断开时才失效）。
-    async fn reconnect(&self) -> Result<(), String> {
+    /// 只返回新 Cookie，不直接写 `inner.cookie`，由调用方在持 `auth_lock` 下决定何时生效。
+    async fn fetch_cookie(&self) -> Result<String, String> {
         let (origin, token) = {
             let g = self.inner.read().unwrap();
             (g.origin.clone(), g.token.clone())
@@ -148,13 +184,12 @@ impl DshGateway {
                 if body.is_empty() { String::new() } else { format!("：{}", body.chars().take(200).collect::<String>()) }
             ));
         }
-        let cookie = cookie.ok_or_else(|| "DSH 没有返回 API Cookie".to_string())?;
-        self.inner.write().unwrap().cookie = Some(cookie);
-        Ok(())
+        cookie.ok_or_else(|| "DSH 没有返回 API Cookie".to_string())
     }
 
     /// 一元 RPC：`method` 形如 `session/list`，`args` 是参数对象（端点若无参数则传 `{}`）。
-    /// 返回 DSH 的 HTTP 状态码与响应信封；Cookie 失效（401/403）且没有 mux 在线时换新 Cookie 重试一次。
+    /// 返回 DSH 的 HTTP 状态码与响应信封；Cookie 失效（401/403）时优先复用已轮换的新 Cookie，
+    /// 若无 mux 在线且 Cookie 未变则换新 Cookie 重试一次。
     pub async fn rpc(&self, method: &str, args: Value) -> Result<(u16, Value), String> {
         if !valid_endpoint(method) {
             return Err(format!("非法端点：{}", method));
@@ -173,8 +208,15 @@ impl DshGateway {
         let mut cookie = match cookie {
             Some(c) => c,
             None => {
-                self.reconnect().await?;
-                self.inner.read().unwrap().cookie.clone().unwrap_or_default()
+                let _auth = self.auth_lock.lock().await;
+                let existing = self.inner.read().unwrap().cookie.clone();
+                if let Some(existing) = existing {
+                    existing
+                } else {
+                    let c = self.fetch_cookie().await?;
+                    self.inner.write().unwrap().cookie = Some(c.clone());
+                    c
+                }
             }
         };
         let mut attempts = 0;
@@ -194,12 +236,25 @@ impl DshGateway {
             let ctype = res.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
             let bytes = res.bytes().await.map_err(|e| format!("读取 DSH 响应失败：{}", e))?;
             if (status == 401 || status == 403) && attempts == 1 {
-                let mux_open = self.inner.read().unwrap().mux_open;
+                let _auth = self.auth_lock.lock().await;
+                let (current_cookie, mux_open) = {
+                    let g = self.inner.read().unwrap();
+                    (g.cookie.clone(), g.mux_open)
+                };
+                // 并发场景（如刷新页面时 mux 与 rpc 同发）：如果 mux 已经换好了新 Peer 的 Cookie，
+                // 直接复用新 Cookie 重试，绝不再调 fetch_cookie() 造成 Peer 漂移。
+                if let Some(cur) = current_cookie {
+                    if cur != cookie {
+                        cookie = cur;
+                        continue;
+                    }
+                }
                 if mux_open {
                     return Err("DSH 拒绝了请求（401/403），而对话流仍连着，不能换用新凭据".into());
                 }
-                self.reconnect().await?;
-                cookie = self.inner.read().unwrap().cookie.clone().unwrap_or_default();
+                let new_cookie = self.fetch_cookie().await?;
+                self.inner.write().unwrap().cookie = Some(new_cookie.clone());
+                cookie = new_cookie;
                 continue;
             }
             if ctype.starts_with("multipart/") {
@@ -235,13 +290,14 @@ impl DshGateway {
         }
 
         let mut ws = ws;
-        match self.open_upstream().await {
+        match self.open_upstream(&superseded).await {
             Ok(up) => {
                 let _ = superseded_tx.send(false);
                 self.pipe(&mut ws, up, &mut rx, &superseded).await;
             }
             Err(e) => {
-                let _ = ws.send(Message::Close(Some(axum::extract::ws::CloseFrame { code: 4002, reason: e.into() }))).await;
+                let code = if superseded.load(Ordering::SeqCst) { CLOSE_SUPERSEDED } else { 4002 };
+                let _ = ws.send(Message::Close(Some(axum::extract::ws::CloseFrame { code, reason: e.into() }))).await;
             }
         }
         {
@@ -256,12 +312,22 @@ impl DshGateway {
         }
     }
 
-    async fn open_upstream(&self) -> Result<Upstream, String> {
-        self.reconnect().await?;
-        let (origin, cookie) = {
-            let g = self.inner.read().unwrap();
-            (g.origin.clone().unwrap_or_default(), g.cookie.clone().unwrap_or_default())
-        };
+    async fn open_upstream(&self, superseded: &Arc<AtomicBool>) -> Result<Upstream, String> {
+        let _auth = self.auth_lock.lock().await;
+        if superseded.load(Ordering::SeqCst) {
+            return Err("已被新的连接取代".into());
+        }
+        let origin = self
+            .inner
+            .read()
+            .unwrap()
+            .origin
+            .clone()
+            .ok_or_else(|| "尚未配置 DSH 地址".to_string())?;
+        let cookie = self.fetch_cookie().await?;
+        if superseded.load(Ordering::SeqCst) {
+            return Err("已被新的连接取代".into());
+        }
         let authority = authority_of(&origin);
         // 不请求 permessage-deflate：帧一律明文文本，透传最简单。
         let request = tokio_tungstenite::tungstenite::http::Request::builder()
@@ -275,8 +341,18 @@ impl DshGateway {
             .header("sec-websocket-key", generate_key())
             .body(())
             .map_err(|e| format!("构造 mux 请求失败：{}", e))?;
-        let (stream, _resp) = tokio_tungstenite::connect_async(request).await.map_err(|e| format!("连不上 DSH 的 remote.mux：{}", e))?;
-        self.inner.write().unwrap().mux_open = true;
+        let (mut stream, _resp) = tokio_tungstenite::connect_async(request).await.map_err(|e| format!("连不上 DSH 的 remote.mux：{}", e))?;
+        if superseded.load(Ordering::SeqCst) {
+            let _ = stream.close(None).await;
+            return Err("已被新的连接取代".into());
+        }
+        // 仅在上游 WS 握手成功且未被取代后，原子提交 Cookie 与 mux_open，
+        // 保证此时起所有一元 RPC 与该上游 WS 严格属于同一 Peer。
+        {
+            let mut g = self.inner.write().unwrap();
+            g.cookie = Some(cookie);
+            g.mux_open = true;
+        }
         Ok(stream)
     }
 
@@ -285,7 +361,13 @@ impl DshGateway {
             tokio::select! {
                 biased;
                 msg = rx.recv() => match msg {
-                    Some(m) => { if ws.send(m).await.is_err() { break; } }
+                    Some(m) => {
+                        let is_close = matches!(m, Message::Close(_));
+                        if ws.send(m).await.is_err() || is_close {
+                            if is_close { let _ = up.send(WsMessage::Close(None)).await; }
+                            break;
+                        }
+                    }
                     None => break,
                 },
                 msg = up.next() => match msg {
@@ -476,5 +558,101 @@ mod tests {
     #[test]
     fn authority_of_strips_scheme() {
         assert_eq!(authority_of("http://127.0.0.1:41790"), "127.0.0.1:41790");
+    }
+
+    #[tokio::test]
+    async fn connect_preserves_cookie_when_mux_open_for_same_origin_and_token() {
+        use axum::routing::get;
+        use std::sync::atomic::AtomicUsize;
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_cl = hits.clone();
+        let app = axum::Router::new().route(
+            "/connect",
+            get(move || {
+                let hits_cl = hits_cl.clone();
+                async move {
+                    let n = hits_cl.fetch_add(1, Ordering::SeqCst) + 1;
+                    ([(axum::http::header::SET_COOKIE, format!("dsh-auth-test=peer-{}; Path=/", n))], axum::http::StatusCode::OK)
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let url = format!("http://{}/?token=t1", addr);
+        let gw = DshGateway::new(None);
+        gw.connect(Some(&url), None).await.unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        let first_cookie = gw.inner.read().unwrap().cookie.clone();
+        assert_eq!(first_cookie.as_deref(), Some("dsh-auth-test=peer-1"));
+
+        // 模拟活动 mux 在线：再调同源同令牌的 connect()（如设置页或桌面壳重推）不能轮换 Peer Cookie
+        gw.inner.write().unwrap().mux_open = true;
+        gw.connect(Some(&url), None).await.unwrap();
+        gw.connect(None, None).await.unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "活动 mux 在线时同源 connect 不得重新 /connect 换 Peer");
+        assert_eq!(gw.inner.read().unwrap().cookie, first_cookie);
+    }
+
+    #[tokio::test]
+    async fn rpc_401_adopts_rotated_cookie_without_splitting_peer() {
+        use axum::routing::{get, post};
+        use std::sync::atomic::AtomicUsize;
+
+        let connect_hits = Arc::new(AtomicUsize::new(0));
+        let connect_hits_cl = connect_hits.clone();
+        let seen_cookies = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen_cookies_cl = seen_cookies.clone();
+        let gw_holder: Arc<std::sync::Mutex<Option<Arc<DshGateway>>>> = Arc::new(std::sync::Mutex::new(None));
+        let gw_holder_cl = gw_holder.clone();
+
+        let app = axum::Router::new()
+            .route(
+                "/connect",
+                get(move || {
+                    let connect_hits_cl = connect_hits_cl.clone();
+                    async move {
+                        let n = connect_hits_cl.fetch_add(1, Ordering::SeqCst) + 1;
+                        ([(axum::http::header::SET_COOKIE, format!("dsh-auth-test=rpc-peer-{}; Path=/", n))], axum::http::StatusCode::OK)
+                    }
+                }),
+            )
+            .route(
+                "/api/session/list",
+                post(move |headers: axum::http::HeaderMap| {
+                    let seen_cookies_cl = seen_cookies_cl.clone();
+                    let gw_holder_cl = gw_holder_cl.clone();
+                    async move {
+                        let c = headers.get("cookie").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+                        seen_cookies_cl.lock().unwrap().push(c.clone());
+                        if c == "dsh-auth-test=stale-peer" {
+                            // 模拟在 rpc 收到 401 的同一时刻，mux 已建立并把 inner.cookie 切到了 mux-peer
+                            if let Some(gw) = gw_holder_cl.lock().unwrap().clone() {
+                                let mut g = gw.inner.write().unwrap();
+                                g.cookie = Some("dsh-auth-test=mux-peer".to_string());
+                                g.mux_open = true;
+                            }
+                            return (axum::http::StatusCode::UNAUTHORIZED, axum::Json(json!({"error": "unauthorized"})));
+                        }
+                        (axum::http::StatusCode::OK, axum::Json(json!({"type": "server-response", "result": {"ok": true, "value": {"items": []}}})))
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let gw = Arc::new(DshGateway::new(Some(format!("http://{}/?token=t1", addr))));
+        gw.inner.write().unwrap().cookie = Some("dsh-auth-test=stale-peer".to_string());
+        *gw_holder.lock().unwrap() = Some(gw.clone());
+
+        let (status, val) = gw.rpc("session/list", json!({})).await.unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(val["result"]["ok"], json!(true));
+        assert_eq!(connect_hits.load(Ordering::SeqCst), 0, "mux 已切换新 Cookie 时 rpc 不得再调 /connect 换新 Peer");
+        assert_eq!(gw.inner.read().unwrap().cookie.as_deref(), Some("dsh-auth-test=mux-peer"));
+        assert_eq!(*seen_cookies.lock().unwrap(), vec!["dsh-auth-test=stale-peer".to_string(), "dsh-auth-test=mux-peer".to_string()]);
     }
 }

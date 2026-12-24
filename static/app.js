@@ -2565,7 +2565,7 @@ document.addEventListener('click', async (e) => {
     else if (act === 'dsh-connect') { await DshChat.connectFromSettings(); }
    else if (act === 'dsh-gate-connect') { await dshGateConnect(); }
     else if (act === 'dsh-gate-retry') { await dshGateRetry(); }
-    else if (act === 'dsh-reconnect') { try { await Dsh.connect(''); toast('已重新连接'); } catch(e) { toast(e.message, 'err'); } }
+    else if (act === 'dsh-reconnect') { try { if (Dsh.connected && Dsh.S.mux) { Dsh.S.mux.reconnect(); toast('正在重新连接事件流…'); } else { await Dsh.connect(''); toast('已重新连接'); } } catch(e) { toast(e.message, 'err'); } }
     else if (act === 'msg-copy') { await msgCopy(el.dataset.id); }
     else if (act === 'msg-edit') { msgEdit(el.dataset.id); }
     else if (act === 'msg-edit-confirm') { await msgEditConfirm(el.dataset.id); }

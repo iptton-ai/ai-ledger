@@ -77,6 +77,12 @@ const Dsh = (function(){
   };
   // 被其他窗口取代（4001）/ 断开后主动接管：窗口重新获得焦点或用户点「接管」时调用，重连后 onopen 会重发所有流的 open。
   Mux.prototype.takeover = function(){ if (this.state === 'open' || this.state === 'connecting') return; clearTimeout(this.timer); this.retry = 0; this.stopped = false; this._open(); };
+  // 强制重建 mux（拿到新 Peer/Cookie 与新 $events 流，用于手动重连或 Peer 漂移自愈）。
+  Mux.prototype.reconnect = function(){
+    clearTimeout(this.timer); this.retry = 0; this.stopped = false;
+    if (this.ws) { var old = this.ws; this.ws = null; try { old.close(1000, 'reconnect'); } catch (e) {} }
+    this._open();
+  };
   Mux.prototype.disconnect = function(){ this.stopped = true; clearTimeout(this.timer); if (this.ws) { try { this.ws.close(1000, 'disposed'); } catch (e) {} } };
   Mux.prototype._open = function(){
     var self = this;
@@ -240,9 +246,14 @@ const Dsh = (function(){
     try {
       await rpc('$events/result', { clientId: S.clientId, eventId: eventId, outcome: outcome });
     } catch (e2) {
-      // clientId 随旧连接失效（断线重连 / 刷新页面 / 双开窗口被取代）：等新 ready 后按新 clientId 重试一次
-      if (String((e2 && e2.message) || '').indexOf('no active event stream') < 0) throw e2;
+      // clientId 随旧连接失效（断线重连 / 刷新页面 / 双开窗口被取代）或与网关 Peer 漂移：
+      // 漂移时强制重建 mux 让事件流与网关共享同一新 Peer，等新 ready 后按新 clientId 重试一次。
+      var msg = String((e2 && e2.message) || '');
+      var peerDrift = msg.indexOf('belongs to another Peer') >= 0;
+      var staleStream = msg.indexOf('no active event stream') >= 0;
+      if (!staleStream && !peerDrift) throw e2;
       invalidateClientId();
+      if (peerDrift && S.mux) S.mux.reconnect();
       if (!(await waitReady())) throw err('连接正在重连，暂时无法应答；重连后未回答的问题会自动重新出现', 'not-ready');
       if (!S.pending.has(eventId)) throw err('这条提问已随旧连接失效，请等它重新出现后再回答', 'stale-event');
       await rpc('$events/result', { clientId: S.clientId, eventId: eventId, outcome: outcome });
